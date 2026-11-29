@@ -640,6 +640,8 @@ let opencodeSnap={status:'absent',windows:[],fetched_at:0,note:''};
 let commandcodeSnap={status:'absent',windows:[],fetched_at:0,note:''};
 let qoderSnap={status:'absent',windows:[],fetched_at:0,note:''};
 let mistralSnap={status:'absent',windows:[],fetched_at:0,note:''};
+// WorkBuddy session: context window (ring) and credits spent (card), from its own SQLite store
+let workbuddySnap={status:'absent',windows:[],fetched_at:0,note:''};
 let agSnap={status:'absent',windows:[],fetched_at:0,note:''};
 let glyphs={}; // id → {kind:'mark'|'appicon', url}
 let activity=[]; // working state of the non-Claude providers: {provider,state:'busy'|'waiting',name,detail,since}
@@ -1550,6 +1552,7 @@ function providers(){
   if(agSnap.status!=='absent') list.push({id:'gemini',base:'gemini',name:'Antigravity',glyph:'Ag',snap:agSnap});
   if(qoderSnap.status!=='absent') list.push({id:'qoder',base:'qoder',name:'Qoder',glyph:'Q',snap:qoderSnap});
   if(mistralSnap.status!=='absent'&&headlineOf(mistralSnap,'mistral')) list.push({id:'mistral',base:'mistral',name:'Mistral',glyph:'M',snap:mistralSnap});
+  if(workbuddySnap.status!=='absent'&&headlineOf(workbuddySnap,'workbuddy')) list.push({id:'workbuddy',base:'workbuddy',name:'WorkBuddy',glyph:'Wb',snap:workbuddySnap});
   if(Array.isArray(notchSlots)&&notchSlots.length){
     const picked=list.filter(p=>!!slotFor(p.base));
     // Never leave the notch with nothing in it: an empty result means the choice no longer matches
@@ -1588,6 +1591,8 @@ function headlineOf(snap,id){
   if(id==='commandcode') return byId('monthly');
   if(id==='qoder') return byId('quota');
   if(id==='mistral') return ws[0];
+  // The context window is WorkBuddy's only real share of a limit; its credits row carries no arc
+  if(id==='workbuddy') return byId('context')||ws.find(w=>w.count==null&&w.amount==null)||ws[0];
   const isArgon=w=>(w.id&&w.id.toLowerCase().includes('argon'))||(w.label&&w.label.toLowerCase().includes('argon'));
   const isClaude5h=w=>!isArgon(w)&&((w.id&&(w.id.toLowerCase().includes('claude')||w.id.toLowerCase().includes('gpt')||w.id.toLowerCase().includes('3p')))||(w.group&&w.group.toLowerCase().includes('claude')))&&laneIs(w,'5h');
   const isGemini5h=w=>((w.id&&w.id.toLowerCase().includes('gemini'))||(w.group&&w.group.toLowerCase().includes('gemini')))&&laneIs(w,'5h');
@@ -1638,6 +1643,7 @@ function weeklyOf(snap,id){
   if(id==='commandcode') return byId('weekly');
   if(id==='qoder') return null; // one plan window renewing at expiresAt; nothing weekly
   if(id==='mistral') return null; // monthly currency budgets only; nothing weekly
+  if(id==='workbuddy') return null; // a session's context window has no weekly companion
   const fam=ws.filter(w=>laneFamily(w)===agPrefs.model), lanes=fam.length?fam:ws;
   return tightestOf(lanes.filter(w=>laneIs(w,'weekly')));
 }
@@ -2672,6 +2678,8 @@ invoke('get_commandcode').then(u=>{commandcodeSnap=u||commandcodeSnap;renderRing
 listen('qoder',e=>{qoderSnap=e.payload||qoderSnap;settle('qoder');renderRing();if(card.classList.contains('show'))renderCard();}).catch(()=>{});
 invoke('get_qoder').then(u=>{qoderSnap=u||qoderSnap;renderRing();}).catch(()=>{});
 listen('mistral',e=>{mistralSnap=e.payload||mistralSnap;settle('mistral');renderRing();if(card.classList.contains('show'))renderCard();}).catch(()=>{});
+listen('workbuddy',e=>{workbuddySnap=e.payload||workbuddySnap;settle('workbuddy');renderRing();if(card.classList.contains('show'))renderCard();}).catch(()=>{});
+invoke('get_workbuddy').then(u=>{workbuddySnap=u||workbuddySnap;renderRing();}).catch(()=>{});
 invoke('get_mistral').then(u=>{mistralSnap=u||mistralSnap;renderRing();}).catch(()=>{});
 invoke('get_notch_slots').then(v=>{if(Array.isArray(v)){notchSlots=v;renderRing();}}).catch(()=>{});
 listen('notch_slots',e=>{

@@ -61,7 +61,7 @@ fn letter(provider: &str) -> &'static str {
     match provider {
         "claude" => "C", "codex" => "Cx", "glm" => "Z.ai", "deepseek" => "DS", "opencode" => "OC",
         "commandcode" => "CC", "cursor" => "Cu", "grok" => "Gk", "copilot" => "Cp", "gemini" => "Ag",
-        "qoder" => "Q", "mistral" => "M", _ => "?",
+        "qoder" => "Q", "mistral" => "M", "workbuddy" => "Wb", _ => "?",
     }
 }
 
