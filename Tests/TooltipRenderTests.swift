@@ -452,16 +452,16 @@ final class PaceMarkerRenderTests: XCTestCase {
         )
     }
 
-    /// Dark is the solid card; light is the glass card, the one surface that
-    /// takes the Mac's light appearance, drawn without its material over a
-    /// light grey.
+    /// The solid card in either appearance. Light ink is what the glass card
+    /// draws in the light appearance, but a renderer cannot draw the glass
+    /// itself, and the tests read the bar's fill, not the card around it.
     private func render(snapshot: ProviderSnapshot, now: Date, light: Bool = false) throws -> NSBitmapImageRep {
         let view = TooltipCard(snapshot: snapshot, now: now, direction: .down)
             .padding(20)
-            .background(light ? Color(white: 0.9) : Color.black)
+            .background(Color.black)
             .environment(\.colorScheme, light ? .light : .dark)
-            .environment(\.notchSurfaceStyle, light ? .glass : .solid)
-            .environment(\.notchCardSurfaceStyle, light ? .glass : .solid)
+            .environment(\.notchSurfaceStyle, .solid)
+            .environment(\.notchCardSurfaceStyle, .solid)
             .environment(\.codenotchAccentColor, .blue)
             .environment(\.colorTransitionStyle, .hardStep)
             .environment(\.codenotchHeadlessGlass, true)
@@ -655,10 +655,16 @@ final class PaceMarkerRenderTests: XCTestCase {
         XCTAssertEqual(bar.count, Int((NotchLayout.barHeight * scale).rounded()),
                        "light: the tick changed the bar's height")
         let middle = try XCTUnwrap(bar.first) + bar.count / 2
+        // Black in the middle, white on both sides of it: the reverse of the
+        // dark appearance's tick, which has the same two colours.
+        func colour(_ x: Int) -> NSColor? { pixels.colorAt(x: x, y: middle)?.usingColorSpace(.sRGB) }
         let column = markerColumn(fraction: 0.25)
-        let row = ((column - 4)...(column + 4)).compactMap { pixels.colorAt(x: $0, y: middle)?.usingColorSpace(.sRGB) }
-        XCTAssertTrue(row.contains(where: isEdgeDark), "light: no black tick on the bar")
-        XCTAssertTrue(row.contains(where: isMarkerWhite), "light: the tick carries no white edge over the fill")
+        let core = try XCTUnwrap(((column - 1)...(column + 1)).first { colour($0).map(isEdgeDark) ?? false },
+                                 "light: no black tick on the bar")
+        XCTAssertTrue(((core - 3)...(core - 1)).contains { colour($0).map(isMarkerWhite) ?? false },
+                      "light: no white edge before the tick")
+        XCTAssertTrue(((core + 1)...(core + 3)).contains { colour($0).map(isMarkerWhite) ?? false },
+                      "light: no white edge after the tick")
     }
 
     /// When the session and the week stand at the same point of their cycles,
@@ -667,30 +673,44 @@ final class PaceMarkerRenderTests: XCTestCase {
     /// their edges, or the two read as one mark.
     func testAlignedRingTicksLeaveAGapAtRetinaScale() throws {
         let pad: CGFloat = 8
-        let ring = ProviderRing(usedFraction: 0.62, glyph: .opencode, weeklyFraction: 0.6,
-                                weeklyRing: .outside,
-                                paceMarkerFraction: 0.5, weeklyPaceMarkerFraction: 0.5)
-            .padding(pad)
-            .background(Color(white: 0.5))
-            .environment(\.colorScheme, .dark)
-            .environment(\.codenotchAccentColor, .blue)
-        let renderer = ImageRenderer(content: ring)
-        renderer.scale = scale
-        let pixels = NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
-
-        // Straight down from the centre, where both ticks point at 0.5.
+        func render(pace: Double?) throws -> NSBitmapImageRep {
+            let ring = ProviderRing(usedFraction: 0.62, glyph: .opencode, weeklyFraction: 0.6,
+                                    weeklyRing: .outside,
+                                    paceMarkerFraction: pace, weeklyPaceMarkerFraction: pace)
+                .padding(pad)
+                .background(Color(white: 0.5))
+                .environment(\.colorScheme, .dark)
+                .environment(\.codenotchAccentColor, .blue)
+            let renderer = ImageRenderer(content: ring)
+            renderer.scale = scale
+            return NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
+        }
+        // Both ticks at 0.5, straight down from the centre; the same ring
+        // without them says what each probed pixel would be otherwise.
+        let on = try render(pace: 0.5)
+        let off = try render(pace: nil)
         let centre = Int(((pad + NotchLayout.ringDiameter / 2) * scale).rounded())
-        func luminance(atRadius radius: CGFloat) -> CGFloat {
+        func luminance(_ pixels: NSBitmapImageRep, x: Int, radius: CGFloat) -> CGFloat {
             let y = centre + Int((radius * scale).rounded(.down))
-            let c = pixels.colorAt(x: centre, y: y)?.usingColorSpace(.sRGB)
+            let c = pixels.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)
             return c.map { ($0.redComponent + $0.greenComponent + $0.blueComponent) / 3 } ?? 0
         }
-        // Between the main ring's outer edge and the outside weekly tick.
+        func change(atRadius radius: CGFloat) -> CGFloat {
+            ((centre - 1)...centre).map {
+                abs(luminance(on, x: $0, radius: radius) - luminance(off, x: $0, radius: radius))
+            }.max() ?? 0
+        }
+
+        let headlineRadius = (NotchLayout.ringDiameter - NotchLayout.trackStroke) / 2
+        XCTAssertGreaterThan(change(atRadius: headlineRadius), 0.3, "no main ring pace tick")
+        XCTAssertGreaterThan(change(atRadius: NotchLayout.weeklyOutsideRadius), 0.2, "no weekly ring pace tick")
+        // The main tick's dark edge, just inside the track's outer edge.
+        XCTAssertLessThan(luminance(on, x: centre, radius: NotchLayout.ringDiameter / 2 - RingPaceMarker.edge / 2),
+                          0.25, "the main ring's pace tick carries no edge")
+        // Between the main ring's outer edge and the weekly tick's: untouched.
         let between = (NotchLayout.ringDiameter / 2
                        + NotchLayout.weeklyOutsideRadius - RingPaceMarker.weeklyLength / 2 - RingPaceMarker.edge) / 2
-        XCTAssertGreaterThan(luminance(atRadius: between), 0.35,
-                             "aligned, the two pace ticks' edges meet with no background between them")
-        XCTAssertGreaterThan(luminance(atRadius: (NotchLayout.ringDiameter - NotchLayout.trackStroke) / 2), 0.8,
-                             "no main ring pace tick")
+        XCTAssertLessThan(change(atRadius: between), 0.05,
+                          "aligned, the two pace ticks' edges meet with no background between them")
     }
 }
