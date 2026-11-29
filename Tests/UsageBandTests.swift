@@ -129,6 +129,7 @@ final class PaletteAppearanceTests: XCTestCase {
         assertOpaque(Palette.ample, .darkAqua, is: 0x00FF88)
         assertOpaque(Palette.watch, .darkAqua, is: 0xF2FF00)
         assertOpaque(Palette.critical, .darkAqua, is: 0xFF3F00)
+        assertOpaque(Palette.paceTickEdge, .darkAqua, is: 0x000000)
 
         // #303030 and #2D2D2D over black, so the solid style is unchanged.
         assertTrack(Palette.ringTrack, .darkAqua, white: 1, alpha: 0.188)
@@ -141,6 +142,7 @@ final class PaletteAppearanceTests: XCTestCase {
         assertOpaque(Palette.ample, .aqua, is: 0x00A356)
         assertOpaque(Palette.watch, .aqua, is: 0xB08800)
         assertOpaque(Palette.critical, .aqua, is: 0xFF3F00)
+        assertOpaque(Palette.paceTickEdge, .aqua, is: 0xFFFFFF)
 
         assertTrack(Palette.ringTrack, .aqua, white: 0, alpha: 0.16)
         assertTrack(Palette.barTrack, .aqua, white: 0, alpha: 0.15)

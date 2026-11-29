@@ -602,6 +602,8 @@ final class PaceMarkerRenderTests: XCTestCase {
         let expected = Int((NotchLayout.barHeight * scale).rounded())
         XCTAssertEqual(barOff.count, expected, "pace off: the bar is not barHeight tall")
         XCTAssertEqual(barOn.count, expected, "pace on: the tick changed the bar's height")
+        XCTAssertEqual(barOn, barOff, "pace on: the tick moved the bar")
+        XCTAssertEqual(on.pixelsHigh, off.pixelsHigh, "pace on: the tick changed the card's height")
         let top = try XCTUnwrap(barOn.first)
         let bottom = try XCTUnwrap(barOn.last)
 

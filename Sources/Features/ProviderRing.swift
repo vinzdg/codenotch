@@ -250,8 +250,9 @@ struct ProviderRing: View {
                     if let weeklyMarker = weeklyPaceMarkerFraction, !isRefreshing {
                         RingPaceMarker(position: weeklyMarker,
                                        radius: radius,
-                                       length: NotchLayout.weeklyRingStroke + Design.px(2),
-                                       width: Design.px(1.5))
+                                       length: RingPaceMarker.weeklyLength,
+                                       width: RingPaceMarker.weeklyWidth,
+                                       edge: RingPaceMarker.weeklyEdge)
                     }
                 }
 
@@ -479,9 +480,18 @@ struct RingPaceMarker: View {
     var radius: CGFloat = (NotchLayout.ringDiameter - NotchLayout.trackStroke) / 2
     var length: CGFloat = NotchLayout.trackStroke + Design.px(2)
     var width: CGFloat = Design.px(2)
+    var edge: CGFloat = PaceTick.edge
+
+    /// The weekly ring's tick: thinner and shorter, for the thinner ring.
+    static let weeklyLength = NotchLayout.weeklyRingStroke + Design.px(2)
+    static let weeklyWidth = Design.px(1.5)
+    /// Half the usual edge. A full point made the tick wider than the weekly
+    /// ring itself, and inside the main ring it reached into the glyph's box;
+    /// half a point is still one device pixel of edge on a Retina screen.
+    static let weeklyEdge: CGFloat = 0.5
 
     var body: some View {
-        PaceTick(width: width, length: length)
+        PaceTick(width: width, length: length, edge: edge)
             .offset(y: -radius)
             .frame(width: NotchLayout.ringDiameter, height: NotchLayout.ringDiameter)
             .rotationEffect(.degrees(ringPaceMarkerAngle(position: position)))
@@ -489,26 +499,28 @@ struct RingPaceMarker: View {
     }
 }
 
-/// The pace tick itself, on a bar or a ring: the primary ink with a 1pt edge
-/// of the opposite ink around it. The ink alone vanishes on the light fills —
-/// white is about 1.1:1 on the watch yellow and 1.3:1 on the ample green — and
-/// the edge is what reads there. On the card's own background the edge melts
-/// into it and the tick's ends carry the contrast, which is why the ink stays
-/// the card's rather than switching with the fill: black ends would vanish on
-/// a black card. Laid out at the tick's own size, so the edge does not move it.
+/// The pace tick itself, on a bar or a ring: the primary ink with an edge of
+/// the opposite ink around it, 1pt unless the tick is the weekly ring's. The
+/// ink alone vanishes on the light fills — white is about 1.1:1 on the watch
+/// yellow and 1.3:1 on the ample green — and the edge is what reads there. On
+/// the card's own background the edge melts into it and the tick's ends carry
+/// the contrast, which is why the ink stays the card's rather than switching
+/// with the fill: black ends would vanish on a black card. Laid out at the
+/// tick's own size, so the edge does not move it.
 struct PaceTick: View {
     let width: CGFloat
     let length: CGFloat
-    private static let edge: CGFloat = 1
+    var edge: CGFloat = Self.edge
+    static let edge: CGFloat = 1
 
     var body: some View {
         RoundedRectangle(cornerRadius: width / 2, style: .continuous)
             .fill(Palette.textPrimary)
             .frame(width: width, height: length)
             .background(
-                RoundedRectangle(cornerRadius: width / 2 + Self.edge, style: .continuous)
+                RoundedRectangle(cornerRadius: width / 2 + edge, style: .continuous)
                     .fill(Palette.paceTickEdge)
-                    .padding(-Self.edge)
+                    .padding(-edge)
             )
     }
 }
