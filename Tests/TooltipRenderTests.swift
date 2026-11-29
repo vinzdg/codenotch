@@ -458,6 +458,7 @@ final class PaceMarkerRenderTests: XCTestCase {
             .background(Color.black)
             .environment(\.colorScheme, .dark)
             .environment(\.notchSurfaceStyle, .solid)
+            .environment(\.notchCardSurfaceStyle, .solid)
             .environment(\.codenotchAccentColor, .blue)
             .environment(\.colorTransitionStyle, .hardStep)
             .environment(\.codenotchHeadlessGlass, true)
@@ -616,8 +617,9 @@ final class PaceMarkerRenderTests: XCTestCase {
         }.max { $0.count < $1.count } ?? []
         let tickTop = try XCTUnwrap(whiteRows.first, "pace on: no tick on the bar")
         let tickBottom = try XCTUnwrap(whiteRows.last)
-        // 2pt each side, give or take the pixel antialiasing takes.
-        let overhang = Int((2 * scale).rounded()) - 1
+        // 2pt each side: the tick's height is whole points, so its ends
+        // land on whole device pixels with nothing for antialiasing to take.
+        let overhang = Int((2 * scale).rounded())
         XCTAssertGreaterThanOrEqual(top - tickTop, overhang, "the tick does not stick out 2pt above the bar")
         XCTAssertGreaterThanOrEqual(tickBottom - bottom, overhang, "the tick does not stick out 2pt below the bar")
 
