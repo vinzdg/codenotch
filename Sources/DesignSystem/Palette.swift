@@ -99,6 +99,9 @@ enum Palette {
     static let liquidGlassTooltipDim = Color.black.opacity(0.35)
 
     static let textPrimary   = Color(dark: .white, light: .black)
+    /// The edge around the pace tick: `textPrimary`'s opposite, so the tick
+    /// reads on a fill as light as its own ink — see `PaceTick`.
+    static let paceTickEdge  = Color(dark: .black, light: .white)
     static let textSecondary = Color(dark: NSColor(hex: 0x808080), light: NSColor(hex: 0x6B6B6B))
     /// Used only by dark, standard Liquid Glass tooltips. Other surfaces keep
     /// `textSecondary`, including their frame-accurate #808080 dark ink.

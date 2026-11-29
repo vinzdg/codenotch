@@ -555,4 +555,72 @@ final class PaceMarkerRenderTests: XCTestCase {
                                      neighbor: isCriticalOrange),
                        "pace off: the bar carries a tick it should not")
     }
+
+    /// The rows of one column that are the critical orange — the bar's
+    /// thickness wherever that column crosses the fill.
+    private func orangeRows(in pixels: NSBitmapImageRep, column: Int) -> [Int] {
+        (0..<pixels.pixelsHigh).filter { y in
+            pixels.colorAt(x: column, y: y)?.usingColorSpace(.sRGB).map(isCriticalOrange) ?? false
+        }
+    }
+
+    private func isEdgeDark(_ color: NSColor) -> Bool {
+        color.alphaComponent > 0.5
+            && color.redComponent < 0.2 && color.greenComponent < 0.2 && color.blueComponent < 0.2
+    }
+
+    /// The tick sat inside the bar's stack once, and the bar grew to the
+    /// tick's height instead of the tick sticking out of the bar. The bar
+    /// keeps `barHeight` with the tick on; the tick's ends clear it above
+    /// and below; and over the fill it carries the dark edge that keeps it
+    /// readable on a light fill.
+    func testPaceMarkerOverhangsABarThatKeepsItsHeight() throws {
+        let paceKey = Preferences.showUsagePaceKey
+        let remainingKey = Preferences.showsRemainingInNotchKey
+        let savedPace = UserDefaults.standard.object(forKey: paceKey)
+        let savedRemaining = UserDefaults.standard.object(forKey: remainingKey)
+        defer {
+            if let savedPace { UserDefaults.standard.set(savedPace, forKey: paceKey) }
+            else { UserDefaults.standard.removeObject(forKey: paceKey) }
+            if let savedRemaining { UserDefaults.standard.set(savedRemaining, forKey: remainingKey) }
+            else { UserDefaults.standard.removeObject(forKey: remainingKey) }
+        }
+        UserDefaults.standard.set(false, forKey: remainingKey)
+
+        let now = Date()
+        let card = snapshot(now: now)
+        // Well clear of the tick, on the fill: 0.8 used, tick at 0.25.
+        let barColumn = markerColumn(fraction: 0.6)
+
+        UserDefaults.standard.set(false, forKey: paceKey)
+        let off = try render(snapshot: card, now: now)
+        UserDefaults.standard.set(true, forKey: paceKey)
+        let on = try render(snapshot: card, now: now)
+
+        let barOff = orangeRows(in: off, column: barColumn)
+        let barOn = orangeRows(in: on, column: barColumn)
+        let expected = Int((NotchLayout.barHeight * scale).rounded())
+        XCTAssertEqual(barOff.count, expected, "pace off: the bar is not barHeight tall")
+        XCTAssertEqual(barOn.count, expected, "pace on: the tick changed the bar's height")
+        let top = try XCTUnwrap(barOn.first)
+        let bottom = try XCTUnwrap(barOn.last)
+
+        // The tick's column: whichever of the three around its centre is
+        // white on the most rows near the bar.
+        let near = (top - Int(4 * scale))...(bottom + Int(4 * scale))
+        let tickColumn = markerColumn(fraction: 0.25)
+        let whiteRows = ((tickColumn - 1)...(tickColumn + 1)).map { x in
+            near.filter { y in on.colorAt(x: x, y: y)?.usingColorSpace(.sRGB).map(isMarkerWhite) ?? false }
+        }.max { $0.count < $1.count } ?? []
+        let tickTop = try XCTUnwrap(whiteRows.first, "pace on: no tick on the bar")
+        let tickBottom = try XCTUnwrap(whiteRows.last)
+        XCTAssertLessThan(tickTop, top, "the tick does not stick out above the bar")
+        XCTAssertGreaterThan(tickBottom, bottom, "the tick does not stick out below the bar")
+
+        let middle = (top + bottom) / 2
+        let edged = ((tickColumn - 4)...(tickColumn + 4)).contains { x in
+            on.colorAt(x: x, y: middle)?.usingColorSpace(.sRGB).map(isEdgeDark) ?? false
+        }
+        XCTAssertTrue(edged, "the tick carries no dark edge over the fill")
+    }
 }
