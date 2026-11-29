@@ -1852,12 +1852,13 @@ below. It is an overlay on the bar rather than part of the bar's `ZStack`:
 inside it, the tick set the stack's height and the bar grew to 6pt instead of
 the tick sticking out.
 
-On a ring the edge is half a point, and the main ring's tick spans the track
-and no more. A full point made the weekly tick wider than its ring and reached
-into the glyph's box on the inside ring. With the outside weekly ring, an
-overhanging tick also ran into the weekly one whenever both windows stood at
-the same point of their cycles, and the two read as one mark. Pinned by
-`testPaceMarkerOverhangsABarThatKeepsItsHeight` in `TooltipRenderTests`,
+On a ring the edge is half a point, and the main ring's tick, edge included,
+spans the track and no more. A full point made the weekly tick wider than its
+ring and reached into the glyph's box on the inside ring. With the outside
+weekly ring, an overhanging tick also ran into the weekly one whenever both
+windows stood at the same point of their cycles, and the two read as one mark.
+Pinned by `testPaceMarkerOverhangsABarThatKeepsItsHeight` and the other
+`PaceMarkerRenderTests`,
 `testTheWeeklyPaceTickStaysWithinTheWeeklyRingsClearances` and
 `testAlignedPaceTicksStayApartWithTheOutsideWeeklyRing` in `NotchLayoutTests`,
 and `PaletteAppearanceTests`.
