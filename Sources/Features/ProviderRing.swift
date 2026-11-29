@@ -251,8 +251,7 @@ struct ProviderRing: View {
                         RingPaceMarker(position: weeklyMarker,
                                        radius: radius,
                                        length: RingPaceMarker.weeklyLength,
-                                       width: RingPaceMarker.weeklyWidth,
-                                       edge: RingPaceMarker.weeklyEdge)
+                                       width: RingPaceMarker.weeklyWidth)
                     }
                 }
 
@@ -478,17 +477,23 @@ struct RingPaceMarker: View {
     /// 0...1 from the top (12 o'clock), sweeping clockwise — see `LimitWindow.paceMarkerFraction`.
     let position: Double
     var radius: CGFloat = (NotchLayout.ringDiameter - NotchLayout.trackStroke) / 2
-    var length: CGFloat = NotchLayout.trackStroke + Design.px(2)
+    var length: CGFloat = Self.headlineLength
     var width: CGFloat = Design.px(2)
-    var edge: CGFloat = PaceTick.edge
+    var edge: CGFloat = Self.edge
 
+    /// The main ring's tick spans the track and stops there. Overhanging it,
+    /// the edged tick met the outside weekly ring, and whenever the two
+    /// windows stood at the same point of their cycles the two ticks ran
+    /// together into one mark.
+    static let headlineLength = NotchLayout.trackStroke
     /// The weekly ring's tick: thinner and shorter, for the thinner ring.
     static let weeklyLength = NotchLayout.weeklyRingStroke + Design.px(2)
     static let weeklyWidth = Design.px(1.5)
-    /// Half the usual edge. A full point made the tick wider than the weekly
-    /// ring itself, and inside the main ring it reached into the glyph's box;
-    /// half a point is still one device pixel of edge on a Retina screen.
-    static let weeklyEdge: CGFloat = 0.5
+    /// Half the bar's edge, on both rings. A full point made the weekly tick
+    /// wider than the weekly ring itself and, inside the main ring, reached
+    /// into the glyph's box; half a point is still one device pixel of edge on
+    /// a Retina screen.
+    static let edge: CGFloat = 0.5
 
     var body: some View {
         PaceTick(width: width, length: length, edge: edge)
@@ -500,7 +505,7 @@ struct RingPaceMarker: View {
 }
 
 /// The pace tick itself, on a bar or a ring: the primary ink with an edge of
-/// the opposite ink around it, 1pt unless the tick is the weekly ring's. The
+/// the opposite ink around it, 1pt on a bar and half that on a ring. The
 /// ink alone vanishes on the light fills — white is about 1.1:1 on the watch
 /// yellow and 1.3:1 on the ample green — and the edge is what reads there. On
 /// the card's own background the edge melts into it and the tick's ends carry

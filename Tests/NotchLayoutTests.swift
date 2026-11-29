@@ -89,14 +89,27 @@ final class NotchLayoutTests: XCTestCase {
     /// itself keeps: no wider than the ring, clear of the glyph inside the main
     /// ring, and clear of the main ring's track outside it.
     func testTheWeeklyPaceTickStaysWithinTheWeeklyRingsClearances() {
-        let reach = RingPaceMarker.weeklyLength / 2 + RingPaceMarker.weeklyEdge
-        XCTAssertLessThanOrEqual(RingPaceMarker.weeklyWidth + 2 * RingPaceMarker.weeklyEdge,
+        let reach = RingPaceMarker.weeklyLength / 2 + RingPaceMarker.edge
+        XCTAssertLessThanOrEqual(RingPaceMarker.weeklyWidth + 2 * RingPaceMarker.edge,
                                  NotchLayout.weeklyRingStroke,
                                  "the weekly pace tick is wider than the weekly ring")
         XCTAssertGreaterThan(NotchLayout.weeklyInsideRadius - reach, NotchLayout.glyphSize / 2,
                              "inside, the weekly pace tick reaches into the glyph")
         XCTAssertGreaterThan(NotchLayout.weeklyOutsideRadius - reach, NotchLayout.ringDiameter / 2,
                              "outside, the weekly pace tick reaches into the main ring's track")
+    }
+
+    /// The two pace ticks, edges and all, when both windows stand at the same
+    /// point of their cycles: the main ring's must end before the outside
+    /// weekly ring's begins, or the two read as one mark.
+    func testAlignedPaceTicksStayApartWithTheOutsideWeeklyRing() {
+        let headlineRadius = (NotchLayout.ringDiameter - NotchLayout.trackStroke) / 2
+        let headlineOuter = headlineRadius + RingPaceMarker.headlineLength / 2 + RingPaceMarker.edge
+        let weeklyInner = NotchLayout.weeklyOutsideRadius - RingPaceMarker.weeklyLength / 2 - RingPaceMarker.edge
+        XCTAssertLessThan(headlineOuter, weeklyInner,
+                          "aligned, the main ring's pace tick runs into the weekly ring's")
+        XCTAssertLessThan(headlineOuter, NotchLayout.weeklyOutsideRadius - NotchLayout.weeklyRingStroke / 2,
+                          "the main ring's pace tick reaches the outside weekly ring")
     }
 
     /// Outside, the two things it must not touch are the track it sits beyond
