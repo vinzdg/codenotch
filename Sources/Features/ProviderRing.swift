@@ -481,11 +481,11 @@ struct RingPaceMarker: View {
     var width: CGFloat = Design.px(2)
     var edge: CGFloat = Self.edge
 
-    /// The main ring's tick spans the track and stops there. Overhanging it,
-    /// the edged tick met the outside weekly ring, and whenever the two
-    /// windows stood at the same point of their cycles the two ticks ran
-    /// together into one mark.
-    static let headlineLength = NotchLayout.trackStroke
+    /// The main ring's tick, edge and all, spans the track and stops there.
+    /// Any longer, it met the outside weekly ring's tick whenever the two
+    /// windows stood at the same point of their cycles, and the two read as
+    /// one mark.
+    static let headlineLength = NotchLayout.trackStroke - 2 * edge
     /// The weekly ring's tick: thinner and shorter, for the thinner ring.
     static let weeklyLength = NotchLayout.weeklyRingStroke + Design.px(2)
     static let weeklyWidth = Design.px(1.5)
