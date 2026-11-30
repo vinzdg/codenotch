@@ -1747,6 +1747,46 @@ final class GrowsOutOfTheCutoutTests: XCTestCase {
         return m
     }
 
+    /// **Folded, both settings are exactly the Mac's own notch** — #556's rule,
+    /// whichever way the notch unfolds. Merged, both copies draw back into the
+    /// hole and nothing is drawn beside it; grown out of the hole, the one bar
+    /// folds back up to exactly the hole's outline. Either way the hole is what
+    /// wakes it, from the bezel down to the hole's foot, and no further out
+    /// than the bezel bleed the merged shape is drawn with.
+    func testFoldedBothSettingsAreExactlyTheMacsNotch() throws {
+        for height: CGFloat in [32, 38] {
+            let screen = Notched(holeHeight: height)
+            let left = screen.frameValue.midX - 110, wall = screen.frameValue.midX + 110
+            for joins in [true, false] {
+                for scale: CGFloat in [1, 1.5] {
+                    let m = model(screen, joins: joins, scale: scale)
+                    m.isExpanded = false
+                    let context = "joins \(joins) hole \(height) scale \(scale)"
+                    XCTAssertEqual(m.mergesWithCutout, joins, context)
+                    let frame = NotchGeometry.panelFrame(
+                        for: screen, panelSize: m.panelSize, edge: .top,
+                        alongOffset: m.alongOffset, slack: m.slack,
+                        trailingExtent: m.trailingExtent, leadingExtent: m.leadingExtent,
+                        joinsCutout: joins)
+
+                    // Nothing drawn outside the hole's outline.
+                    for wing in m.wings where wing.length > 0 {
+                        XCTAssertGreaterThanOrEqual(frame.minX + wing.lead, left - 0.5, context)
+                        XCTAssertLessThanOrEqual(frame.minX + wing.lead + wing.length, wall + 0.5, context)
+                    }
+
+                    // And the hole is what wakes it.
+                    let wake = CursorGeometry(model: m, placement: m.placement).pillRect
+                    XCTAssertEqual(frame.minX + wake.minX, left, accuracy: 0.5, context)
+                    XCTAssertEqual(frame.minX + wake.maxX, wall, accuracy: 0.5, context)
+                    XCTAssertEqual(wake.minY, 0, accuracy: 0.001, context)
+                    XCTAssertGreaterThanOrEqual(wake.height, height - 0.001, context)
+                    XCTAssertLessThanOrEqual(wake.height, height + NotchRootView.bezelBleed + 0.001, context)
+                }
+            }
+        }
+    }
+
     /// Switched off, there is no join: nothing of `cutout`, one copy of the
     /// bar, and the hole remembered only for its band.
     func testLeftLooseItDoesNotTakeTheHole() {
