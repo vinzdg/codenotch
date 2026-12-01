@@ -1863,6 +1863,21 @@ Pinned by `testPaceMarkerOverhangsABarThatKeepsItsHeight` and the other
 `testAlignedPaceTicksStayApartWithTheOutsideWeeklyRing` in `NotchLayoutTests`,
 and `PaletteAppearanceTests`.
 
+### Whole device pixels wide
+
+The tick's width, `Design.px(2)`, is 0.75pt: 1.5 device pixels on a Retina
+screen. The renderer snaps a stroke's edges to the pixel grid, so a bar's tick
+drew 1 or 2 pixels wide by where it stood, and changed width as it moved with
+the time — narrow when the card opened, wider a moment later. A ring's tick
+drew heavier at 12, 3, 6 and 9 o'clock, where it lines up with the grid, than
+in between. `PaceTick` now rounds its width to whole device pixels
+(`Design.devicePixels`), never less than one: 2 pixels for the bar's and the
+main ring's tick on a Retina screen, 1 for the weekly ring's. On a 1x display
+the weekly tick is a whole pixel, so with its edge it is 2pt across, a little
+wider than its 1.9pt ring; under a pixel it could not be drawn at all. Pinned by
+`testPaceTickDrawsTheSameWholePixelsWhereverItStands` and
+`testPaceMarkerKeepsItsWidthAsItMovesAlongTheBar` in `PaceMarkerRenderTests`.
+
 ## How current the numbers are
 
 ### A fetch every thirty seconds served from a half-hour-old file
