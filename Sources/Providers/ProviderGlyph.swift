@@ -55,6 +55,8 @@ enum ProviderGlyph: String, Codable, Equatable {
     /// `glyph-mimo` asset (the way `.minimax` carries its own emblem). The
     /// `.outline` is only a fallback; the asset wins at draw time.
     case mimo
+    /// Factory's mark, for Droid's Standard usage.
+    case droid
     /// The Manual provider's tally: a count kept by hand, drawn here rather
     /// than borrowed. It used to wear `.third`, which is Perplexity's mark —
     /// read in Settings as Perplexity, a provider Manual has nothing to do with.
@@ -113,6 +115,8 @@ enum ProviderGlyph: String, Codable, Equatable {
         // The "M" fills its box the way Kimi's "K" does, so it takes the same
         // evening-out.
         case .mimo: return 0.95
+        // The asset's viewBox is a square cropped to the ink, like Apify's.
+        case .droid: return 0.97
         case .devin, .qwen, .gemma, .meta, .deepseek, .mistral, .manual: return 1.0
         }
     }
@@ -156,7 +160,7 @@ enum ProviderGlyph: String, Codable, Equatable {
         // glyph-kimi in the asset catalogue are drawn instead.
         case .glm:    return GlyphOutline.glm
         case .devin, .qwen, .gemma, .meta, .deepseek, .mistral, .lmstudio,
-             .omlx, .qianwenAI, .qoder, .amp, .apify, .llamaCpp, .grokbot, .higgsfield, .krea: return []
+             .omlx, .qianwenAI, .qoder, .amp, .apify, .llamaCpp, .grokbot, .higgsfield, .krea, .droid: return []
         case .grok:   return GlyphOutline.grok
         case .opencode: return GlyphOutline.opencode
         case .commandcode: return GlyphOutline.commandcode
