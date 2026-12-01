@@ -45,7 +45,7 @@ actor CodexLocalProvider: UsageProvider {
                     return
                 }
                 await MainActor.run {
-                    TerminalCommand.run(self.profile.signInCommand)
+                    TerminalCommand.run(TerminalCommand.resolved(command: self.profile.signInCommand))
                 }
             }
             return

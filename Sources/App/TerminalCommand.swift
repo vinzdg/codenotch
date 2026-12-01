@@ -16,59 +16,84 @@ enum TerminalCommand {
         terminals.filter { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.bundleID) != nil }
     }
 
-    private static var installedCache: [String: (at: Date, ok: Bool)] = [:]
+    private static var installedCache: [String: (at: Date, path: String?)] = [:]
     private static let cacheLock = NSLock()
 
-    /// Whether the program a command starts with is on this Mac: the first
-    /// word that is not an environment assignment, looked up where the usual
-    /// installers put binaries and then on the login shell's PATH. A settings
-    /// row asks on every redraw, so the answer is kept for a minute.
+    /// Whether the program a command starts with is on this Mac — see
+    /// `location(of:)`.
     static func isInstalled(command: String) -> Bool {
-        let words = command.split(separator: " ").map(String.init)
-        guard let binary = words.first(where: { !$0.contains("=") }) else { return false }
+        guard let binary = program(in: command) else { return false }
+        return location(of: binary) != nil
+    }
+
+    /// The command with its program named by full path, as found by
+    /// `location(of:)`. Found in a directory the user's own shell does not
+    /// search — `~/.grok/bin`, say — the bare name in a new Terminal window
+    /// was "command not found" though the tool is right there.
+    static func resolved(command: String) -> String {
+        var words = command.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+        guard let index = words.firstIndex(where: { !$0.isEmpty && !$0.contains("=") }),
+              let path = location(of: words[index]) else { return command }
+        words[index] = shellQuoted(path)
+        return words.joined(separator: " ")
+    }
+
+    /// The first word of a command that is not an environment assignment.
+    private static func program(in command: String) -> String? {
+        command.split(separator: " ").map(String.init).first(where: { !$0.contains("=") })
+    }
+
+    /// Where a program is on this Mac: looked up where the usual installers
+    /// put binaries and then on the login shell's PATH. A settings row asks on
+    /// every redraw, so the answer is kept for a minute.
+    static func location(of binary: String) -> String? {
         // The lock guards the cache and nothing else. Held across the shell
         // below, it hung the app: see `loginShellFinds`.
         cacheLock.lock()
         let cached = installedCache[binary]
         cacheLock.unlock()
-        if let cached, Date().timeIntervalSince(cached.at) < 60 { return cached.ok }
+        if let cached, Date().timeIntervalSince(cached.at) < 60 { return cached.path }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         var dirs = ["/opt/homebrew/bin", "/usr/local/bin", "\(home)/.local/bin", "\(home)/.npm-global/bin",
                     "\(home)/.bun/bin", "\(home)/.cargo/bin", "\(home)/.grok/bin", "/usr/bin"]
         dirs += (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
-        var ok = dirs.contains { FileManager.default.isExecutableFile(atPath: "\($0)/\(binary)") }
+        var path = dirs.map { "\($0)/\(binary)" }.first { FileManager.default.isExecutableFile(atPath: $0) }
         // The login shell knows about version managers (nvm, mise) that the
         // list above does not. Not under test: the suite must not depend on
         // what the host Mac has installed.
-        if !ok, !Runtime.isUnderTest { ok = loginShellFinds(binary) }
+        if path == nil, !Runtime.isUnderTest { path = loginShellFinds(binary) }
         cacheLock.lock()
-        installedCache[binary] = (Date(), ok)
+        installedCache[binary] = (Date(), path)
         cacheLock.unlock()
-        return ok
+        return path
     }
 
-    /// Whether the login shell finds `binary`, given a few seconds to say.
-    ///
-    /// **Waited on without turning the run loop.** `waitUntilExit` runs the
-    /// current run loop while it waits, and on the main thread that let
-    /// SwiftUI redraw in the middle of the wait — a settings row asking this
-    /// again from inside its own question, on a lock it already held. The app
-    /// hung for good the moment a provider was switched on whose tool is not
-    /// in one of the usual places.
-    private static func loginShellFinds(_ binary: String) -> Bool {
+    static func shellQuoted(_ path: String) -> String {
+        path.allSatisfy { $0.isLetter || $0.isNumber || "/._-+~".contains($0) }
+            ? path : "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    /// The login shell's own answer, by path.
+    private static func loginShellFinds(_ binary: String) -> String? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        p.arguments = ["-lc", "command -v \(binary) >/dev/null 2>&1"]
-        p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+        p.arguments = ["-lc", "command -v \(binary)"]
+        let out = Pipe()
+        p.standardOutput = out; p.standardError = FileHandle.nullDevice
         let done = DispatchSemaphore(value: 0)
         p.terminationHandler = { _ in done.signal() }
-        guard (try? p.run()) != nil else { return false }
+        guard (try? p.run()) != nil else { return nil }
         // A shell stuck on its own startup is not a reason to stop the app.
         guard done.wait(timeout: .now() + 3) == .success else {
             p.terminate()
-            return false
+            return nil
         }
-        return p.terminationStatus == 0
+        guard p.terminationStatus == 0 else { return nil }
+        let found = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        // An alias or function prints its definition, not a path; the bare
+        // name is what the shell runs then.
+        return found.hasPrefix("/") ? found : binary
     }
 
     /// Run a command in a new window of the first installed terminal.

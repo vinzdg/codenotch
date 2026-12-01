@@ -52,12 +52,27 @@ enum CursorSafeStorage {
         return aes128CBCDecrypt(ciphertext: Data(ciphertext), key: key)
     }
 
+    /// The Keychain password that last opened a token. Read once: every usage
+    /// refresh decrypts, and a reader allowed only once ("Allow" rather than
+    /// "Always Allow") was asked again on each of them.
+    private static var cachedPassword: Data?
+    private static let cacheLock = NSLock()
+
     private static func decryptV1(payloadB64: String) -> String? {
+        cacheLock.lock()
+        let cached = cachedPassword
+        cacheLock.unlock()
+        if let cached, let plain = decryptV1(payloadB64: payloadB64, password: cached) {
+            return plain
+        }
         for entry in keychainEntries {
             guard let secret = KeychainItem.read(service: entry.service, account: entry.account),
                   let password = secret.data(using: .utf8),
                   let plain = decryptV1(payloadB64: payloadB64, password: password)
             else { continue }
+            cacheLock.lock()
+            cachedPassword = password
+            cacheLock.unlock()
             return plain
         }
         return nil

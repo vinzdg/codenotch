@@ -806,7 +806,9 @@ final class UsageStore: ObservableObject {
             if let install, !TerminalCommand.isInstalled(command: command) {
                 NSWorkspace.shared.open(install)
             } else {
-                TerminalCommand.run(command)
+                // By full path: found off the user's own PATH, the bare name
+                // was "command not found" in the window it opened.
+                TerminalCommand.run(TerminalCommand.resolved(command: command))
             }
             return true
         }
