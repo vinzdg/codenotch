@@ -84,6 +84,57 @@ final class ClaudeLiveActivityTests: XCTestCase {
         XCTAssertNil(live.startedAt, "the turn's start is not in the tail")
     }
 
+    /// A skill's instructions, an image's note: written by Claude Code into
+    /// the conversation, as a user record no one typed.
+    private let note: [String: Any] = [
+        "type": "user", "isMeta": true, "timestamp": "2026-11-27T03:05:00.000Z",
+        "message": ["role": "user", "content": [["type": "text", "text": "Base directory for this skill: /x"]]],
+    ]
+
+    private let toolResult: [String: Any] = ["type": "user", "message": ["content": [
+        ["type": "tool_result", "tool_use_id": "t1", "content": "ok"]]]]
+
+    func testASkillLoadedMidTurnDoesNotRestartIt() throws {
+        let data = tail([prompt,
+                         reply(id: "m1", tokens: 120, blocks: [["type": "tool_use", "name": "Skill", "input": [:]]]),
+                         toolResult, note, note,
+                         reply(id: "m2", tokens: 30, blocks: [["type": "text", "text": "Following it."]])])
+        let live = try XCTUnwrap(ClaudeLiveActivity.read(tail: data))
+        XCTAssertEqual(live.tokens, 150)
+        XCTAssertEqual(live.startedAt, ISO8601DateFormatter().date(from: "2026-11-27T03:00:00Z"))
+    }
+
+    func testANoteWrittenBesideThePromptDoesNotMoveItsStart() throws {
+        let data = tail([prompt, note, reply(id: "m1", tokens: 30, blocks: [["type": "text", "text": "Hi."]])])
+        let live = try XCTUnwrap(ClaudeLiveActivity.read(tail: data))
+        XCTAssertEqual(live.tokens, 30)
+        XCTAssertEqual(live.startedAt, ISO8601DateFormatter().date(from: "2026-11-27T03:00:00Z"))
+    }
+
+    func testANoteAfterAFinishedReplyStartsATurn() throws {
+        // A stop hook sends Claude back to work with a record of the same
+        // kind, and no prompt before it.
+        let data = tail([prompt, reply(id: "m1", tokens: 120, blocks: [["type": "text", "text": "Done."]]),
+                         note, reply(id: "m2", tokens: 30, blocks: [["type": "text", "text": "Again."]])])
+        let live = try XCTUnwrap(ClaudeLiveActivity.read(tail: data))
+        XCTAssertEqual(live.tokens, 30)
+        XCTAssertEqual(live.startedAt, ISO8601DateFormatter().date(from: "2026-11-27T03:05:00Z"))
+    }
+
+    func testATurnCutByTheTailIsNotTimedFromANote() throws {
+        let data = tail([toolResult, note, reply(id: "m9", tokens: 70, blocks: [["type": "text", "text": "On."]])])
+        let live = try XCTUnwrap(ClaudeLiveActivity.read(tail: data))
+        XCTAssertEqual(live.tokens, 0, "only part of the turn is in view: no count that could fall")
+        XCTAssertNil(live.startedAt)
+    }
+
+    func testANoteFirstInTheTailIsNotTheTurnsStart() throws {
+        let data = tail([note, reply(id: "m9", tokens: 70, blocks: [["type": "text", "text": "On."]])])
+        let live = try XCTUnwrap(ClaudeLiveActivity.read(tail: data))
+        XCTAssertEqual(live.tokens, 0)
+        XCTAssertNil(live.startedAt, "what it was written behind is cut off")
+    }
+
     func testTokensReadLikeTheTerminal() {
         XCTAssertEqual(ClaudeLiveActivity.tokensText(980), "↓ 980")
         XCTAssertEqual(ClaudeLiveActivity.tokensText(2_340), "↓ 2.3k")
