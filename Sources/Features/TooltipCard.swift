@@ -444,8 +444,11 @@ func paceMarkerX(position: Double, trackWidth: CGFloat, markerWidth: CGFloat) ->
 
 /// The tick on a window's bar marking the share of the cycle elapsed — where
 /// the fill *should* be, so a glance says whether the burn is ahead of the
-/// clock or behind it. Slightly taller than the bar, so its ends land on the
-/// card's own background where the contrast holds whatever the fill colour is.
+/// clock or behind it. Taller than the bar, so its ends land on the card's
+/// own background, and edged (see `PaceTick`) for the part over the fill.
+/// Drawn as an overlay on the bar rather than inside it: inside the bar's
+/// `ZStack` it set the stack's height, and the bar grew to the tick's height
+/// instead of the tick sticking out of the bar.
 /// Hidden from VoiceOver: the pace line below the bar already says it in words.
 private struct PaceMarker: View {
     /// 0...1 from the leading edge, on the bar's own terms — see
@@ -455,10 +458,9 @@ private struct PaceMarker: View {
     private var width: CGFloat { Design.px(2) }
 
     var body: some View {
-        RoundedRectangle(cornerRadius: width / 2, style: .continuous)
-            .fill(Palette.textPrimary)
-            // Whole points, so it overhangs the bar evenly above and below.
-            .frame(width: width, height: (NotchLayout.barHeight + Design.px(6)).rounded())
+        // Whole points, so it overhangs the bar evenly above and below: 2pt
+        // each side, so the ends clear the bar's edge as well as the bar.
+        PaceTick(width: width, length: (NotchLayout.barHeight + Design.px(11)).rounded())
             .offset(x: paceMarkerX(position: position, trackWidth: trackWidth, markerWidth: width))
             .accessibilityHidden(true)
     }
@@ -544,12 +546,14 @@ private struct LimitWindowRow: View {
                     ZStack(alignment: .leading) {
                         Capsule().fill(Palette.barTrack)
                         Capsule().fill(barColor).frame(width: fillWidth)
+                    }
+                    .frame(width: trackWidth, height: NotchLayout.barHeight)
+                    .overlay(alignment: .leading) {
                         if showsUsagePace,
                            let marker = window.paceMarkerFraction(now: now, showingRemaining: showsRemaining) {
                             PaceMarker(position: marker, trackWidth: trackWidth)
                         }
                     }
-                    .frame(width: trackWidth, height: NotchLayout.barHeight)
                     .padding(.top, NotchLayout.labelToBar)
                 }
 

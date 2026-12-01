@@ -1828,6 +1828,41 @@ VoiceOver text keep the true number. Pinned by
 `testASmallContextStillReadsAsAnArc` and `testTheMinimumArcIsLongerThanItsCaps`
 in `NotchLayoutTests`.
 
+## The pace tick
+
+### An edge, not a different ink
+
+With "Show usage pace" on, a tick on each bar and ring marks where the fill
+would be if the window were being spent evenly. It is drawn in the text ink,
+white in dark and black in light, and white all but vanishes on the light
+fills: about 1.1:1 on the watch yellow (#F2FF00), 1.3:1 on the ample green
+and 1.1:1 on the off-white accent.
+
+The tick keeps that ink and carries an edge of the opposite one (`PaceTick`,
+`Palette.paceTickEdge`). Over a fill the edge is what reads; on the card's own
+background it melts in and the tick's ends carry the contrast. It was picked
+from five versions, viewed in every surface style, both appearances, Reduce
+transparency and the menu-bar card. The tick as it was, the layout fix alone
+and a longer tick were all faint on yellow. A tick that turns black over light
+fills changes colour as it moves, and its black ends vanish on a black card.
+Nothing changes with the option off, which is the default.
+
+On a bar the edge is 1pt, and the tick overhangs the 4pt bar by 2pt above and
+below. It is an overlay on the bar rather than part of the bar's `ZStack`:
+inside it, the tick set the stack's height and the bar grew to 6pt instead of
+the tick sticking out.
+
+On a ring the edge is half a point, and the main ring's tick, edge included,
+spans the track and no more. A full point made the weekly tick wider than its
+ring and reached into the glyph's box on the inside ring. With the outside
+weekly ring, an overhanging tick also ran into the weekly one whenever both
+windows stood at the same point of their cycles, and the two read as one mark.
+Pinned by `testPaceMarkerOverhangsABarThatKeepsItsHeight` and the other
+`PaceMarkerRenderTests`,
+`testTheWeeklyPaceTickStaysWithinTheWeeklyRingsClearances` and
+`testAlignedPaceTicksStayApartWithTheOutsideWeeklyRing` in `NotchLayoutTests`,
+and `PaletteAppearanceTests`.
+
 ## How current the numbers are
 
 ### A fetch every thirty seconds served from a half-hour-old file
