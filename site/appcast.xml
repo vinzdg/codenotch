@@ -3,22 +3,12 @@
     <channel>
         <title>Codenotch</title>
         <item>
-            <title>1.27.0</title>
-            <pubDate>Fri, 27 Nov 2026 15:13:54 +0700</pubDate>
-            <sparkle:version>29</sparkle:version>
-            <sparkle:shortVersionString>1.27.0</sparkle:shortVersionString>
+            <title>1.28.0</title>
+            <pubDate>Tue, 01 Dec 2026 14:09:27 +0700</pubDate>
+            <sparkle:version>30</sparkle:version>
+            <sparkle:shortVersionString>1.28.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-            <description><![CDATA[<p>Codedock: a pill beside the Dock to talk to your Claude Code sessions without leaving what you are doing.</p>
-<ul>
-<li><b>Codedock</b>: turn it on in Settings → Appearance → Codedock. It shows the session's usage ring and what Claude is doing right now, and sends what you type straight into its terminal: VS Code, Cursor, Terminal, iTerm2 and more.</li>
-<li><b>Every session, one click away</b>: step through them by repository, or open the list grouped by repository and branch.</li>
-<li><b>Slash commands, questions and the conversation</b>: type / for Claude Code's commands, /model and others with their options; answer Claude's questions; open the latest exchange; stop a turn with Esc.</li>
-<li><b>Images inline</b>: paste or drop an image and it sits in the sentence as a small frame.</li>
-<li><b>Your look</b>: Dark, Match the Dock, Flat Black or Flat White, left or right of the Dock.</li>
-<li>A Claude session with a shell left running in the background now reads as ready, not working.</li>
-</ul>
-]]></description>
-            <enclosure url="https://hivinz.com/Codenotch-1.27.0.dmg" length="14668677" type="application/octet-stream" sparkle:edSignature="g+8T4ne38aOKgl1h40mDeSc6gldJ2Ne3Qvk9MUqWGHH+iHeKTz08Q9iwppcpAyIHidJfIMhxml5EO23mTZoSCg=="/>
+            <enclosure url="https://hivinz.com/Codenotch-1.28.0.dmg" length="14485254" type="application/octet-stream" sparkle:edSignature="4KNWSlKrFeEMK6ar8mch9S+zGVU7dPHx9GKfZ6VoH7Kj6daqgFbYaVDkoD1XgA0akhiVmU3TSb4aYxyVnPFUAA=="/>
         </item>
     </channel>
 </rss>
