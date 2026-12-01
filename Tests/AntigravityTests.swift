@@ -2256,4 +2256,103 @@ final class AntigravityOmpUsageTests: XCTestCase {
         """
         XCTAssertEqual(AntigravityBridge.orphanPIDs(in: table), [101])
     }
+
+    func testIsACPDetectsAntigravityACPSubcommand() {
+        XCTAssertTrue(AntigravityBridge.isACP(
+            "  33412 /Users/me/.t3/tools/antigravity-acp/darwin-arm64/antigravity acp --gemini-dir /tmp/x"
+        ))
+        XCTAssertFalse(AntigravityBridge.isACP(
+            "  33413 /Users/me/.local/bin/antigravity --version"
+        ))
+        XCTAssertFalse(AntigravityBridge.isACP(
+            "  33414 /bin/zsh -c antigravity acp"
+        ))
+    }
+
+    /// When `daily-cloudcode-pa` returns only the third-party group, `quota`
+    /// must continue to `cloudcode-pa` and merge so Gemini is not reported as
+    /// unavailable.
+    func testQuotaContinuesToProdWhenDailyOmitsPreferredFamily() async throws {
+        let key = "antigravityHeadlineModel"
+        let saved = UserDefaults.standard.string(forKey: key)
+        UserDefaults.standard.set(AntigravityHeadlineModel.gemini.rawValue, forKey: key)
+        defer {
+            if let saved {
+                UserDefaults.standard.set(saved, forKey: key)
+            } else {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+        }
+
+        QuotaEndpointStub.reset()
+        let provider = AntigravityProvider(session: QuotaEndpointStub.session())
+        let windows = try await provider.quota(token: "tok", isACP: false) ?? []
+        let ids = Set(windows.map(\.id))
+
+        XCTAssertEqual(QuotaEndpointStub.hosts, [
+            "daily-cloudcode-pa.googleapis.com",
+            "cloudcode-pa.googleapis.com"
+        ])
+        XCTAssertTrue(ids.contains("gemini-5h"))
+        XCTAssertTrue(ids.contains("gemini-weekly"))
+        XCTAssertTrue(ids.contains("3p-5h"))
+        XCTAssertTrue(ids.contains("3p-weekly"))
+    }
+}
+
+private final class QuotaEndpointStub: URLProtocol {
+    private static let lock = NSLock()
+    private static var seenHosts: [String] = []
+
+    static func reset() {
+        lock.lock(); seenHosts = []; lock.unlock()
+    }
+
+    static var hosts: [String] {
+        lock.lock(); defer { lock.unlock() }
+        return seenHosts
+    }
+
+    static func session() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [QuotaEndpointStub.self]
+        return URLSession(configuration: config)
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let host = request.url?.host ?? ""
+        Self.lock.lock(); Self.seenHosts.append(host); Self.lock.unlock()
+        let body: String
+        if host == "daily-cloudcode-pa.googleapis.com" {
+            body = """
+            {"groups":[{"displayName":"Claude and GPT models","buckets":[
+              {"bucketId":"3p-5h","displayName":"Five Hour Limit Remaining","window":"5h","remainingFraction":1},
+              {"bucketId":"3p-weekly","displayName":"Weekly Limit Remaining","window":"weekly","remainingFraction":1}
+            ]}]}
+            """
+        } else {
+            body = """
+            {"groups":[
+              {"displayName":"Gemini Models","buckets":[
+                {"bucketId":"gemini-5h","displayName":"Five Hour Limit Remaining","window":"5h","remainingFraction":0.8},
+                {"bucketId":"gemini-weekly","displayName":"Weekly Limit Remaining","window":"weekly","remainingFraction":0.9}
+              ]},
+              {"displayName":"Claude and GPT models","buckets":[
+                {"bucketId":"3p-5h","displayName":"Five Hour Limit Remaining","window":"5h","remainingFraction":1},
+                {"bucketId":"3p-weekly","displayName":"Weekly Limit Remaining","window":"weekly","remainingFraction":1}
+              ]}
+            ]}
+            """
+        }
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200,
+                                       httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }

@@ -503,8 +503,15 @@ actor AntigravityProvider: UsageProvider {
     }
 
     /// Ask for the account's quota, returning nil when it is not allowed to.
-    private func quota(token: String, project: String? = nil, isACP: Bool = false) async throws -> [LimitWindow]? {
+    ///
+    /// When the first endpoint returns a subset that omits the chosen headline
+    /// family (for example, `daily-cloudcode-pa` answering with third-party
+    /// buckets only while `cloudcode-pa` also serves Gemini), continue to the
+    /// next endpoint and merge the results.
+    func quota(token: String, project: String? = nil, isACP: Bool = false) async throws -> [LimitWindow]? {
         let candidateEndpoints = isACP ? [prodQuotaEndpoint, quotaEndpoint] : [quotaEndpoint, prodQuotaEndpoint]
+        let preferred = Preferences.storedAntigravityHeadlineModel().rawValue
+        var collected: [LimitWindow] = []
         for url in candidateEndpoints {
             var request = URLRequest(url: url)
             request.httpMethod = "POST"
@@ -522,10 +529,15 @@ actor AntigravityProvider: UsageProvider {
             if let (data, response) = try? await session.data(for: request),
                (response as? HTTPURLResponse)?.statusCode == 200 {
                 let parsed = Self.windows(in: data)
-                if !parsed.isEmpty { return parsed }
+                if !parsed.isEmpty {
+                    collected = Self.union(collected, parsed)
+                    if collected.contains(where: { $0.id.hasPrefix(preferred) }) {
+                        return collected
+                    }
+                }
             }
         }
-        return nil
+        return collected.isEmpty ? nil : collected
     }
 
     /// Turns a quota summary into standard limit windows.

@@ -77,9 +77,15 @@ enum AntigravityBridge {
         return URL(fileURLWithPath: String(fields[1])).lastPathComponent == "agy"
     }
 
-    /// ACP runs as `agy_acp_server.par` or `localharness_external`.
+    /// ACP runs as `agy_acp_server.par`, `localharness_external`, or `antigravity acp`.
     static func isACP(_ line: Substring) -> Bool {
-        line.contains("agy_acp_server") || line.contains("localharness_external")
+        if line.contains("agy_acp_server") || line.contains("localharness_external") {
+            return true
+        }
+        let fields = line.trimmingCharacters(in: .whitespaces).split(separator: " ")
+        guard fields.count >= 3 else { return false }
+        return URL(fileURLWithPath: String(fields[1])).lastPathComponent == "antigravity"
+            && fields[2] == "acp"
     }
 
     /// Whether an Antigravity ACP server process is currently running.
