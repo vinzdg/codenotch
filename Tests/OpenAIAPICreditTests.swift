@@ -21,6 +21,44 @@ final class OpenAIAPICreditTests: XCTestCase {
         XCTAssertFalse(provider.skipsIdleRefresh)
     }
 
+    @MainActor
+    func testCalibratedRefreshMovesBothGaugeValuesWithoutNewBalance() async throws {
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-06-10T18:00:00Z"))
+        let saved = OpenAIAPICreditGrant(issued: "2026-06-01", expires: "2026-07-01",
+                                         granted: 435, available: 426, recordedAt: now)
+        let provider = OpenAIAPICreditsProvider()
+        let usage = CodexTokenUsage(dailyUsageBuckets: [.init(startDate: "2026-06-10", tokens: 25)])
+        var calibration: OpenAIAPICreditGrant?
+        let first = try await provider.fetchSnapshot(grant: saved, now: now, readCost: { _, _ in 12 },
+                                                      persistCalibration: { calibration = $0 }) { _ in usage }
+        let anchored = try XCTUnwrap(calibration)
+        XCTAssertEqual(anchored.available, 426)
+        XCTAssertEqual(anchored.costsBaseline, 12)
+        let next = try await provider.fetchSnapshot(grant: anchored, now: now.addingTimeInterval(45),
+                                                     readCost: { _, _ in 16 }) { _ in usage }
+        XCTAssertEqual(next.fidelity, .derived)
+        XCTAssertEqual(next.headline?.label, "Estimated credit usage")
+        XCTAssertEqual(try XCTUnwrap(first.usedFraction), 9.0 / 435, accuracy: 0.000001)
+        XCTAssertEqual(try XCTUnwrap(next.usedFraction), 13.0 / 435, accuracy: 0.000001)
+        XCTAssertEqual(next.windows.first?.usedFraction, next.usedFraction)
+        XCTAssertNotEqual(StatusItemController.headline(for: next), StatusItemController.headline(for: first))
+        XCTAssertEqual(next.tokenUsage, usage)
+    }
+
+    func testCostFailureKeepsLiveActivityAndLabelsSavedBalance() async throws {
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-06-10T18:00:00Z"))
+        let grant = OpenAIAPICreditGrant(issued: "2026-06-01", expires: "2026-07-01",
+                                        granted: 100, available: 75, recordedAt: now, costsBaseline: 20)
+        let usage = CodexTokenUsage(dailyUsageBuckets: [.init(startDate: "2026-06-10", tokens: 25)])
+        let snapshot = try await OpenAIAPICreditsProvider().fetchSnapshot(
+            grant: grant, now: now, readCost: { _, _ in throw UsageProviderError.badResponse(status: 503) }
+        ) { _ in usage }
+        XCTAssertEqual(snapshot.usedFraction, 0.25)
+        XCTAssertEqual(snapshot.headline?.label, "Saved credit balance")
+        XCTAssertEqual(snapshot.fidelity, .manual)
+        XCTAssertEqual(snapshot.tokenUsage, usage)
+    }
+
     func testExistingSavedGrantDecodesWithoutTreatingItAsAFreshBalance() throws {
         let json = #"{"issued":"2026-06-01","expires":"2026-07-01","granted":100,"available":75,"costAtSnapshot":3}"#
         let grant = try JSONDecoder().decode(OpenAIAPICreditGrant.self, from: Data(json.utf8))
