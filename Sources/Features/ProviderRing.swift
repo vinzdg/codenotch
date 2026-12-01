@@ -517,8 +517,8 @@ struct RingPaceMarker: View {
 /// design's widths are fractions of a pixel — `Design.px(2)` is 1.5 on a
 /// Retina screen — and the renderer snaps a stroke's edges to the pixel
 /// grid, so the tick drew 1 or 2 pixels wide by where it stood: a bar's
-/// changed width as it moved, and a ring's was one or the other by where
-/// the ring sat, at every angle. The edges are snapped before the ring's
+/// changed width as it moved, and how wide a ring's came out depended on
+/// where the ring sat, not on its angle. The edges are snapped before the ring's
 /// rotation and any scale after layout (the notch's size choice, the Dock
 /// chat) are applied, on the display's own grid, so the display's scale is
 /// the right one to count by there too.

@@ -1868,9 +1868,9 @@ and `PaletteAppearanceTests`.
 The tick's width, `Design.px(2)`, is 0.75pt: 1.5 device pixels on a Retina
 screen. The renderer snaps a stroke's edges to the pixel grid, so a bar's tick
 drew 1 or 2 pixels wide by where it stood, and changed width as it moved with
-the time — narrow when the card opened, wider a moment later. A ring's tick
-was 1 or 2 pixels by where the ring sat, at every angle: the edges are
-snapped before the tick is turned to its angle, and before any scale the
+the time — narrow when the card opened, wider a moment later. How wide a
+ring's tick came out depended on where the ring sat, not on its angle: the
+edges are snapped before the tick is turned to its angle, and before any scale the
 notch's size choice or the Dock chat applies. `PaceTick` now rounds its width to whole device pixels
 (`Design.devicePixels`), never less than one: 2 pixels for the bar's and the
 main ring's tick on a Retina screen, 1 for the weekly ring's. On a 1x display
