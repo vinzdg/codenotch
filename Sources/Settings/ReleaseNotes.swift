@@ -32,6 +32,28 @@ enum ReleaseNotes {
     static var all: [ReleaseNote] {
         [
             ReleaseNote(
+                version: "1.28.0",
+                headline: L10n.t("Cursor reads again on its newest builds, sign-in buttons find their tools, and a ring that can lead with the fullest limit."),
+                changes: [
+                    ReleaseNote.Change(
+                        title: L10n.t("Cursor, signed in"),
+                        detail: L10n.t("Recent Cursor builds encrypt their sign-in token; Codenotch now opens it, so the ring no longer asks you to sign in while the editor is signed in. The first read may ask once for Keychain access to Cursor Safe Storage.")
+                    ),
+                    ReleaseNote.Change(
+                        title: L10n.t("Sign-in buttons find their tools"),
+                        detail: L10n.t("Sign in to Grok and Codex now run the tool by its full path, so a tool installed outside your terminal's PATH no longer says \"command not found\".")
+                    ),
+                    ReleaseNote.Change(
+                        title: L10n.t("The fullest limit on the ring"),
+                        detail: L10n.t("Turn on Ring shows the fullest limit in Settings → Appearance, and the main ring follows whichever window — session, week or month — is closest to running out.")
+                    ),
+                    ReleaseNote.Change(
+                        title: L10n.t("More"),
+                        detail: L10n.t("A readable pace tick on yellow and green bars; cards stay dark over a light window; DeepSeek's whole balance under its ring; Activity prices Codex and Claude sessions correctly; token streaks on Buddhist and Japanese calendars; limit alerts on remaining budgets; and a running Antigravity step reads as work.")
+                    ),
+                ]
+            ),
+            ReleaseNote(
                 version: "1.27.0",
                 headline: L10n.t("Codedock: a pill beside the Dock to talk to your Claude Code sessions without leaving what you are doing."),
                 changes: [
