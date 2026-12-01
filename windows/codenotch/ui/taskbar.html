@@ -57,7 +57,7 @@ function headline(item){
  if(item.provider==='claude')return byId('session')||byId('five_hour')||byId('spend');
  if(item.provider==='codex')return windows.find(window=>codexWindowKind(window)==='five_hour')||null;
  if(item.provider==='mistral')return windows[0]||null;
- const ids={cursor:'included',glm:'session',deepseek:'credits',opencode:'rolling',commandcode:'monthly',qoder:'quota',grok:'credits',copilot:'premium_interactions'};
+ const ids={cursor:'included',glm:'session',deepseek:'credits',opencode:'rolling',commandcode:'monthly',qoder:'quota',grok:'credits',copilot:'premium_interactions',workbuddy:'context'};
  return byId(item.headline_id||ids[item.provider])||(item.provider==='cursor'?byId('api'):item.provider==='deepseek'?(byId('balance')||byId('today')):null);
 }
 function weekly(item){
