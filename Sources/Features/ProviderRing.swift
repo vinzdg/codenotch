@@ -519,6 +519,9 @@ struct RingPaceMarker: View {
 /// grid, so a bar's tick drew 1 or 2 pixels wide by where it stood and
 /// changed width as it moved, and a ring's tick drew heavier at 12, 3, 6 and
 /// 9 o'clock, the angles where it lines up with the grid, than in between.
+/// The display's scale is the right one to count by even where the rings are
+/// scaled after layout (the notch's size choice, the Dock chat): the edges
+/// are snapped before that scale is applied, on the display's own grid.
 struct PaceTick: View {
     let width: CGFloat
     let length: CGFloat

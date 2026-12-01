@@ -745,6 +745,40 @@ final class PaceMarkerRenderTests: XCTestCase {
         }
     }
 
+    /// The notch's size choice, the corner passage and the Dock chat scale
+    /// the rings with `scaleEffect` after layout. The renderer snaps the
+    /// tick's edges before that scale, on the display's own grid, so the
+    /// display's whole pixels are what keep the tick even there too: the ink
+    /// it draws stays the same at every offset. A width of 1.5 display pixels
+    /// came out as 1 or 2 pixels' worth, scaled — about 0.84 or 1.67 at Small.
+    func testPaceTickKeepsItsInkInsideAScaleEffect() throws {
+        let displayScale: CGFloat = 2
+        for drawingScale in [NotchSize.small.scale, NotchSize.large.scale, 49 / NotchLayout.ringDiameter] {
+            for width in [Design.px(2), RingPaceMarker.weeklyWidth] {
+                var inks: [CGFloat] = []
+                for step in 0..<10 {
+                    let tick = PaceTick(width: width, length: 6, edge: RingPaceMarker.edge)
+                        .offset(x: CGFloat(step) / 10)
+                        .frame(width: 12, height: 10)
+                        .scaleEffect(drawingScale)
+                        .background(Color.black)
+                        .environment(\.colorScheme, .dark)
+                    let renderer = ImageRenderer(content: tick)
+                    renderer.scale = displayScale
+                    let pixels = NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
+                    let middle = pixels.pixelsHigh / 2
+                    inks.append((0..<pixels.pixelsWide).reduce(0) { ink, x in
+                        ink + (pixels.colorAt(x: x, y: middle)?.usingColorSpace(.sRGB)?.redComponent ?? 0)
+                    })
+                }
+                let least = try XCTUnwrap(inks.min()), most = try XCTUnwrap(inks.max())
+                XCTAssertGreaterThan(least, 0, "width \(width)pt scaled \(drawingScale): no tick drawn")
+                XCTAssertLessThan(most / least, 1.2,
+                                  "width \(width)pt scaled \(drawingScale): ink ranges \(least) to \(most) by offset")
+            }
+        }
+    }
+
     /// The same on a bar in the card, as the tick moves along it with time:
     /// two device pixels wherever it stands. It drew one pixel wide in some
     /// places and two in others before.
