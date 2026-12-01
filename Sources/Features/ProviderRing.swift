@@ -516,12 +516,12 @@ struct RingPaceMarker: View {
 /// Its width is drawn in whole device pixels (`Design.devicePixels`). The
 /// design's widths are fractions of a pixel — `Design.px(2)` is 1.5 on a
 /// Retina screen — and the renderer snaps a stroke's edges to the pixel
-/// grid, so a bar's tick drew 1 or 2 pixels wide by where it stood and
-/// changed width as it moved, and a ring's tick drew heavier at 12, 3, 6 and
-/// 9 o'clock, the angles where it lines up with the grid, than in between.
-/// The display's scale is the right one to count by even where the rings are
-/// scaled after layout (the notch's size choice, the Dock chat): the edges
-/// are snapped before that scale is applied, on the display's own grid.
+/// grid, so the tick drew 1 or 2 pixels wide by where it stood: a bar's
+/// changed width as it moved, and a ring's was one or the other by where
+/// the ring sat, at every angle. The edges are snapped before the ring's
+/// rotation and any scale after layout (the notch's size choice, the Dock
+/// chat) are applied, on the display's own grid, so the display's scale is
+/// the right one to count by there too.
 struct PaceTick: View {
     let width: CGFloat
     let length: CGFloat

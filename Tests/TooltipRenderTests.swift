@@ -745,38 +745,49 @@ final class PaceMarkerRenderTests: XCTestCase {
         }
     }
 
-    /// The notch's size choice, the corner passage and the Dock chat scale
-    /// the rings with `scaleEffect` after layout. The renderer snaps the
-    /// tick's edges before that scale, on the display's own grid, so the
+    /// A ring's tick is turned to its angle with `rotationEffect`, and the
+    /// notch's size choice, the corner passage and the Dock chat scale the
+    /// rings with `scaleEffect`, both after layout. The renderer snaps the
+    /// tick's edges before either, on the display's own grid, so the
     /// display's whole pixels are what keep the tick even there too: the ink
-    /// it draws stays the same at every offset. A width of 1.5 display pixels
-    /// came out as 1 or 2 pixels' worth, scaled — about 0.84 or 1.67 at Small.
-    func testPaceTickKeepsItsInkInsideAScaleEffect() throws {
+    /// it draws stays the same at every offset, at every angle and size. A
+    /// width of 1.5 display pixels came out as 1 or 2 pixels' worth by where
+    /// the tick sat, whatever the angle — about 0.84 or 1.67 at Small.
+    func testPaceTickKeepsItsInkInsideARotationOrScaleEffect() throws {
         let displayScale: CGFloat = 2
-        // Small and Large, the Dock chat's badge, and about what a notch
-        // merged with the hardware's is drawn at.
-        for drawingScale in [NotchSize.small.scale, NotchSize.large.scale, 49 / NotchLayout.ringDiameter, 0.5] {
+        // Ring angles off and on the axes; Small and Large, the Dock chat's
+        // badge, and about what a notch merged with the hardware's is drawn at.
+        let transforms: [(degrees: Double, scale: CGFloat)] = [
+            (30, 1), (45, 1), (90, 1), (135, 1),
+            (0, NotchSize.small.scale), (0, NotchSize.large.scale),
+            (0, 49 / NotchLayout.ringDiameter), (30, 0.5),
+        ]
+        for (degrees, drawingScale) in transforms {
             for width in [Design.px(2), RingPaceMarker.weeklyWidth] {
                 var inks: [CGFloat] = []
                 for step in 0..<10 {
                     let tick = PaceTick(width: width, length: 6, edge: RingPaceMarker.edge)
                         .offset(x: CGFloat(step) / 10)
-                        .frame(width: 12, height: 10)
+                        .frame(width: 12, height: 12)
+                        .rotationEffect(.degrees(degrees))
                         .scaleEffect(drawingScale)
                         .background(Color.black)
                         .environment(\.colorScheme, .dark)
                     let renderer = ImageRenderer(content: tick)
                     renderer.scale = displayScale
                     let pixels = NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
-                    let middle = pixels.pixelsHigh / 2
-                    inks.append((0..<pixels.pixelsWide).reduce(0) { ink, x in
-                        ink + (pixels.colorAt(x: x, y: middle)?.usingColorSpace(.sRGB)?.redComponent ?? 0)
-                    })
+                    var ink: CGFloat = 0
+                    for y in 0..<pixels.pixelsHigh {
+                        for x in 0..<pixels.pixelsWide {
+                            ink += pixels.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)?.redComponent ?? 0
+                        }
+                    }
+                    inks.append(ink)
                 }
                 let least = try XCTUnwrap(inks.min()), most = try XCTUnwrap(inks.max())
-                XCTAssertGreaterThan(least, 0, "width \(width)pt scaled \(drawingScale): no tick drawn")
+                XCTAssertGreaterThan(least, 0, "width \(width)pt at \(degrees)° scaled \(drawingScale): no tick drawn")
                 XCTAssertLessThan(most / least, 1.2,
-                                  "width \(width)pt scaled \(drawingScale): ink ranges \(least) to \(most) by offset")
+                                  "width \(width)pt at \(degrees)° scaled \(drawingScale): ink ranges \(least) to \(most) by offset")
             }
         }
     }
