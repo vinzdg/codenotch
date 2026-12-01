@@ -120,6 +120,18 @@ colour. Image set marked as a template with vector data preserved;
 `ApifyProviderTests.testTheGlyphAssetRendersAsAMarkNotASquare` checks the
 native render.
 
+## Droid (Factory)
+
+`Sources/Assets.xcassets/glyph-droid.imageset/droid.svg` is Factory's mark, the
+site favicon at [factory.ai/favicon.svg](https://factory.ai/favicon.svg),
+retrieved on 2026-11-30. The original is a light mark on a solid black
+508 px plate; the plate, clip path and colour-scheme style are dropped, the
+one path keeps its geometry with `fill="#000"` on the root, numeric
+`width="24"` / `height="24"`, and the `viewBox` is a 320 px square centred
+on the ink (`92.50 91.81 320 320`). Image set marked as a template with
+vector data preserved; `DroidUsageTests.testTheGlyphAssetRendersAsAMarkNotASquare`
+checks the native render.
+
 ## llama.cpp
 
 `glyph-llamacpp` uses the official `icon/icon-dark.svg` from
