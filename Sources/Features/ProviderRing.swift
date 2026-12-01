@@ -512,13 +512,22 @@ struct RingPaceMarker: View {
 /// the contrast, which is why the ink stays the card's rather than switching
 /// with the fill: black ends would vanish on a black card. Laid out at the
 /// tick's own size, so the edge does not move it.
+///
+/// Its width is drawn in whole device pixels (`Design.devicePixels`). The
+/// design's widths are fractions of a pixel — `Design.px(2)` is 1.5 on a
+/// Retina screen — and the renderer snaps a stroke's edges to the pixel
+/// grid, so a bar's tick drew 1 or 2 pixels wide by where it stood and
+/// changed width as it moved, and a ring's tick drew heavier at 12, 3, 6 and
+/// 9 o'clock, the angles where it lines up with the grid, than in between.
 struct PaceTick: View {
     let width: CGFloat
     let length: CGFloat
     var edge: CGFloat = Self.edge
     static let edge: CGFloat = 1
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
+        let width = Design.devicePixels(width, scale: displayScale)
         RoundedRectangle(cornerRadius: width / 2, style: .continuous)
             .fill(Palette.textPrimary)
             .frame(width: width, height: length)
