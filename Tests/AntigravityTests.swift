@@ -1,3 +1,4 @@
+import os
 import SQLite3
 import XCTest
 import Sparkle
@@ -1843,18 +1844,277 @@ final class KeychainDuplicateTests: XCTestCase {
     }
 }
 
-/// Which source Antigravity's ring is drawn from, and in what order.
-///
-/// The language server holds the credential and the client identity already,
-/// so it needs nothing from the keychain. Asking it third — after a keychain
-/// read and a round trip to Google — meant that dismissing the keychain prompt
-/// produced an empty ring while the server that would have answered sat running
-/// on the same machine, never asked.
+/// Source selection through the same provider API UsageStore calls.
 final class AntigravitySourceOrderTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        let defaults = UserDefaults.standard
+        for key in ["antigravityHeadlineModel", "antigravityHeadlineLimit", "AntigravityEverBridged"] {
+            let previous = defaults.object(forKey: key)
+            addTeardownBlock { defaults.set(previous, forKey: key) }
+        }
+        defaults.set(AntigravityHeadlineModel.gemini.rawValue, forKey: "antigravityHeadlineModel")
+        defaults.set(AntigravityHeadlineLimit.automatic.rawValue, forKey: "antigravityHeadlineLimit")
+    }
 
     override func tearDown() {
         GoogleStub.reset()
         super.tearDown()
+    }
+
+    func testCLIReadingsUseOfficialSelectionAndIdentifyTheirSource() async throws {
+        UserDefaults.standard.set(true, forKey: "AntigravityEverBridged")
+        let short = LimitWindow(id: "gemini-5h", label: "5-hour Limit", usedFraction: 0.4)
+        let weekly = LimitWindow(id: "gemini-weekly", label: "Weekly Limit", usedFraction: 0.3)
+        let provider: any UsageProvider = AntigravityProvider(session: GoogleStub.session(), localQuota: {
+            XCTFail("The CLI already answered")
+            return nil
+        }, cliQuota: { [short, weekly] })
+
+        let snapshot = try await provider.fetchSnapshot(freshness: .fromSource)
+
+        XCTAssertEqual(snapshot.id, "gemini")
+        XCTAssertEqual(snapshot.fidelity, .official)
+        XCTAssertEqual(snapshot.windows, [short, weekly])
+        XCTAssertEqual(snapshot.headlineID, short.id)
+        XCTAssertEqual(snapshot.weeklyID, weekly.id)
+        XCTAssertEqual(provider.account()?.source, "Antigravity CLI")
+        XCTAssertNil(provider.account()?.label)
+        XCTAssertEqual(GoogleStub.requestCount, 0)
+    }
+
+    func testPartialCLIReportKeepsItsOwnWindows() async throws {
+        let thirdParty = LimitWindow(id: "3p-weekly", label: "Weekly Limit", usedFraction: 0)
+        let provider = AntigravityProvider(session: GoogleStub.session(), localQuota: {
+            XCTFail("Another source may hold a different account")
+            return nil
+        }, cliQuota: { [thirdParty] })
+
+        let snapshot = try await provider.fetchSnapshot()
+
+        XCTAssertEqual(snapshot.windows, [thirdParty, AntigravityProvider.unavailableWindow(for: .gemini)])
+        XCTAssertEqual(snapshot.headlineID, AntigravityProvider.unavailableWindowID)
+        XCTAssertNil(snapshot.weeklyID)
+        XCTAssertEqual(GoogleStub.requestCount, 0)
+    }
+
+    @MainActor
+    func testStorePreservesCompleteCLIQuotaUntilACompleteReportReturns() async throws {
+        // The bridge can serve the preferred family by itself, so the test
+        // exercises the incomplete fallback without reading host credentials.
+        UserDefaults.standard.set(AntigravityHeadlineModel.thirdParty.rawValue, forKey: "antigravityHeadlineModel")
+        let suite = "AntigravitySourceOrderTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let archive = UsageArchive(defaults: defaults)
+        let initial = [
+            LimitWindow(id: "gemini-5h", label: "5-hour Limit", usedFraction: 0.4),
+            LimitWindow(id: "gemini-weekly", label: "Weekly Limit", usedFraction: 0.2),
+            LimitWindow(id: "3p-5h", label: "5-hour Limit", usedFraction: 0),
+            LimitWindow(id: "3p-weekly", label: "Weekly Limit", usedFraction: 0.1)
+        ]
+        let recovered = [
+            LimitWindow(id: "gemini-5h", label: "5-hour Limit", usedFraction: 0.5),
+            LimitWindow(id: "gemini-weekly", label: "Weekly Limit", usedFraction: 0.3),
+            LimitWindow(id: "3p-5h", label: "5-hour Limit", usedFraction: 0.2),
+            LimitWindow(id: "3p-weekly", label: "Weekly Limit", usedFraction: 0.1)
+        ]
+        let bridge = [LimitWindow(id: "3p-hourly", label: "5-hour Limit", usedFraction: 0.3)]
+        let partialCLI = [recovered[0], recovered[1], LimitWindow(id: "3p-5h", label: "No reading")]
+        let attempts = OSAllocatedUnfairLock(initialState: 0)
+        let bridgeReads = OSAllocatedUnfairLock(initialState: 0)
+        let provider = AntigravityProvider(session: GoogleStub.session(), localQuota: {
+            bridgeReads.withLock { $0 += 1 }
+            return bridge
+        }, cliQuota: {
+            let attempt = attempts.withLock {
+                $0 += 1
+                return $0
+            }
+            switch attempt {
+            case 1: return initial
+            case 2: throw UsageProviderError.timedOut
+            case 3: return partialCLI
+            default: return recovered
+            }
+        })
+        let store = UsageStore(providers: [provider], staleAfter: 0, archive: archive)
+
+        await store.refresh(freshness: .fromSource)
+        let saved = try XCTUnwrap(archive.load()[provider.id])
+        XCTAssertEqual(store.snapshots.first?.windows, initial)
+        XCTAssertEqual(saved.snapshot.windows, initial)
+        XCTAssertEqual(store.providerSummaries.first?.account?.source, "Antigravity CLI")
+
+        for scenario in ["CLI timeout with a partial bridge report", "partial CLI report"] {
+            await store.refresh(freshness: .fromSource)
+            XCTAssertEqual(store.snapshots.first?.windows, initial, scenario)
+            XCTAssertEqual(store.snapshots.first?.status, .stale(since: saved.fetchedAt), scenario)
+            XCTAssertEqual(archive.load()[provider.id]?.snapshot.windows, initial, scenario)
+            XCTAssertEqual(archive.load()[provider.id]?.fetchedAt, saved.fetchedAt, scenario)
+            XCTAssertEqual(store.providerSummaries.first?.account?.source, "Antigravity CLI", scenario)
+        }
+        XCTAssertEqual(bridgeReads.withLock { $0 }, 1)
+
+        await store.refresh(freshness: .fromSource)
+        let replacement = try XCTUnwrap(archive.load()[provider.id])
+        XCTAssertEqual(store.snapshots.first?.windows, recovered)
+        XCTAssertEqual(store.snapshots.first?.status, .ok)
+        XCTAssertEqual(replacement.snapshot.windows, recovered)
+        XCTAssertGreaterThan(replacement.fetchedAt, saved.fetchedAt)
+        XCTAssertEqual(store.providerSummaries.first?.account?.source, "Antigravity CLI")
+    }
+
+    func testOnlyConsecutiveFreshReportsConfirmReducedCLICoverage() async throws {
+        let gemini = LimitWindow(id: "gemini-5h", label: "5-hour Limit", usedFraction: 0.2)
+        let thirdParty = LimitWindow(id: "3p-5h", label: "5-hour Limit", usedFraction: 0)
+        let confirmed = LimitWindow(id: "gemini-5h", label: "5-hour Limit", usedFraction: 0.6)
+        let attempts = OSAllocatedUnfairLock(initialState: 0)
+        let provider: any UsageProvider = AntigravityProvider(localQuota: { [gemini] }, cliQuota: {
+            let attempt = attempts.withLock {
+                $0 += 1
+                return $0
+            }
+            switch attempt {
+            case 1: return [gemini, thirdParty]
+            case 2, 4: return [gemini]
+            case 3: throw UsageProviderError.timedOut
+            default: return [confirmed]
+            }
+        })
+
+        _ = try await provider.fetchSnapshot(freshness: .fromSource)
+        for freshness: UsageFreshness in [.fromSource, .live, .fromSource, .fromSource] {
+            do {
+                _ = try await provider.fetchSnapshot(freshness: freshness)
+                XCTFail("Expected the reduced coverage to remain unconfirmed")
+            } catch UsageProviderError.apiError {}
+        }
+        XCTAssertEqual(attempts.withLock { $0 }, 4)
+
+        let updated = try await provider.fetchSnapshot(freshness: .fromSource)
+        XCTAssertEqual(updated.windows, [confirmed])
+        let reused = try await provider.fetchSnapshot(freshness: .live)
+        XCTAssertEqual(reused.windows, [confirmed])
+        XCTAssertEqual(attempts.withLock { $0 }, 5)
+    }
+
+    func testCLIErrorFallsBackToTheBridgeAndManualRefreshRetries() async throws {
+        let bridge = LimitWindow(id: "gemini-hourly", label: "5-hour Limit", usedFraction: 0.2)
+        let cli = LimitWindow(id: "gemini-5h", label: "5-hour Limit", usedFraction: 0.7)
+        let attempts = OSAllocatedUnfairLock(initialState: 0)
+        let provider: any UsageProvider = AntigravityProvider(session: GoogleStub.session(), localQuota: { [bridge] },
+            cliQuota: {
+                let attempt = attempts.withLock {
+                    $0 += 1
+                    return $0
+                }
+                switch attempt {
+                case 1: throw AntigravityCLI.Failure.invalidQuota
+                case 2: throw UsageProviderError.timedOut
+                case 3: return [cli]
+                default: return nil
+                }
+            })
+
+        let failed = try await provider.fetchSnapshot()
+        let backedOff = try await provider.fetchSnapshot(freshness: .live)
+        XCTAssertEqual(failed.fidelity, .official)
+        XCTAssertEqual(failed.windows, [bridge])
+        XCTAssertEqual(backedOff.windows, [bridge])
+        XCTAssertEqual(attempts.withLock { $0 }, 1)
+        XCTAssertNotEqual(provider.account()?.source, "Antigravity CLI")
+
+        let timedOut = try await provider.fetchSnapshot(freshness: .fromSource)
+        XCTAssertEqual(timedOut.windows, [bridge])
+        let retried = try await provider.fetchSnapshot(freshness: .fromSource)
+        XCTAssertEqual(retried.windows, [cli])
+        XCTAssertEqual(provider.account()?.source, "Antigravity CLI")
+        XCTAssertEqual(attempts.withLock { $0 }, 3)
+
+        let unavailable = try await provider.fetchSnapshot(freshness: .fromSource)
+        XCTAssertEqual(unavailable.windows, [bridge])
+        XCTAssertNotEqual(provider.account()?.source, "Antigravity CLI")
+        XCTAssertEqual(GoogleStub.requestCount, 0)
+    }
+
+    func testCLICancellationPropagatesWithoutTryingTheBridge() async throws {
+        let cli = LimitWindow(id: "gemini-weekly", label: "Weekly Limit", usedFraction: 0.2)
+        let attempts = OSAllocatedUnfairLock(initialState: 0)
+        let provider = AntigravityProvider(session: GoogleStub.session(), localQuota: {
+            XCTFail("Cancellation must stop the refresh")
+            return nil
+        }, cliQuota: {
+            let attempt = attempts.withLock {
+                $0 += 1
+                return $0
+            }
+            if attempt == 1 { throw CancellationError() }
+            return [cli]
+        })
+
+        do {
+            _ = try await provider.fetchSnapshot()
+            XCTFail("Expected cancellation")
+        } catch is CancellationError {}
+
+        let retried = try await provider.fetchSnapshot(freshness: .live)
+        XCTAssertEqual(retried.windows, [cli])
+    }
+
+    func testCLISuccessReuseEndsAtManualRefreshResetOrDeadline() async throws {
+        let now = Date(timeIntervalSince1970: 1_000)
+        let reset = now.addingTimeInterval(30)
+        let clock = OSAllocatedUnfairLock(initialState: now)
+        let first = LimitWindow(id: "gemini-5h", label: "5-hour Limit", usedFraction: 0.2, resetsAt: reset)
+        let manual = LimitWindow(id: "gemini-5h", label: "5-hour Limit", usedFraction: 0.4, resetsAt: reset)
+        let afterReset = LimitWindow(id: "gemini-5h", label: "5-hour Limit", usedFraction: 0)
+        let later = LimitWindow(id: "gemini-5h", label: "5-hour Limit", usedFraction: 0.1)
+        let answers = Answers([[first], [manual], [afterReset], [later]])
+        let provider: any UsageProvider = AntigravityProvider(localQuota: {
+            XCTFail("The CLI already answered")
+            return nil
+        }, cliQuota: { answers.next() }, cliNow: { clock.withLock { $0 } })
+
+        let initial = try await provider.fetchSnapshot()
+        clock.withLock { $0 = now.addingTimeInterval(15) }
+        let reused = try await provider.fetchSnapshot(freshness: .live)
+        let refreshed = try await provider.fetchSnapshot(freshness: .fromSource)
+        clock.withLock { $0 = reset }
+        let rolledOver = try await provider.fetchSnapshot(freshness: .live)
+        clock.withLock { $0 = reset.addingTimeInterval(60) }
+        let expired = try await provider.fetchSnapshot(freshness: .live)
+
+        XCTAssertEqual(initial.windows, [first])
+        XCTAssertEqual(reused.windows, [first])
+        XCTAssertEqual(refreshed.windows, [manual])
+        XCTAssertEqual(rolledOver.windows, [afterReset])
+        XCTAssertEqual(expired.windows, [later])
+    }
+
+    func testConfiguredProfileUsesItsOwnCredentialsAndSkipsDefaultSources() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        addTeardownBlock { try FileManager.default.removeItem(at: root) }
+        let profile = AntigravityProfile(slug: root.lastPathComponent, configDirectory: root)
+        addTeardownBlock { AntigravityCredentials.forgetCached(for: profile) }
+        try Data(#"{"access_token":"test-token","expiry_date":4102444800000,"email":"work@example.com"}"#.utf8)
+            .write(to: profile.authURL)
+        let provider: any UsageProvider = AntigravityProvider(profile: profile, session: GoogleStub.session(),
+            localQuota: {
+                XCTFail("The default bridge must be skipped for configured profiles")
+                return nil
+            }, cliQuota: {
+                XCTFail("The default CLI must be skipped for configured profiles")
+                return nil
+            })
+
+        let snapshot = try await provider.fetchSnapshot(freshness: .fromSource)
+
+        XCTAssertEqual(snapshot.id, profile.id)
+        XCTAssertEqual(provider.account()?.label, "work@example.com")
+        XCTAssertEqual(provider.account()?.source, profile.sourceName)
+        XCTAssertGreaterThan(GoogleStub.requestCount, 0)
     }
 
     /// The whole point: a language server that answers ends the fetch before
@@ -1868,7 +2128,7 @@ final class AntigravitySourceOrderTests: XCTestCase {
     func testAnAnsweringBridgeEndsTheFetchBeforeTheKeychain() async throws {
         let windows = [LimitWindow(id: "gemini-weekly", label: "Weekly", usedFraction: 0.2)]
         let provider = AntigravityProvider(session: GoogleStub.session(),
-                                           localQuota: { windows })
+                                           localQuota: { windows }, cliQuota: { nil })
 
         let snapshot = try await provider.fetchSnapshot()
 

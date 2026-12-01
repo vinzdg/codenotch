@@ -1,19 +1,9 @@
 import Foundation
 import SQLite3
 import os
-/// Gemini, as Antigravity sees it.
-///
-/// **What this can and cannot report, and why.** Antigravity talks to Google's
-/// Cloud Code backend, and the only call that describes the account is
-/// `:loadCodeAssist`. It answers with tiers — which plan you are on and which
-/// you are not eligible for — and no numbers: no used, no limit, no reset. A
-/// packet capture of a signed-in install showed exactly two RPCs, and neither
-/// carries a quota.
-///
-/// So this provider reports the account honestly and says there is nothing
-/// metered, rather than inventing a ring. That is the same answer Cursor's free
-/// plan gets, and for the same reason: a confident 0% is worse than an admitted
-/// blank, especially in something people pay for.
+
+/// Reads Antigravity quota from its signed-in tools, with transcript activity
+/// as a fallback when no quota is available.
 actor AntigravityProvider: UsageProvider {
     nonisolated let profile: AntigravityProfile
     nonisolated let id: String
@@ -51,15 +41,35 @@ actor AntigravityProvider: UsageProvider {
     /// nothing a test can arrange, and the ordering this fixes is exactly what
     /// would otherwise go uncovered.
     private let localQuotaOverride: (@Sendable () async -> [LimitWindow]?)?
+    private let cliQuota: @Sendable () async throws -> [LimitWindow]?
+    private let cliNow: @Sendable () -> Date
+    /// The scheduled busy refresh also reuses this short reading. An empty
+    /// result backs off failed attempts over the same interval.
+    private static let cliReuseInterval: TimeInterval = 60
+    private var cliRead: (windows: [LimitWindow], reuseUntil: Date)?
+    /// The last accepted CLI report's metered families survive read failures and
+    /// cache expiry. A reduction needs confirmation from another fresh report.
+    private var acceptedCLIFamilies: Set<AntigravityHeadlineModel> = []
+    private var pendingCLIFamilies: Set<AntigravityHeadlineModel>?
+    /// `account()` is synchronous. Preserve the selected source across a
+    /// failed refresh while UsageStore is still showing its last good reading.
+    private let selectedCLI = OSAllocatedUnfairLock(initialState: false)
 
     init(profile: AntigravityProfile = .default(),
          session: URLSession = .shared,
-         localQuota: (@Sendable () async -> [LimitWindow]?)? = nil) {
+         localQuota: (@Sendable () async -> [LimitWindow]?)? = nil,
+         cliQuota: @escaping @Sendable () async throws -> [LimitWindow]? = {
+             guard !Runtime.isUnderTest else { return nil }
+             return try await AntigravityCLI.readQuota()
+         },
+         cliNow: @escaping @Sendable () -> Date = { Date() }) {
         self.profile = profile
         self.id = profile.id
         self.displayName = profile.displayName
         self.session = session
         self.localQuotaOverride = localQuota
+        self.cliQuota = cliQuota
+        self.cliNow = cliNow
         self.localSession = URLSession(configuration: .ephemeral,
                                        delegate: LocalhostTrust(),
                                        delegateQueue: nil)
@@ -76,6 +86,10 @@ actor AntigravityProvider: UsageProvider {
     }
 
     nonisolated func account() -> ProviderAccount? {
+        if selectedCLI.withLock({ $0 }) {
+            return ProviderAccount(label: nil, plan: nil, source: AntigravityFlavor.cli.displayName, manageURL: nil)
+        }
+
         if AntigravityCredentials.isSignedIn(for: profile), let held = AntigravityCredentials.held(for: profile) {
             let email = held.email
             let plan = held.authMethod == "consumer" ? L10n.t("Personal") : held.authMethod
@@ -101,6 +115,76 @@ actor AntigravityProvider: UsageProvider {
     }
 
     func fetchSnapshot() async throws -> ProviderSnapshot {
+        try await fetchSnapshot(freshness: .standard)
+    }
+
+    func fetchSnapshot(freshness: UsageFreshness) async throws -> ProviderSnapshot {
+        try Task.checkCancellation()
+        if profile.slug == nil, let windows = try await cliWindows(freshness: freshness) {
+            selectedCLI.withLock { $0 = true }
+            return officialSnapshot(windows)
+        }
+
+        let snapshot = try await fallbackSnapshot()
+        try Task.checkCancellation()
+        guard preservesCLIFamilies(snapshot.windows) else { throw Self.incompleteQuota }
+        selectedCLI.withLock { $0 = false }
+        return snapshot
+    }
+
+    private static var incompleteQuota: UsageProviderError {
+        .apiError(L10n.t("Antigravity quota report is incomplete."))
+    }
+
+    private func preservesCLIFamilies(_ windows: [LimitWindow]) -> Bool {
+        acceptedCLIFamilies.isEmpty || acceptedCLIFamilies.isSubset(of: Self.meteredFamilies(in: windows))
+    }
+
+    private static func meteredFamilies(in windows: [LimitWindow]) -> Set<AntigravityHeadlineModel> {
+        Set(AntigravityHeadlineModel.allCases.filter { family in
+            windows.contains { $0.usedFraction != nil && $0.id.hasPrefix("\(family.rawValue)-") }
+        })
+    }
+
+    private func cliWindows(freshness: UsageFreshness) async throws -> [LimitWindow]? {
+        if freshness != .fromSource, let cliRead, cliNow() < cliRead.reuseUntil {
+            // A cached partial report backs off subprocess starts without
+            // counting as an independent confirmation.
+            guard pendingCLIFamilies == nil else { throw Self.incompleteQuota }
+            return cliRead.windows.isEmpty ? nil : cliRead.windows
+        }
+
+        let windows: [LimitWindow]
+        do {
+            windows = try await cliQuota() ?? []
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            // Command failures fall back without exposing subprocess output.
+            windows = []
+        }
+        try Task.checkCancellation()
+        let reuseDeadline = cliNow().addingTimeInterval(Self.cliReuseInterval)
+        // Use the source's fresh report as-is. After any reported reset,
+        // ask for a new report before serving the same windows again.
+        let firstReset = windows.compactMap(\.resetsAt).min() ?? reuseDeadline
+        cliRead = (windows, min(reuseDeadline, firstReset))
+        guard !windows.isEmpty else {
+            pendingCLIFamilies = nil
+            return nil
+        }
+
+        let families = Self.meteredFamilies(in: windows)
+        if !acceptedCLIFamilies.isSubset(of: families), pendingCLIFamilies != families {
+            pendingCLIFamilies = families
+            throw Self.incompleteQuota
+        }
+        acceptedCLIFamilies = families
+        pendingCLIFamilies = nil
+        return windows
+    }
+
+    private func fallbackSnapshot() async throws -> ProviderSnapshot {
         // Antigravity's own language server first, before anything is asked of
         // the keychain. It already holds the credential and the client identity
         // Google insists on, and answers with the same figure Antigravity's own
@@ -112,7 +196,9 @@ actor AntigravityProvider: UsageProvider {
         // and an empty ring, while the server that would have answered sat
         // running on the same machine, never asked.
         if profile.slug == nil {
-            if let bridged = await localQuota(), !bridged.isEmpty {
+            let bridged = await localQuota()
+            try Task.checkCancellation()
+            if let bridged, !bridged.isEmpty {
                 everBridged = true
                 UserDefaults.standard.set(true, forKey: "AntigravityEverBridged")
 
@@ -128,13 +214,7 @@ actor AntigravityProvider: UsageProvider {
                 // cannot serve the family that was chosen. Where the server
                 // does report that family, nothing changes and the keychain is
                 // still never read.
-                let windows = await completedWindows(bridged) ?? bridged
-
-                let chosen = selection(for: windows)
-                return ProviderSnapshot(id: id, displayName: displayName, glyph: glyph,
-                                        fidelity: .official, status: .ok, windows: chosen.windows,
-                                        headlineID: chosen.headlineID,
-                                        weeklyID: chosen.weeklyID)
+                return officialSnapshot(await completedWindows(bridged) ?? bridged)
             }
 
             if localQuotaOverride != nil && everBridged {
@@ -208,6 +288,10 @@ actor AntigravityProvider: UsageProvider {
             }
         }
 
+        try Task.checkCancellation()
+        if selectedCLI.withLock({ $0 }) {
+            throw UsageProviderError.apiError(L10n.t("Antigravity CLI quota is unavailable."))
+        }
         if everBridged { throw UsageProviderError.credentialExpired }
 
         // 5. Final fallback: request count activity from transcripts
@@ -478,6 +562,10 @@ actor AntigravityProvider: UsageProvider {
               !direct.isEmpty else { return nil }
         if direct.contains(where: { $0.id.hasPrefix(preferred) }) {
             completionPausedUntil = .distantPast
+        }
+        if !acceptedCLIFamilies.isEmpty {
+            // Each source must report CLI-protected families on its own.
+            return preservesCLIFamilies(direct) ? direct : nil
         }
         return Self.union(bridged, direct)
     }
