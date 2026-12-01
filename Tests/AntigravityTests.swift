@@ -2269,10 +2269,10 @@ final class AntigravityOmpUsageTests: XCTestCase {
         ))
     }
 
-    /// When `daily-cloudcode-pa` returns only the third-party group, `quota`
-    /// must continue to `cloudcode-pa` and merge so Gemini is not reported as
-    /// unavailable.
-    func testQuotaContinuesToProdWhenDailyOmitsPreferredFamily() async throws {
+    /// When `daily-cloudcode-pa` omits the chosen family for the legacy hub UA,
+    /// `quota` retries `daily-cloudcode-pa` with the ACP UA before falling back
+    /// to `cloudcode-pa` (whose legacy pool reports 0% for Gemini 4 usage).
+    func testQuotaRetriesDailyWithACPUserAgentWhenHubOmitsPreferredFamily() async throws {
         let key = "antigravityHeadlineModel"
         let saved = UserDefaults.standard.string(forKey: key)
         UserDefaults.standard.set(AntigravityHeadlineModel.gemini.rawValue, forKey: key)
@@ -2287,30 +2287,36 @@ final class AntigravityOmpUsageTests: XCTestCase {
         QuotaEndpointStub.reset()
         let provider = AntigravityProvider(session: QuotaEndpointStub.session())
         let windows = try await provider.quota(token: "tok", isACP: false) ?? []
-        let ids = Set(windows.map(\.id))
+        let byID = Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) })
 
-        XCTAssertEqual(QuotaEndpointStub.hosts, [
+        XCTAssertEqual(QuotaEndpointStub.requests.map(\.host), [
             "daily-cloudcode-pa.googleapis.com",
-            "cloudcode-pa.googleapis.com"
+            "daily-cloudcode-pa.googleapis.com"
         ])
-        XCTAssertTrue(ids.contains("gemini-5h"))
-        XCTAssertTrue(ids.contains("gemini-weekly"))
-        XCTAssertTrue(ids.contains("3p-5h"))
-        XCTAssertTrue(ids.contains("3p-weekly"))
+        XCTAssertTrue(QuotaEndpointStub.requests[0].ua.hasPrefix("antigravity/hub/"))
+        XCTAssertTrue(QuotaEndpointStub.requests[1].ua.hasPrefix("antigravity/acp/"))
+        XCTAssertEqual(try XCTUnwrap(byID["gemini-5h"]?.usedFraction), 0.23, accuracy: 1e-6)
+        XCTAssertEqual(try XCTUnwrap(byID["gemini-weekly"]?.usedFraction), 0.06, accuracy: 1e-6)
+        XCTAssertNotNil(byID["3p-5h"])
+        XCTAssertNotNil(byID["3p-weekly"])
     }
 }
 
 private final class QuotaEndpointStub: URLProtocol {
+    struct RecordedRequest: Equatable {
+        let host: String
+        let ua: String
+    }
     private static let lock = NSLock()
-    private static var seenHosts: [String] = []
+    private static var seen: [RecordedRequest] = []
 
     static func reset() {
-        lock.lock(); seenHosts = []; lock.unlock()
+        lock.lock(); seen = []; lock.unlock()
     }
 
-    static var hosts: [String] {
+    static var requests: [RecordedRequest] {
         lock.lock(); defer { lock.unlock() }
-        return seenHosts
+        return seen
     }
 
     static func session() -> URLSession {
@@ -2324,9 +2330,10 @@ private final class QuotaEndpointStub: URLProtocol {
 
     override func startLoading() {
         let host = request.url?.host ?? ""
-        Self.lock.lock(); Self.seenHosts.append(host); Self.lock.unlock()
+        let ua = request.value(forHTTPHeaderField: "User-Agent") ?? ""
+        Self.lock.lock(); Self.seen.append(RecordedRequest(host: host, ua: ua)); Self.lock.unlock()
         let body: String
-        if host == "daily-cloudcode-pa.googleapis.com" {
+        if host == "daily-cloudcode-pa.googleapis.com" && ua.hasPrefix("antigravity/hub/") {
             body = """
             {"groups":[{"displayName":"Claude and GPT models","buckets":[
               {"bucketId":"3p-5h","displayName":"Five Hour Limit Remaining","window":"5h","remainingFraction":1},
@@ -2337,8 +2344,8 @@ private final class QuotaEndpointStub: URLProtocol {
             body = """
             {"groups":[
               {"displayName":"Gemini Models","buckets":[
-                {"bucketId":"gemini-5h","displayName":"Five Hour Limit Remaining","window":"5h","remainingFraction":0.8},
-                {"bucketId":"gemini-weekly","displayName":"Weekly Limit Remaining","window":"weekly","remainingFraction":0.9}
+                {"bucketId":"gemini-5h","displayName":"Five Hour Limit Remaining","window":"5h","remainingFraction":0.77},
+                {"bucketId":"gemini-weekly","displayName":"Weekly Limit Remaining","window":"weekly","remainingFraction":0.94}
               ]},
               {"displayName":"Claude and GPT models","buckets":[
                 {"bucketId":"3p-5h","displayName":"Five Hour Limit Remaining","window":"5h","remainingFraction":1},
