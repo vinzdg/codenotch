@@ -753,7 +753,9 @@ final class PaceMarkerRenderTests: XCTestCase {
     /// came out as 1 or 2 pixels' worth, scaled — about 0.84 or 1.67 at Small.
     func testPaceTickKeepsItsInkInsideAScaleEffect() throws {
         let displayScale: CGFloat = 2
-        for drawingScale in [NotchSize.small.scale, NotchSize.large.scale, 49 / NotchLayout.ringDiameter] {
+        // Small and Large, the Dock chat's badge, and about what a notch
+        // merged with the hardware's is drawn at.
+        for drawingScale in [NotchSize.small.scale, NotchSize.large.scale, 49 / NotchLayout.ringDiameter, 0.5] {
             for width in [Design.px(2), RingPaceMarker.weeklyWidth] {
                 var inks: [CGFloat] = []
                 for step in 0..<10 {
@@ -798,10 +800,10 @@ final class PaceMarkerRenderTests: XCTestCase {
 
         let now = Date()
         let expected = Int((Design.devicePixels(Design.px(2), scale: scale) * scale).rounded())
-        // Steps that land the tick at different fractions of a pixel, all on
-        // the 0.8-used fill.
+        // Steps of about 1.09 device pixels, so twelve of them land the tick
+        // across a whole pixel's worth of fractions, all on the 0.8-used fill.
         for step in 0..<12 {
-            let elapsed = 0.2 + Double(step) * 0.0123
+            let elapsed = 0.2 + Double(step) * 0.0027
             let card = ProviderSnapshot(
                 id: "pace", displayName: "Pace", glyph: .amp, fidelity: .official, status: .ok,
                 windows: [LimitWindow(id: "w", label: "Session", usedFraction: 0.8,
