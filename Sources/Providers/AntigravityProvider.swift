@@ -503,17 +503,26 @@ actor AntigravityProvider: UsageProvider {
     }
 
     /// Ask for the account's quota, returning nil when it is not allowed to.
-    private func quota(token: String, project: String? = nil, isACP: Bool = false) async throws -> [LimitWindow]? {
-        let candidateEndpoints = isACP ? [prodQuotaEndpoint, quotaEndpoint] : [quotaEndpoint, prodQuotaEndpoint]
-        for url in candidateEndpoints {
-            var request = URLRequest(url: url)
+    ///
+    /// `daily-cloudcode-pa` holds the active Gemini 4 quota buckets, but omits
+    /// the `Gemini Models` group when asked with the older `hub/2.8.0` user
+    /// agent while returning it (with live usage) for `acp/1.4.1`. `cloudcode-pa`
+    /// only reflects legacy Gemini Flash/Pro buckets (0% for Gemini 4 sessions),
+    /// so it stays last as a fallback.
+    func quota(token: String, project: String? = nil, isACP: Bool = false) async throws -> [LimitWindow]? {
+        let acpUA = "antigravity/acp/1.4.1 (aidev_client; os_type=darwin; arch=arm64; proxy_client=antigravity/sdk)"
+        let hubUA = "antigravity/hub/2.8.0 (aidev_client; os_type=darwin; arch=arm64; cl=963137146)"
+        let attempts: [(url: URL, ua: String)] = isACP
+            ? [(quotaEndpoint, acpUA), (prodQuotaEndpoint, acpUA)]
+            : [(quotaEndpoint, hubUA), (quotaEndpoint, acpUA), (prodQuotaEndpoint, hubUA)]
+        let preferred = Preferences.storedAntigravityHeadlineModel().rawValue
+        var collected: [LimitWindow] = []
+        for attempt in attempts {
+            var request = URLRequest(url: attempt.url)
             request.httpMethod = "POST"
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            let ua = isACP
-                ? "antigravity/acp/1.4.1 (aidev_client; os_type=darwin; arch=arm64; proxy_client=antigravity/sdk)"
-                : "antigravity/hub/2.8.0 (aidev_client; os_type=darwin; arch=arm64; cl=963137146)"
-            request.setValue(ua, forHTTPHeaderField: "User-Agent")
+            request.setValue(attempt.ua, forHTTPHeaderField: "User-Agent")
             request.setValue("ideType=IDE_UNSPECIFIED,platform=PLATFORM_UNSPECIFIED,pluginType=GEMINI", forHTTPHeaderField: "Client-Metadata")
             let bodyObj: [String: Any] = (project != nil && !project!.isEmpty) ? ["project": project!] : [:]
             request.httpBody = try? JSONSerialization.data(withJSONObject: bodyObj)
@@ -522,10 +531,15 @@ actor AntigravityProvider: UsageProvider {
             if let (data, response) = try? await session.data(for: request),
                (response as? HTTPURLResponse)?.statusCode == 200 {
                 let parsed = Self.windows(in: data)
-                if !parsed.isEmpty { return parsed }
+                if !parsed.isEmpty {
+                    collected = Self.union(collected, parsed)
+                    if collected.contains(where: { $0.id.hasPrefix(preferred) }) {
+                        return collected
+                    }
+                }
             }
         }
-        return nil
+        return collected.isEmpty ? nil : collected
     }
 
     /// Turns a quota summary into standard limit windows.

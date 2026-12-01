@@ -2256,4 +2256,110 @@ final class AntigravityOmpUsageTests: XCTestCase {
         """
         XCTAssertEqual(AntigravityBridge.orphanPIDs(in: table), [101])
     }
+
+    func testIsACPDetectsAntigravityACPSubcommand() {
+        XCTAssertTrue(AntigravityBridge.isACP(
+            "  33412 /Users/me/.t3/tools/antigravity-acp/darwin-arm64/antigravity acp --gemini-dir /tmp/x"
+        ))
+        XCTAssertFalse(AntigravityBridge.isACP(
+            "  33413 /Users/me/.local/bin/antigravity --version"
+        ))
+        XCTAssertFalse(AntigravityBridge.isACP(
+            "  33414 /bin/zsh -c antigravity acp"
+        ))
+    }
+
+    /// When `daily-cloudcode-pa` omits the chosen family for the legacy hub UA,
+    /// `quota` retries `daily-cloudcode-pa` with the ACP UA before falling back
+    /// to `cloudcode-pa` (whose legacy pool reports 0% for Gemini 4 usage).
+    func testQuotaRetriesDailyWithACPUserAgentWhenHubOmitsPreferredFamily() async throws {
+        let key = "antigravityHeadlineModel"
+        let saved = UserDefaults.standard.string(forKey: key)
+        UserDefaults.standard.set(AntigravityHeadlineModel.gemini.rawValue, forKey: key)
+        defer {
+            if let saved {
+                UserDefaults.standard.set(saved, forKey: key)
+            } else {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+        }
+
+        QuotaEndpointStub.reset()
+        let provider = AntigravityProvider(session: QuotaEndpointStub.session())
+        let windows = try await provider.quota(token: "tok", isACP: false) ?? []
+        let byID = Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) })
+
+        XCTAssertEqual(QuotaEndpointStub.requests.map(\.host), [
+            "daily-cloudcode-pa.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com"
+        ])
+        XCTAssertTrue(QuotaEndpointStub.requests[0].ua.hasPrefix("antigravity/hub/"))
+        XCTAssertTrue(QuotaEndpointStub.requests[1].ua.hasPrefix("antigravity/acp/"))
+        XCTAssertEqual(try XCTUnwrap(byID["gemini-5h"]?.usedFraction), 0.23, accuracy: 1e-6)
+        XCTAssertEqual(try XCTUnwrap(byID["gemini-weekly"]?.usedFraction), 0.06, accuracy: 1e-6)
+        XCTAssertNotNil(byID["3p-5h"])
+        XCTAssertNotNil(byID["3p-weekly"])
+    }
+}
+
+private final class QuotaEndpointStub: URLProtocol {
+    struct RecordedRequest: Equatable {
+        let host: String
+        let ua: String
+    }
+    private static let lock = NSLock()
+    private static var seen: [RecordedRequest] = []
+
+    static func reset() {
+        lock.lock(); seen = []; lock.unlock()
+    }
+
+    static var requests: [RecordedRequest] {
+        lock.lock(); defer { lock.unlock() }
+        return seen
+    }
+
+    static func session() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [QuotaEndpointStub.self]
+        return URLSession(configuration: config)
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let host = request.url?.host ?? ""
+        let ua = request.value(forHTTPHeaderField: "User-Agent") ?? ""
+        Self.lock.lock(); Self.seen.append(RecordedRequest(host: host, ua: ua)); Self.lock.unlock()
+        let body: String
+        if host == "daily-cloudcode-pa.googleapis.com" && ua.hasPrefix("antigravity/hub/") {
+            body = """
+            {"groups":[{"displayName":"Claude and GPT models","buckets":[
+              {"bucketId":"3p-5h","displayName":"Five Hour Limit Remaining","window":"5h","remainingFraction":1},
+              {"bucketId":"3p-weekly","displayName":"Weekly Limit Remaining","window":"weekly","remainingFraction":1}
+            ]}]}
+            """
+        } else {
+            body = """
+            {"groups":[
+              {"displayName":"Gemini Models","buckets":[
+                {"bucketId":"gemini-5h","displayName":"Five Hour Limit Remaining","window":"5h","remainingFraction":0.77},
+                {"bucketId":"gemini-weekly","displayName":"Weekly Limit Remaining","window":"weekly","remainingFraction":0.94}
+              ]},
+              {"displayName":"Claude and GPT models","buckets":[
+                {"bucketId":"3p-5h","displayName":"Five Hour Limit Remaining","window":"5h","remainingFraction":1},
+                {"bucketId":"3p-weekly","displayName":"Weekly Limit Remaining","window":"weekly","remainingFraction":1}
+              ]}
+            ]}
+            """
+        }
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200,
+                                       httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }
