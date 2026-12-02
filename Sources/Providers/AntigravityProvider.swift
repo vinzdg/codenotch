@@ -397,7 +397,9 @@ actor AntigravityProvider: UsageProvider {
     /// answer to fall back to.
     private func localQuota(processTable: String? = nil) async -> [LimitWindow]? {
         if let localQuotaOverride { return await localQuotaOverride() }
+        var tried: [AntigravityBridge.Endpoint] = []
         if let bridge {
+            tried.append(bridge)
             do {
                 let windows = try await AntigravityBridge.quota(from: bridge, session: localSession)
                 if !windows.isEmpty { return windows }
@@ -406,23 +408,55 @@ actor AntigravityProvider: UsageProvider {
                 self.bridge = nil
             }
         }
-        guard let fresh = await resolveEndpoint(processTable: processTable) else {
-            Log.usage.debug("Antigravity localQuota discover failed to find process")
+
+        if let discovered = AntigravityBridge.discover(processTable: processTable),
+           !tried.contains(discovered) {
+            tried.append(discovered)
+            do {
+                let windows = try await AntigravityBridge.quota(from: discovered, session: localSession)
+                if !windows.isEmpty {
+                    self.bridge = discovered
+                    return windows
+                }
+            } catch {
+                Log.usage.debug("Antigravity discovered bridge error: \(String(describing: error), privacy: .public)")
+            }
+        }
+
+        guard let (owned, newlyStarted) = await startOwnedEndpoint(),
+              !tried.contains(owned) else {
             return nil
         }
-        self.bridge = fresh
-        do {
-            return try await AntigravityBridge.quota(from: fresh, session: localSession)
-        } catch {
-            Log.usage.debug("Antigravity localQuota fresh bridge error: \(String(describing: error), privacy: .public)")
-            return nil
+
+        // A newly started language_server binds its port in ~0.1s but spends
+        // ~8s authenticating before RetrieveUserQuotaSummary succeeds.
+        let attempts = newlyStarted ? 6 : 1
+        for attempt in 0..<attempts {
+            do {
+                let windows = try await AntigravityBridge.quota(from: owned, session: localSession)
+                if !windows.isEmpty {
+                    self.bridge = owned
+                    return windows
+                }
+            } catch {
+                Log.usage.debug("Antigravity owned bridge attempt \(attempt) error: \(String(describing: error), privacy: .public)")
+            }
+            if attempt + 1 < attempts {
+                try? await Task.sleep(for: .seconds(2))
+            }
         }
+        return nil
     }
 
-    /// Where to ask: the IDE's own server while it runs, otherwise one we start.
-    private func resolveEndpoint(processTable: String? = nil) async -> AntigravityBridge.Endpoint? {
-        if let running = AntigravityBridge.discover(processTable: processTable) { return running }
-
+    /// Starts Codenotch's own standalone language server, or returns the already-running one.
+    private func startOwnedEndpoint() async -> (endpoint: AntigravityBridge.Endpoint, newlyStarted: Bool)? {
+        if AntigravityBridge.owned.pid != nil,
+           let current = AntigravityBridge.owned.current, !current.ports.isEmpty {
+            return (current, false)
+        }
+        if AntigravityBridge.owned.pid == nil, AntigravityBridge.owned.current != nil {
+            AntigravityBridge.owned.stop()
+        }
         guard let binary = AntigravityBridge.serverBinaryURL(),
               AntigravityBridge.owned.endpointOrStart(binary: binary) != nil,
               let pid = AntigravityBridge.owned.pid
@@ -432,7 +466,8 @@ actor AntigravityProvider: UsageProvider {
             let ports = AntigravityBridge.listeningPorts(ofPID: Int(pid))
             if !ports.isEmpty {
                 AntigravityBridge.owned.resolvePorts(ports)
-                return AntigravityBridge.owned.current
+                guard let current = AntigravityBridge.owned.current else { return nil }
+                return (current, true)
             }
             try? await Task.sleep(for: .milliseconds(250))
         }
