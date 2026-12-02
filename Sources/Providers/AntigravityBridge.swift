@@ -61,11 +61,18 @@ enum AntigravityBridge {
         // own — somebody who uses `agy` and never installs the IDE has a real
         // quota to read and was getting the counted-requests fallback instead.
         // It asks for no token: on loopback it answers anyone.
-        if let line = lines.first(where: isCLI),
+        // Skip `agy --hub`: its `--hub-port` serves plain HTTP and requires a
+        // host bridge token, so dialling it over HTTPS fails with TLS errors.
+        if let line = lines.first(where: { isCLI($0) && !isHub($0) }),
            let endpoint = endpoint(for: line, token: nil, ports: listeningPorts) {
             return endpoint
         }
         return nil
+    }
+
+    /// `agy --hub --hub-port=...` is a host-bridge process, not the standalone CLI quota server.
+    static func isHub(_ line: Substring) -> Bool {
+        line.split(separator: " ").contains("--hub") || line.contains("--hub-port")
     }
 
     /// The CLI runs as plain `agy`, so match the executable's name rather than

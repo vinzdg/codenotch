@@ -736,6 +736,31 @@ final class AntigravityBridgeTests: XCTestCase {
         }
     }
 
+    func testAgyHubBridgeIsNotTreatedAsQuotaCLI() {
+        let table = """
+        7148 /Users/user/.gemini/bin/agy --hub --hub-port=54478 --app_data_dir=antigravity
+        91826 /Applications/Antigravity.app/Contents/Resources/bin/language_server --standalone --https_server_port 0 --app_data_dir antigravity --read_host_bridge_token_from_stdin
+        """
+        XCTAssertNil(
+            AntigravityBridge.discover(processTable: table, listeningPorts: { _ in [54478] })
+        )
+    }
+
+    func testDiscoverSkipsAgyHubAndFindsStandaloneCLI() throws {
+        let table = """
+        7148 /Users/user/.gemini/bin/agy --hub --hub-port=54478 --app_data_dir=antigravity
+        34221 /Users/user/.local/bin/agy
+        """
+        let endpoint = try XCTUnwrap(
+            AntigravityBridge.discover(processTable: table, listeningPorts: { pid in
+                XCTAssertEqual(pid, 34221)
+                return [54166, 54167]
+            })
+        )
+        XCTAssertNil(endpoint.csrfToken)
+        XCTAssertEqual(endpoint.ports, [54166, 54167])
+    }
+
     func testItParsesPortsFromLSOF() {
         let output = """
         language_server 29283 vinz 12u IPv4 0x1 0t0 TCP 127.0.0.1:63881 (LISTEN)
