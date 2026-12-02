@@ -260,6 +260,17 @@ final class UsageStore: ObservableObject {
         _disconnected = Published(initialValue: disconnected)
         _order = Published(initialValue: order)
         lastGood = archive.load()
+        // A remembered reading says which source it came from, and the first
+        // fetch after an update may fail before any live one can say so. The
+        // provider reads that out of its own windows — see `adoptArchivedSource`
+        // — and also drops rows an older version wrote that are no longer worth
+        // showing, so a restart does not need a fetch to tidy them away.
+        for provider in providers {
+            guard let antigravity = provider as? AntigravityProvider,
+                  let remembered = lastGood[provider.id] else { continue }
+            antigravity.adoptArchivedSource(remembered.snapshot.windows)
+            lastGood[provider.id] = (antigravity.tidying(remembered.snapshot), remembered.fetchedAt)
+        }
         for provider in providers where provider.kind == .localRuntime {
             lastGood.removeValue(forKey: provider.id)
         }
@@ -467,8 +478,12 @@ final class UsageStore: ObservableObject {
     /// - Parameter includeIdleSkipped: false leaves manual-only providers out:
     ///   their fetch is expensive enough to spend only on a look, a rollover,
     ///   or a click — not on every idle tick.
+    /// - Parameter reason: what the pass is being made for. Only a provider that
+    ///   paces a paid source reads it — see `UsageFetchReason` — so passing it
+    ///   here changes nobody else's fetch.
     @discardableResult
-    func refreshNow(freshness: UsageFreshness, includeIdleSkipped: Bool = true) -> Task<Void, Never>? {
+    func refreshNow(freshness: UsageFreshness, reason: UsageFetchReason = .scheduled,
+                    includeIdleSkipped: Bool = true) -> Task<Void, Never>? {
         guard !isRefreshing else {
             Log.usage.notice("refresh skipped: one already in flight")
             return refreshTask
@@ -476,7 +491,7 @@ final class UsageStore: ObservableObject {
         isRefreshing = true
         lastAttempt = pollingNow()
         let pass = Task { [weak self] in
-            await self?.refresh(freshness: freshness, includeIdleSkipped: includeIdleSkipped)
+            await self?.refresh(freshness: freshness, reason: reason, includeIdleSkipped: includeIdleSkipped)
             self?.finish()
         }
         refreshTask = pass
@@ -502,7 +517,10 @@ final class UsageStore: ObservableObject {
             ?? .greatestFiniteMagnitude
         guard Self.shouldRefreshOnEvent(sinceLastRefresh: waited, spacing: busyRefreshInterval) else { return }
         lastWorkFinished[providerID] = now
-        refresh(providerID: providerID)
+        // `.event`, not `.live`: this is one ask because something of this
+        // provider's own just changed, and a provider that spends a subprocess
+        // on an answer is entitled to tell that apart from the schedule.
+        refresh(providerID: providerID, reason: .event)
     }
 
     /// Somebody is about to read these numbers: the menu is opening, or the
@@ -586,13 +604,14 @@ final class UsageStore: ObservableObject {
         await refresh(freshness: freshnessWanted)
     }
 
-    func refresh(freshness: UsageFreshness, includeIdleSkipped: Bool = true) async {
+    func refresh(freshness: UsageFreshness, reason: UsageFetchReason = .scheduled,
+                 includeIdleSkipped: Bool = true) async {
         // The provider tasks below do not inherit this task's cancellation.
         guard !Task.isCancelled else { return }
         let tasks = orderedProviders.filter {
             !disconnected.contains($0.id) && (includeIdleSkipped || !$0.skipsIdleRefresh)
         }.map {
-            beginRefresh($0, freshness: freshness)
+            beginRefresh($0, freshness: freshness, reason: reason)
         }
         for task in tasks { await task.value }
     }
@@ -609,12 +628,13 @@ final class UsageStore: ObservableObject {
     /// cache was left in. A caller that is somebody's own click asks for
     /// `.fromSource` instead.
     @discardableResult
-    func refresh(providerID: String, freshness: UsageFreshness = .live) -> Task<Void, Never>? {
+    func refresh(providerID: String, freshness: UsageFreshness = .live,
+                 reason: UsageFetchReason = .scheduled) -> Task<Void, Never>? {
         guard let provider = providers.first(where: { $0.id == providerID }),
               !disconnected.contains(providerID) else { return nil }
         if let task = fetchTasks[providerID] { return task }
         if provider.kind == .usage { lastAttempt = pollingNow() }
-        return beginRefresh(provider, freshness: freshness, holdIndicator: true)
+        return beginRefresh(provider, freshness: freshness, reason: reason, holdIndicator: true)
     }
 
     func refreshLocalRuntimes() {
@@ -652,16 +672,27 @@ final class UsageStore: ObservableObject {
     }
 
     private func beginRefresh(_ provider: UsageProvider, freshness: UsageFreshness = .standard,
+                             reason: UsageFetchReason = .scheduled,
                              holdIndicator: Bool = false) -> Task<Void, Never> {
         if let task = fetchTasks[provider.id] { return task }
         let generation = generations[provider.id, default: 0]
         refreshing.insert(provider.id)
         let task = Task { [weak self] in
             guard let self else { return }
-            if let fresh = await snapshot(from: provider, generation: generation, freshness: freshness) {
+            switch await snapshot(from: provider, generation: generation,
+                                  freshness: freshness, reason: reason) {
+            case .reading(let fresh):
                 publish(fresh)
-            } else if acceptsResult(from: provider, generation: generation) {
-                snapshots.removeAll { $0.id == provider.id }
+            case .unchanged:
+                // The provider chose not to ask — see `UsageRequestHeldBack`.
+                // There is nothing to publish and nothing to take away: the
+                // reading on screen is the one it last gave, stamped when it
+                // took it, and re-publishing it here would re-date it.
+                break
+            case .gone:
+                if acceptsResult(from: provider, generation: generation) {
+                    snapshots.removeAll { $0.id == provider.id }
+                }
             }
             if holdIndicator { try? await Task.sleep(nanoseconds: 380_000_000) }
             guard generations[provider.id, default: 0] == generation else { return }
@@ -767,7 +798,9 @@ final class UsageStore: ObservableObject {
     /// the prompt never returns — the button would appear to do nothing.
     func reauthorize(providerID: String) {
         providers.first { $0.id == providerID }?.forgetCachedCredential()
-        refresh(providerID: providerID)
+        // Somebody just pressed a button to make the question be asked again,
+        // so the answer is owed now rather than at the next interval.
+        refresh(providerID: providerID, reason: .manual)
     }
 
     /// Take the user to where this provider's account is *changed*.
@@ -827,14 +860,24 @@ final class UsageStore: ObservableObject {
         }
     }
 
+    /// What one provider's turn in a pass came to.
+    private enum FetchOutcome {
+        case reading(ProviderSnapshot)
+        /// The provider decided not to ask: what is on screen stands.
+        case unchanged
+        /// Nothing to show, so the cell goes.
+        case gone
+    }
+
     private func snapshot(from provider: UsageProvider, generation: Int,
-                          freshness: UsageFreshness) async -> ProviderSnapshot? {
+                          freshness: UsageFreshness,
+                          reason: UsageFetchReason) async -> FetchOutcome {
         // A scheduled task can be disconnected before it begins; avoid reading
         // its credential at all, as well as rejecting an obsolete response.
-        guard acceptsResult(from: provider, generation: generation) else { return nil }
+        guard acceptsResult(from: provider, generation: generation) else { return .unchanged }
         do {
-            let fresh = try await provider.fetchSnapshot(freshness: freshness)
-            guard acceptsResult(from: provider, generation: generation) else { return nil }
+            let fresh = try await provider.fetchSnapshot(freshness: freshness, reason: reason)
+            guard acceptsResult(from: provider, generation: generation) else { return .unchanged }
             // Model residency becomes untrue as soon as a server stops. It must
             // never use quota's last-good cache or survive an app relaunch.
             if provider.kind == .usage {
@@ -847,16 +890,22 @@ final class UsageStore: ObservableObject {
             // there is no timer and nothing retries.
             needsRenewal.remove(provider.id)
             Log.usage.debug("\(provider.id, privacy: .public): \(fresh.windows.count) window(s)")
-            return fresh
+            return .reading(fresh)
+        } catch is UsageRequestHeldBack {
+            // Not a failure, and it must not be dressed as one. Nothing in the
+            // unified log, nothing in `lastGood`, nothing in the status: the
+            // provider's own gate has already said, at debug, why it declined.
+            return .unchanged
         } catch {
-            guard acceptsResult(from: provider, generation: generation) else { return nil }
+            guard acceptsResult(from: provider, generation: generation) else { return .unchanged }
             if provider.kind == .localRuntime {
                 var empty = Self.placeholder(provider)
                 empty.status = .error(error.localizedDescription)
-                return empty
+                return .reading(empty)
             }
             Log.usage.error("\(provider.id, privacy: .public) failed: \(String(describing: error), privacy: .public)")
-            return degraded(provider: provider, error: error)
+            guard let degraded = degraded(provider: provider, error: error) else { return .gone }
+            return .reading(degraded)
         }
     }
 
@@ -907,17 +956,33 @@ final class UsageStore: ObservableObject {
             return empty
         }
 
+        // The ring that reads its quota through a paced source fails slowly:
+        // a run of failures backs off for up to half an hour, and every attempt
+        // in between changes nothing. Waiting for the ordinary window to pass
+        // would let a reading that can no longer be confirmed go on looking
+        // current for that whole time, so for that one the first failure is
+        // already the news.
+        let pacedQuota = (provider as? AntigravityProvider).map { $0.profile.slug == nil } ?? false
+
         // A stale-but-recent reading is still worth showing undimmed; past the
         // window it gets marked, and the ring dims.
         let age = Date().timeIntervalSince(previous.fetchedAt)
-        var snapshot = previous.snapshot
-        snapshot.status = age > staleAfter ? .stale(since: previous.fetchedAt) : previous.snapshot.status
+        // Re-shown, not re-read: the provider still gets to say which of these
+        // rows are worth putting on screen now — see `AntigravityProvider.tidying`.
+        var snapshot = (provider as? AntigravityProvider)?.tidying(previous.snapshot) ?? previous.snapshot
+        snapshot.status = (pacedQuota || age > staleAfter)
+            ? .stale(since: previous.fetchedAt)
+            : previous.snapshot.status
         // A quota that is effectively exhausted (about 1% left or less) and is
         // now being rejected has, in practice, hit zero: the last successful
         // poll simply never reached 100%. Reflect that rather than leaving a
         // stuck 1% on screen. Muse is the case that trips this, but the rule
         // is general — a 429 at ~1% remaining means there is nothing left.
-        if case UsageProviderError.rateLimited = error,
+        // Only where a 429 is the account's own allowance being spent. For the
+        // paced ring it is this app's *request* that was refused — which says
+        // nothing about how much quota is left, and must not turn 99% into an
+        // exhausted 100% that was never reported.
+        if case UsageProviderError.rateLimited = error, !pacedQuota,
            let used = snapshot.headline?.usedFraction, used >= 0.99 {
             if let headlineID = snapshot.headlineID,
                let idx = snapshot.windows.firstIndex(where: { $0.id == headlineID }) {

@@ -39,6 +39,29 @@ enum UsageFreshness: Equatable {
     case fromSource
 }
 
+/// Why a fetch is being asked for, where that changes what a provider may spend
+/// on answering it.
+///
+/// Not every source costs the same, and the differences are not about how old a
+/// reading may be — `UsageFreshness` answers that. They are about *permission*:
+/// one provider's answer means starting a subprocess that takes a minute and a
+/// half and talks to somebody's quota endpoint, so it cannot be spent on every
+/// tick that reaches it. Only the caller knows which of these it is, so the
+/// caller says.
+enum UsageFetchReason: Equatable {
+    /// The schedule, a look, a wake, or any caller that just wants the number.
+    /// A provider may hold a reading rather than go and get one.
+    case scheduled
+    /// Something of this provider's own has just changed: work it was doing
+    /// finished, or a window it reported has rolled over. Worth one ask, not a
+    /// new cadence, and not an exemption from a failure's back-off.
+    case event
+    /// A person asked for *this* provider — Refresh now, a click on its ring,
+    /// its row in Settings. Owed an answer even inside a back-off, because they
+    /// are watching; still subject to a wait the source itself stated.
+    case manual
+}
+
 /// One source of usage numbers. Each adapter declares how trustworthy it is,
 /// and the UI never dresses a derived number up as an official one.
 protocol UsageProvider {
@@ -56,6 +79,13 @@ protocol UsageProvider {
     /// would reach every provider's default and none of their overrides — so
     /// `.live` would be accepted everywhere and honoured nowhere.
     func fetchSnapshot(freshness: UsageFreshness) async throws -> ProviderSnapshot
+    /// The same reading, with a say in why it is being asked for.
+    ///
+    /// A requirement with a default below, for the reason spelled out above
+    /// `account()`: a member that exists only in an extension is dispatched
+    /// statically, so a provider's own answer would never be reached.
+    func fetchSnapshot(freshness: UsageFreshness,
+                       reason: UsageFetchReason) async throws -> ProviderSnapshot
     /// Whose readings these are. Declared here rather than only in an extension:
     /// a method that exists solely in a protocol extension is dispatched
     /// *statically*, so calling it through `any UsageProvider` would always land
@@ -114,6 +144,13 @@ extension UsageProvider {
         try await fetchSnapshot()
     }
 
+    /// Most providers spend one request per fetch whatever the reason, so the
+    /// reason changes nothing they can act on.
+    func fetchSnapshot(freshness: UsageFreshness,
+                       reason: UsageFetchReason) async throws -> ProviderSnapshot {
+        try await fetchSnapshot(freshness: freshness)
+    }
+
     func presentAccountSwitch() { presentSignIn() }
 
     var isVisibleWhenAbsent: Bool { true }
@@ -126,6 +163,16 @@ extension UsageProvider {
 extension UsageProvider {
     var kind: ProviderKind { .usage }
 }
+
+/// A provider decided not to ask its source at all this time.
+///
+/// Deliberately not a `UsageProviderError`: the store answers one of those by
+/// ageing or clearing a reading, and there is nothing wrong here — the reading
+/// published last is still the answer, at the time it was taken. Says only
+/// "keep what you have", and by carrying nothing it cannot be mistaken for a
+/// failure with a cause or a duration. Providers raise it instead of inventing
+/// an error, so a request held back on purpose never reaches the failure log.
+struct UsageRequestHeldBack: Error {}
 
 enum UsageProviderError: Error {
     /// No usable credential — the user has to sign in again.

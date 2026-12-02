@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import SwiftUI
+import os
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var notchFleet: NotchFleet?
@@ -53,7 +54,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// moment one stops can be told apart from the many moments it is still
     /// going. Held here rather than asked of `ActivityCoordinator`, which
     /// reports the state after the change and cannot answer what it was before.
-    private var busyProviderIDs: Set<String> = []
+    ///
+    /// Locked rather than plain: the Antigravity provider asks it from whatever
+    /// executor its fetch is on, because that is the one signal allowed to
+    /// tighten the CLI's rhythm — see `AntigravityProvider.cliBusyInterval`.
+    private let busyProviderIDs = OSAllocatedUnfairLock(initialState: Set<String>())
 
     /// The unit bundle is hosted by this app, so `xcodebuild test` launches it
     /// for real. Without this guard every test run put a live request on the
@@ -234,7 +239,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let allProviders: [UsageProvider] = claudeProviders
                 + [CursorLocalProvider()]
                 + codexProfiles.map { CodexLocalProvider(profile: $0) }
-                + antigravityProfiles.map { AntigravityProvider(profile: $0) }
+                + antigravityProfiles.map { profile in
+                    // Its own activity, not the fleet's: the CLI is asked on a
+                    // rhythm, and only Antigravity itself working may tighten
+                    // it. `busyProviderIDs` is filled by the same id that keys
+                    // this monitor — see `noteWorkState`.
+                    AntigravityProvider(profile: profile, isBusy: { [busyProviderIDs] in
+                        busyProviderIDs.withLock { $0.contains(profile.id) }
+                    })
+                }
                 + [GLMProvider(), MiniMaxProvider(web: miniMaxWeb), GrokBotProvider(), DevinLocalProvider(), OpenCodeProvider()]
                 + grokProfiles.map { GrokLocalProvider(profile: $0) }
                 + commandCodeProfiles.map { CommandCodeProvider(profile: $0) }
@@ -488,8 +501,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     guard let store, let fleet, let preferences else { return nil }
                     // A phone asking to refresh is the same gesture as opening
                     // the menu here, and it is about to render these numbers on
-                    // another screen. Nothing cached will do.
-                    await MainActor.run { store.refreshNow(freshness: .fromSource) }
+                    // another screen. Nothing cached will do. Only the signed
+                    // request to refresh reaches this closure — a plain snapshot
+                    // read is `getSnapshot` above — so this is the person's own
+                    // press rather than a panel being watched.
+                    await MainActor.run { store.refreshNow(freshness: .fromSource, reason: .manual) }
                     for _ in 0..<20 {
                         let isRef = await MainActor.run { !store.refreshing.isEmpty }
                         if !isRef { break }
@@ -593,7 +609,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             statusItem.model = fleet.menuModel
             // Somebody's own click, so it is not answered from anything held:
             // see `UsageFreshness.fromSource`.
-            statusItem.onRefreshAll = { [weak store] in store?.refreshNow(freshness: .fromSource) }
+            statusItem.onRefreshAll = { [weak store] in
+                store?.refreshNow(freshness: .fromSource, reason: .manual)
+            }
             statusItem.onLook = { [weak store] in store?.refreshBecauseSomeoneIsLooking() }
             // The menu's tick writes to the same preference Settings writes to,
             // and reads nothing back of its own: the sink below carries the new
@@ -1092,10 +1110,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 .store(in: &cancellables)
             store.start()
-            fleet.onRefresh = { [weak store] in store?.refreshNow(freshness: .fromSource) }
+            fleet.onRefresh = { [weak store] in
+                store?.refreshNow(freshness: .fromSource, reason: .manual)
+            }
             fleet.onLook = { [weak store] in store?.refreshBecauseSomeoneIsLooking() }
             fleet.onRefreshProvider = { [weak store] id in
-                await store?.refresh(providerID: id, freshness: .fromSource)?.value
+                // Somebody asked for this one ring, so `.manual`: a provider
+                // that paces a paid source is owed an answer regardless of
+                // where its own interval happens to be.
+                await store?.refresh(providerID: id, freshness: .fromSource, reason: .manual)?.value
             }
             store.$refreshing
                 .receive(on: RunLoop.main)
@@ -1417,13 +1440,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     private func noteWorkState(providerID: String, sessions: [AgentSession]) {
         let isBusy = sessions.contains { $0.state == .busy }
-        if busyProviderIDs.contains(providerID), !isBusy {
-            store?.refreshBecauseWorkFinished(providerID: providerID)
+        // The edge is read and the state updated in one step, so the answer is
+        // what this provider *was* doing — which is the whole question. It is
+        // also settled before the refresh below: a provider that spends a
+        // subprocess per answer must be told this run ended as an event, not
+        // left to infer it from whether anything looks busy at that instant.
+        let wasBusy = busyProviderIDs.withLock { ids -> Bool in
+            let previous = ids.contains(providerID)
+            if isBusy { ids.insert(providerID) } else { ids.remove(providerID) }
+            return previous
         }
-        if isBusy {
-            busyProviderIDs.insert(providerID)
-        } else {
-            busyProviderIDs.remove(providerID)
+        if wasBusy, !isBusy {
+            store?.refreshBecauseWorkFinished(providerID: providerID)
         }
     }
 

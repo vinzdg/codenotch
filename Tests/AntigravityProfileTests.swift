@@ -172,6 +172,56 @@ final class AntigravityProfileTests: XCTestCase {
         XCTAssertNotNil(workMonitor)
     }
 
+    /// A named profile shares the `antigravity` prefix with the internal
+    /// flavours, so a prefix test read `~/.gemini/antigravity-work` as part of
+    /// the default installation. Its requests then counted toward the `gemini`
+    /// row, and because a live transcript is what marks an account busy, a work
+    /// profile in use shortened the *default* account's poll from ten minutes
+    /// to three. The default flavours must stay, the named profile must go.
+    func testActivityRootsKeepNamedProfilesOutOfTheDefault() throws {
+        let root = try home([
+            "antigravity": ["brain/seed"],
+            "antigravity-ide": ["brain/seed"],
+            "antigravity-cli": ["brain/seed"],
+            "antigravity-acp": ["brain/seed"],
+            "antigravity-backup": ["brain/seed"],
+            "antigravity-api": ["brain/seed"],
+            "antigravity-work": ["oauth_creds.json", "brain/seed"],
+            "history": []
+        ])
+        let gemini = root.appendingPathComponent(".gemini")
+
+        // The work profile is working; the default installation is idle.
+        let now = ISO8601DateFormatter().date(from: "2026-08-31T12:00:00Z")!
+        let logs = gemini.appendingPathComponent("antigravity-work/brain/t1/.system_generated/logs")
+        try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
+        let busy = #"{"created_at":"2026-08-31T11:59:00Z","source":"MODEL","type":"PLANNER_RESPONSE"}"#
+        try busy.write(to: logs.appendingPathComponent("transcript.jsonl"),
+                       atomically: true, encoding: .utf8)
+
+        XCTAssertTrue(AntigravityActivity.isDefaultInstallDirectory("antigravity"))
+        XCTAssertTrue(AntigravityActivity.isDefaultInstallDirectory("antigravity-cli"),
+                      "internal flavours belong to the default installation")
+        XCTAssertFalse(AntigravityActivity.isDefaultInstallDirectory("antigravity-work"),
+                       "a named profile is a separate account")
+        XCTAssertFalse(AntigravityActivity.isDefaultInstallDirectory("history"))
+
+        let roots = AntigravityActivity.transcriptRoots(home: root)
+        let directories = roots.map { $0.deletingLastPathComponent().lastPathComponent }
+        XCTAssertEqual(directories,
+                       ["antigravity", "antigravity-acp", "antigravity-api",
+                        "antigravity-backup", "antigravity-cli", "antigravity-ide"],
+                       "found \(directories)")
+
+        XCTAssertEqual(AntigravityActivity.read(roots: roots, now: now).requestsToday, 0,
+                       "another account's request counted toward the default")
+
+        // The work profile is read from its own brain, which is where it writes.
+        let work = AntigravityProfile(slug: "work",
+                                      configDirectory: gemini.appendingPathComponent("antigravity-work"))
+        XCTAssertEqual(AntigravityActivity.read(roots: [work.brainDirectory], now: now).requestsToday, 1)
+    }
+
     // MARK: - Account Details and Isolation
 
     func testAccountResolutionFromOAuthCreds() throws {

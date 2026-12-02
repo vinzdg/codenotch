@@ -1,3 +1,4 @@
+import os
 import SQLite3
 import XCTest
 import Sparkle
@@ -1843,18 +1844,585 @@ final class KeychainDuplicateTests: XCTestCase {
     }
 }
 
-/// Which source Antigravity's ring is drawn from, and in what order.
-///
-/// The language server holds the credential and the client identity already,
-/// so it needs nothing from the keychain. Asking it third — after a keychain
-/// read and a round trip to Google — meant that dismissing the keychain prompt
-/// produced an empty ring while the server that would have answered sat running
-/// on the same machine, never asked.
+/// Source selection through the same provider API UsageStore calls.
 final class AntigravitySourceOrderTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        let defaults = UserDefaults.standard
+        for key in ["antigravityHeadlineModel", "antigravityHeadlineLimit", "AntigravityEverBridged"] {
+            let previous = defaults.object(forKey: key)
+            addTeardownBlock { defaults.set(previous, forKey: key) }
+        }
+        // Which source this ring reads from is remembered across launches, so
+        // a case that establishes it must not decide the next one's.
+        defaults.removeObject(forKey: AntigravityProvider.cliSourceKey)
+        addTeardownBlock { defaults.removeObject(forKey: AntigravityProvider.cliSourceKey) }
+        defaults.set(AntigravityHeadlineModel.gemini.rawValue, forKey: "antigravityHeadlineModel")
+        defaults.set(AntigravityHeadlineLimit.automatic.rawValue, forKey: "antigravityHeadlineLimit")
+    }
 
     override func tearDown() {
         GoogleStub.reset()
         super.tearDown()
+    }
+
+    func testCLIReadingsUseOfficialSelectionAndIdentifyTheirSource() async throws {
+        UserDefaults.standard.set(true, forKey: "AntigravityEverBridged")
+        let short = LimitWindow(id: "gemini-5h", label: "5-hour Limit", usedFraction: 0.4)
+        let weekly = LimitWindow(id: "gemini-weekly", label: "Weekly Limit", usedFraction: 0.3)
+        let provider: any UsageProvider = AntigravityProvider(session: GoogleStub.session(), localQuota: {
+            XCTFail("The CLI already answered")
+            return nil
+        }, cliQuota: { [short, weekly] })
+
+        let snapshot = try await provider.fetchSnapshot(freshness: .fromSource)
+
+        XCTAssertEqual(snapshot.id, "gemini")
+        XCTAssertEqual(snapshot.fidelity, .official)
+        // The report named the Gemini group only. A reading taken now is shown
+        // as it is, and the group it said nothing about says so in its own
+        // window rather than silently vanishing from the card.
+        XCTAssertEqual(snapshot.windows, [short, weekly,
+                                          AntigravityProvider.unavailableWindow(for: .thirdParty)])
+        XCTAssertEqual(snapshot.headlineID, short.id)
+        XCTAssertEqual(snapshot.weeklyID, weekly.id)
+        XCTAssertEqual(provider.account()?.source, "Antigravity CLI")
+        XCTAssertNil(provider.account()?.label)
+        XCTAssertEqual(GoogleStub.requestCount, 0)
+    }
+
+    func testPartialCLIReportKeepsItsOwnWindows() async throws {
+        let thirdParty = LimitWindow(id: "3p-weekly", label: "Weekly Limit", usedFraction: 0)
+        let provider = AntigravityProvider(session: GoogleStub.session(), localQuota: {
+            XCTFail("Another source may hold a different account")
+            return nil
+        }, cliQuota: { [thirdParty] })
+
+        let snapshot = try await provider.fetchSnapshot()
+
+        XCTAssertEqual(snapshot.windows, [
+            thirdParty,
+            AntigravityProvider.unavailableWindow(for: .gemini),
+            AntigravityProvider.unavailableSlot(for: .thirdParty, slot: "5h"),
+        ])
+        XCTAssertEqual(snapshot.headlineID, AntigravityProvider.unavailableWindowID(for: .gemini))
+        // The reader chose the Gemini group, and the second ring is that
+        // group's weekly window — which this report did not give.
+        XCTAssertNil(snapshot.weeklyID)
+        XCTAssertEqual(GoogleStub.requestCount, 0)
+    }
+
+    /// One report, published as it came; one failure, kept as it was taken.
+    @MainActor
+    func testAValidPartialReportIsPublishedAndAFailureKeepsTheReadingAsTaken() async throws {
+        UserDefaults.standard.set(AntigravityHeadlineModel.thirdParty.rawValue, forKey: "antigravityHeadlineModel")
+        let suite = "AntigravitySourceOrderTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let archive = UsageArchive(defaults: defaults)
+        let full = [
+            LimitWindow(id: "gemini-5h", label: "5-hour Limit", usedFraction: 0.4),
+            LimitWindow(id: "gemini-weekly", label: "Weekly Limit", usedFraction: 0.2),
+            LimitWindow(id: "3p-5h", label: "5-hour Limit", usedFraction: 0),
+            LimitWindow(id: "3p-weekly", label: "Weekly Limit", usedFraction: 0.1)
+        ]
+        // A report that names one group's five-hour window and nothing else.
+        let partial = [full[2]]
+        let bridge = [LimitWindow(id: "3p-hourly", label: "5-hour Limit", usedFraction: 0.3)]
+        let attempts = OSAllocatedUnfairLock(initialState: 0)
+        let bridgeReads = OSAllocatedUnfairLock(initialState: 0)
+        let provider = AntigravityProvider(session: GoogleStub.session(), localQuota: {
+            bridgeReads.withLock { $0 += 1 }
+            return bridge
+        }, cliQuota: {
+            let attempt = attempts.withLock {
+                $0 += 1
+                return $0
+            }
+            switch attempt {
+            case 1: return full
+            case 2: throw UsageProviderError.timedOut
+            default: return partial
+            }
+        })
+        let store = UsageStore(providers: [provider], staleAfter: 0, archive: archive)
+
+        await store.refresh(freshness: .fromSource, reason: .manual)
+        let saved = try XCTUnwrap(archive.load()[provider.id])
+        XCTAssertEqual(store.snapshots.first?.windows, full)
+        XCTAssertEqual(store.providerSummaries.first?.account?.source, "Antigravity CLI")
+
+        // The CLI did not answer at all. The reading stands exactly as taken —
+        // same windows, same sampling time, stale — and the sources below it
+        // are not asked, because they may hold a different account.
+        await store.refresh(freshness: .fromSource, reason: .manual)
+        XCTAssertEqual(store.snapshots.first?.windows, full)
+        XCTAssertEqual(store.snapshots.first?.status, .stale(since: saved.fetchedAt))
+        XCTAssertEqual(archive.load()[provider.id]?.snapshot.windows, full)
+        XCTAssertEqual(archive.load()[provider.id]?.fetchedAt, saved.fetchedAt)
+        XCTAssertEqual(store.providerSummaries.first?.account?.source, "Antigravity CLI")
+
+        // A valid report that leaves things out is published at once: what it
+        // carried, and an explicit absent reading for what it did not.
+        await store.refresh(freshness: .fromSource, reason: .manual)
+        XCTAssertEqual(store.snapshots.first?.windows, [
+            partial[0],
+            AntigravityProvider.unavailableWindow(for: .gemini),
+            AntigravityProvider.unavailableSlot(for: .thirdParty, slot: "weekly"),
+        ])
+        XCTAssertEqual(store.snapshots.first?.status, .ok)
+        let replacement = try XCTUnwrap(archive.load()[provider.id])
+        XCTAssertGreaterThan(replacement.fetchedAt, saved.fetchedAt)
+        XCTAssertEqual(bridgeReads.withLock { $0 }, 0, "another source may hold a different account")
+    }
+
+    /// A report that names fewer groups than the last one is still this
+    /// account's reading, taken now. Showing it is the honest answer; holding
+    /// it back until a second report agrees shows nothing at all for ten
+    /// minutes at a time.
+    func testAReducedCLIReportIsPublishedAtOnce() async throws {
+        let gemini = LimitWindow(id: "gemini-5h", label: "5-hour Limit", usedFraction: 0.2)
+        let thirdParty = LimitWindow(id: "3p-5h", label: "5-hour Limit", usedFraction: 0)
+        let reduced = LimitWindow(id: "gemini-5h", label: "5-hour Limit", usedFraction: 0.6)
+        let attempts = OSAllocatedUnfairLock(initialState: 0)
+        let provider: any UsageProvider = AntigravityProvider(localQuota: {
+            XCTFail("Another source may hold a different account")
+            return nil
+        }, cliQuota: {
+            let attempt = attempts.withLock {
+                $0 += 1
+                return $0
+            }
+            switch attempt {
+            case 1: return [gemini, thirdParty]
+            default: return [reduced]
+            }
+        })
+
+        let complete = try await provider.fetchSnapshot(freshness: .fromSource)
+        XCTAssertEqual(complete.windows, [
+            gemini, thirdParty,
+            AntigravityProvider.unavailableSlot(for: .gemini, slot: "weekly"),
+            AntigravityProvider.unavailableSlot(for: .thirdParty, slot: "weekly"),
+        ])
+
+        let smaller = try await provider.fetchSnapshot(freshness: .fromSource, reason: .manual)
+        XCTAssertEqual(smaller.windows, [
+            reduced,
+            AntigravityProvider.unavailableSlot(for: .gemini, slot: "weekly"),
+            AntigravityProvider.unavailableWindow(for: .thirdParty),
+        ])
+        XCTAssertEqual(attempts.withLock { $0 }, 2)
+    }
+
+    /// A group whose week is already spent does not get a second line saying
+    /// its five-hour window has no reading: the weekly window is the answer,
+    /// and the extra row described the same fact twice.
+    func testASpentWeekDropsTheMissingFiveHourRowAndNothingElse() async throws {
+        UserDefaults.standard.set(AntigravityHeadlineLimit.fiveHour.rawValue,
+                                  forKey: "antigravityHeadlineLimit")
+        let geminiFiveHour = LimitWindow(id: "gemini-5h", label: "5-hour Limit", usedFraction: 0.08)
+        let geminiWeekly = LimitWindow(id: "gemini-weekly", label: "Weekly Limit", usedFraction: 0.23)
+        let thirdPartyWeekly = LimitWindow(id: "3p-weekly", label: "Weekly Limit", usedFraction: 1)
+        let provider: any UsageProvider = AntigravityProvider(
+            localQuota: {
+                XCTFail("The CLI already answered")
+                return nil
+            },
+            cliQuota: { [geminiFiveHour, geminiWeekly, thirdPartyWeekly] }
+        )
+
+        let snapshot = try await provider.fetchSnapshot()
+
+        XCTAssertEqual(snapshot.windows, [geminiFiveHour, geminiWeekly, thirdPartyWeekly])
+        XCTAssertFalse(snapshot.windows.contains { $0.id == "3p-5h-missing" })
+        // The reading the reader asked for — this group's five-hour window —
+        // is untouched by an omission made for another group.
+        XCTAssertEqual(snapshot.headlineID, geminiFiveHour.id)
+        XCTAssertEqual(snapshot.weeklyID, geminiWeekly.id)
+    }
+
+    /// A real five-hour reading is never dropped, however spent the week is —
+    /// only the absent-reading row for a five-hour window that does not exist.
+    func testASpentWeekNeverDropsARealFiveHourReading() {
+        let real = [
+            LimitWindow(id: "gemini-5h", label: "5-hour Limit", usedFraction: 0.08),
+            LimitWindow(id: "gemini-weekly", label: "Weekly Limit", usedFraction: 1),
+        ]
+        let tidied = AntigravityProvider.omittingMissingFiveHourRowsForSpentWeeks(
+            real + [AntigravityProvider.unavailableSlot(for: .gemini, slot: "5h")])
+
+        XCTAssertEqual(tidied.map(\.id), real.map(\.id))
+    }
+
+    /// And a group whose week is *not* spent keeps the reminder, so a reading
+    /// that is genuinely missing still says so.
+    func testAMissingFiveHourRowStaysWhileTheWeekIsUnspent() async throws {
+        let geminiFiveHour = LimitWindow(id: "gemini-5h", label: "5-hour Limit", usedFraction: 0.08)
+        let thirdPartyWeekly = LimitWindow(id: "3p-weekly", label: "Weekly Limit", usedFraction: 0.4)
+        let provider: any UsageProvider = AntigravityProvider(
+            localQuota: {
+                XCTFail("The CLI already answered")
+                return nil
+            },
+            cliQuota: { [geminiFiveHour, thirdPartyWeekly] }
+        )
+
+        let snapshot = try await provider.fetchSnapshot()
+
+        XCTAssertTrue(snapshot.windows.contains { $0.id == "3p-5h-missing" })
+    }
+
+    /// A row an older version archived survives a relaunch only as long as it
+    /// is still worth showing — the first sync after a restart may fail before
+    /// anything can replace it.
+    @MainActor
+    func testAnArchivedSpentWeekRowIsGoneBeforeTheFirstFetch() async throws {
+        let suite = "AntigravityRestoreTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let archive = UsageArchive(defaults: defaults)
+        let windows = [
+            LimitWindow(id: "gemini-5h", label: "5-hour Limit", usedFraction: 0.08),
+            LimitWindow(id: "gemini-weekly", label: "Weekly Limit", usedFraction: 0.23),
+            LimitWindow(id: "3p-weekly", label: "Weekly Limit", usedFraction: 1),
+            AntigravityProvider.unavailableSlot(for: .thirdParty, slot: "5h"),
+        ]
+        let remembered = ProviderSnapshot(id: "gemini", displayName: "Antigravity",
+                                          glyph: .antigravity, fidelity: .official,
+                                          status: .ok, windows: windows,
+                                          headlineID: "gemini-5h")
+        archive.save(["gemini": (remembered, Date(timeIntervalSince1970: 1_000))])
+
+        let provider = AntigravityProvider(localQuota: {
+            XCTFail("Nothing is fetched to draw what was remembered")
+            return nil
+        }, cliQuota: {
+            XCTFail("Nothing is fetched to draw what was remembered")
+            return nil
+        })
+        let store = UsageStore(providers: [provider], archive: archive)
+
+        XCTAssertEqual(store.snapshots.first?.windows.map(\.id),
+                       ["gemini-5h", "gemini-weekly", "3p-weekly"])
+    }
+
+    /// Before the CLI has ever answered, a failed call leaves this profile on
+    /// the sources it has always had. Once it *is* the source, a failure is not
+    /// a reason to show numbers that may be a different account's.
+    func testACLIFailureFallsBackOnlyBeforeTheCLIHasEverAnswered() async throws {
+        let bridge = LimitWindow(id: "gemini-hourly", label: "5-hour Limit", usedFraction: 0.2)
+        let cli = LimitWindow(id: "gemini-5h", label: "5-hour Limit", usedFraction: 0.7)
+        let attempts = OSAllocatedUnfairLock(initialState: 0)
+        let provider: any UsageProvider = AntigravityProvider(session: GoogleStub.session(), localQuota: { [bridge] },
+            cliQuota: {
+                let attempt = attempts.withLock {
+                    $0 += 1
+                    return $0
+                }
+                switch attempt {
+                case 1: throw AntigravityCLI.Failure.invalidQuota
+                case 2: return [cli]
+                default: throw UsageProviderError.timedOut
+                }
+            })
+
+        let failed = try await provider.fetchSnapshot()
+        XCTAssertEqual(failed.fidelity, .official)
+        XCTAssertEqual(failed.windows, [bridge])
+        XCTAssertNotEqual(provider.account()?.source, "Antigravity CLI")
+
+        // A person asking again is owed an answer even inside the back-off the
+        // failure above started.
+        await assertHeldBack { _ = try await provider.fetchSnapshot(freshness: .fromSource) }
+        let retried = try await provider.fetchSnapshot(freshness: .fromSource, reason: .manual)
+        XCTAssertEqual(retried.windows, [cli,
+                                         AntigravityProvider.unavailableSlot(for: .gemini, slot: "weekly"),
+                                         AntigravityProvider.unavailableWindow(for: .thirdParty)])
+        XCTAssertEqual(provider.account()?.source, "Antigravity CLI")
+        XCTAssertEqual(attempts.withLock { $0 }, 2)
+
+        // The CLI is the source now and it did not answer. Nothing below it
+        // takes over, however convenient that would be.
+        do {
+            _ = try await provider.fetchSnapshot(freshness: .fromSource, reason: .manual)
+            XCTFail("Expected the CLI's failure to stand")
+        } catch UsageProviderError.timedOut {}
+        XCTAssertEqual(provider.account()?.source, "Antigravity CLI")
+        XCTAssertEqual(attempts.withLock { $0 }, 3)
+        XCTAssertEqual(GoogleStub.requestCount, 0)
+    }
+
+    func testCLICancellationPropagatesWithoutTryingTheBridge() async throws {
+        let cli = LimitWindow(id: "gemini-weekly", label: "Weekly Limit", usedFraction: 0.2)
+        let attempts = OSAllocatedUnfairLock(initialState: 0)
+        let provider = AntigravityProvider(session: GoogleStub.session(), localQuota: {
+            XCTFail("Cancellation must stop the refresh")
+            return nil
+        }, cliQuota: {
+            let attempt = attempts.withLock {
+                $0 += 1
+                return $0
+            }
+            if attempt == 1 { throw CancellationError() }
+            return [cli]
+        })
+
+        do {
+            _ = try await provider.fetchSnapshot()
+            XCTFail("Expected cancellation")
+        } catch is CancellationError {}
+
+        let retried = try await provider.fetchSnapshot(freshness: .live)
+        XCTAssertEqual(retried.windows, [cli,
+                                         AntigravityProvider.unavailableSlot(for: .gemini, slot: "5h"),
+                                         AntigravityProvider.unavailableWindow(for: .thirdParty)])
+    }
+
+    /// The rhythm: ten minutes while nothing of Antigravity's is running,
+    /// three while it is. Every other reason a fetch can arrive lands inside
+    /// the same interval, because none of them is news about this account.
+    func testTheCLIIsAskedEveryTenMinutesIdleAndEveryThreeMinutesWhileBusy() async throws {
+        let start = Date(timeIntervalSince1970: 1_000)
+        let clock = OSAllocatedUnfairLock(initialState: start)
+        let busy = OSAllocatedUnfairLock(initialState: false)
+        let attempts = OSAllocatedUnfairLock(initialState: 0)
+        let provider: any UsageProvider = AntigravityProvider(
+            localQuota: {
+                XCTFail("The CLI is the source")
+                return nil
+            },
+            cliQuota: {
+                attempts.withLock { $0 += 1 }
+                return [LimitWindow(id: "gemini-5h", label: "5-hour Limit", usedFraction: 0.2)]
+            },
+            cliNow: { clock.withLock { $0 } },
+            isBusy: { busy.withLock { $0 } }
+        )
+
+        _ = try await provider.fetchSnapshot()
+        // Nine minutes of ticks. A look, a busy fleet elsewhere and the
+        // schedule's own repeat all arrive here, and none of them is owed a
+        // subprocess: the reading taken at the start is still the reading.
+        clock.withLock { $0 = start.addingTimeInterval(9 * 60) }
+        for freshness: UsageFreshness in [.standard, .live, .fromSource] {
+            await assertHeldBack { _ = try await provider.fetchSnapshot(freshness: freshness) }
+        }
+        XCTAssertEqual(attempts.withLock { $0 }, 1)
+
+        clock.withLock { $0 = start.addingTimeInterval(10 * 60) }
+        _ = try await provider.fetchSnapshot(freshness: .fromSource)
+        XCTAssertEqual(attempts.withLock { $0 }, 2)
+
+        // Antigravity itself working is the one thing that may tighten it.
+        busy.withLock { $0 = true }
+        clock.withLock { $0 = start.addingTimeInterval(12 * 60) }
+        await assertHeldBack { _ = try await provider.fetchSnapshot(freshness: .live) }
+        clock.withLock { $0 = start.addingTimeInterval(13 * 60) }
+        _ = try await provider.fetchSnapshot(freshness: .live)
+        XCTAssertEqual(attempts.withLock { $0 }, 3)
+    }
+
+    /// A source that keeps failing backs off five, ten, twenty then thirty
+    /// minutes — and a fallback that keeps answering underneath it does not
+    /// reset that count, or a broken CLI would go on being started at the full
+    /// rhythm because something else kept the ring filled. A success clears it.
+    func testAFailingCLIBacksOffEvenWhileAFallbackKeepsAnswering() async throws {
+        let start = Date(timeIntervalSince1970: 1_000)
+        let clock = OSAllocatedUnfairLock(initialState: start)
+        let attempts = OSAllocatedUnfairLock(initialState: 0)
+        let failing = OSAllocatedUnfairLock(initialState: true)
+        let bridge = LimitWindow(id: "gemini-hourly", label: "5-hour Limit", usedFraction: 0.2)
+        let provider: any UsageProvider = AntigravityProvider(
+            localQuota: { [bridge] },
+            cliQuota: {
+                attempts.withLock { $0 += 1 }
+                if failing.withLock({ $0 }) { throw UsageProviderError.timedOut }
+                return [LimitWindow(id: "gemini-5h", label: "5-hour Limit", usedFraction: 0.3)]
+            },
+            cliNow: { clock.withLock { $0 } },
+            isBusy: { true }
+        )
+
+        var at = start
+        for step in AntigravityProvider.cliFailureBackoff {
+            clock.withLock { $0 = at }
+            let answered = try await provider.fetchSnapshot()
+            // The bridge answered, which is exactly the case that must not be
+            // mistaken for the CLI working.
+            XCTAssertEqual(answered.windows, [bridge])
+            clock.withLock { $0 = at.addingTimeInterval(step - 1) }
+            await assertHeldBack { _ = try await provider.fetchSnapshot(freshness: .live) }
+            at = at.addingTimeInterval(step)
+        }
+        XCTAssertEqual(attempts.withLock { $0 }, AntigravityProvider.cliFailureBackoff.count)
+
+        // A click does not wait the back-off out.
+        clock.withLock { $0 = at.addingTimeInterval(1) }
+        do { _ = try await provider.fetchSnapshot(freshness: .fromSource, reason: .manual) } catch {}
+        XCTAssertEqual(attempts.withLock { $0 }, 5)
+
+        // A success ends the run. It is reached after the last step, because
+        // the failure before it started a thirty-minute one.
+        failing.withLock { $0 = false }
+        clock.withLock { $0 = at.addingTimeInterval(1 + 30 * 60) }
+        let recovered = try await provider.fetchSnapshot(freshness: .live)
+        XCTAssertEqual(recovered.windows.first?.id, "gemini-5h")
+        XCTAssertEqual(attempts.withLock { $0 }, 6)
+    }
+
+    /// A window of this provider's own rolling over buys one ask, a finished
+    /// run buys one, and neither of them can buy two in a row.
+    func testARolloverAndAFinishedRunEachBuyOneAsk() async throws {
+        let start = Date(timeIntervalSince1970: 1_000)
+        let resetsAt = start.addingTimeInterval(5 * 60)
+        let clock = OSAllocatedUnfairLock(initialState: start)
+        let attempts = OSAllocatedUnfairLock(initialState: 0)
+        let answers = Answers([
+            [LimitWindow(id: "gemini-5h", label: "5-hour Limit", usedFraction: 0.2, resetsAt: resetsAt)],
+            [LimitWindow(id: "gemini-5h", label: "5-hour Limit", usedFraction: 0)],
+            [LimitWindow(id: "gemini-5h", label: "5-hour Limit", usedFraction: 0.1)],
+            [LimitWindow(id: "gemini-5h", label: "5-hour Limit", usedFraction: 0.12)],
+        ])
+        let provider: any UsageProvider = AntigravityProvider(
+            localQuota: {
+                XCTFail("The CLI already answered")
+                return nil
+            },
+            cliQuota: {
+                attempts.withLock { $0 += 1 }
+                return answers.next()
+            },
+            cliNow: { clock.withLock { $0 } }
+        )
+
+        _ = try await provider.fetchSnapshot()
+        // Two ticks after the window resets: the first asks, the second is the
+        // same question a moment later and is not put again.
+        clock.withLock { $0 = resetsAt.addingTimeInterval(1) }
+        let rolledOver = try await provider.fetchSnapshot(freshness: .live)
+        XCTAssertEqual(rolledOver.windows.first?.usedFraction, 0)
+        XCTAssertEqual(attempts.withLock { $0 }, 2)
+        clock.withLock { $0 = resetsAt.addingTimeInterval(2) }
+        await assertHeldBack { _ = try await provider.fetchSnapshot(freshness: .live) }
+
+        // A run finishing is one ask, not one per tick of a session that
+        // flickers between working and waiting — so it is held to the busy
+        // interval, not to the rollover's half-minute floor.
+        let lastScheduled = resetsAt.addingTimeInterval(11 * 60)
+        clock.withLock { $0 = lastScheduled }
+        _ = try await provider.fetchSnapshot(freshness: .live)
+        XCTAssertEqual(attempts.withLock { $0 }, 3)
+        for waited: TimeInterval in [30, 179] {
+            clock.withLock { $0 = lastScheduled.addingTimeInterval(waited) }
+            await assertHeldBack {
+                _ = try await provider.fetchSnapshot(freshness: .live, reason: .event)
+            }
+        }
+        clock.withLock { $0 = lastScheduled.addingTimeInterval(180) }
+        _ = try await provider.fetchSnapshot(freshness: .live, reason: .event)
+        XCTAssertEqual(attempts.withLock { $0 }, 4)
+    }
+
+    /// A wait the source itself stated is the one thing a click does not
+    /// override — and nothing else in a failure is read as a duration.
+    func testAManualRefreshHonoursAWaitTheSourceStated() async throws {
+        let start = Date(timeIntervalSince1970: 1_000)
+        let clock = OSAllocatedUnfairLock(initialState: start)
+        let attempts = OSAllocatedUnfairLock(initialState: 0)
+        let provider: any UsageProvider = AntigravityProvider(
+            localQuota: {
+                XCTFail("No other source may answer")
+                return nil
+            },
+            cliQuota: {
+                let attempt = attempts.withLock {
+                    $0 += 1
+                    return $0
+                }
+                if attempt == 1 { return [LimitWindow(id: "gemini-5h", label: "5-hour Limit", usedFraction: 0.2)] }
+                throw UsageProviderError.rateLimited(retryAfter: 120)
+            },
+            cliNow: { clock.withLock { $0 } }
+        )
+
+        _ = try await provider.fetchSnapshot()
+        do { _ = try await provider.fetchSnapshot(freshness: .live, reason: .manual) } catch UsageProviderError.rateLimited {}
+
+        // The source said 120 seconds, and a click does not argue with it.
+        clock.withLock { $0 = start.addingTimeInterval(119) }
+        await assertHeldBack { _ = try await provider.fetchSnapshot(freshness: .live, reason: .manual) }
+        clock.withLock { $0 = start.addingTimeInterval(120) }
+        do { _ = try await provider.fetchSnapshot(freshness: .live, reason: .manual) } catch UsageProviderError.rateLimited {}
+        XCTAssertEqual(attempts.withLock { $0 }, 3)
+    }
+
+    /// Two callers reaching the same provider at once must not become two real
+    /// CLI runs: `UsageStore` keeps one fetch per provider, but a disconnect or
+    /// a direct call can arrive while one is already suspended in the subprocess.
+    func testAConcurrentCallIsMergedRatherThanStartingASecondCLI() async throws {
+        let running = OSAllocatedUnfairLock(initialState: 0)
+        let attempts = OSAllocatedUnfairLock(initialState: 0)
+        let window = LimitWindow(id: "gemini-5h", label: "5-hour Limit", usedFraction: 0.2)
+        let provider: any UsageProvider = AntigravityProvider(
+            localQuota: {
+                XCTFail("The CLI is the source")
+                return nil
+            },
+            cliQuota: {
+                attempts.withLock { $0 += 1 }
+                running.withLock { $0 += 1 }
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                running.withLock { $0 -= 1 }
+                return [window]
+            }
+        )
+
+        async let first = try? provider.fetchSnapshot(freshness: .fromSource, reason: .manual)
+        try await Task.sleep(nanoseconds: 30_000_000)
+        do {
+            _ = try await provider.fetchSnapshot(freshness: .fromSource, reason: .manual)
+            XCTFail("Expected the second caller to be held back")
+        } catch is UsageRequestHeldBack {}
+        _ = try await first
+        XCTAssertEqual(attempts.withLock { $0 }, 1)
+        XCTAssertEqual(running.withLock { $0 }, 0)
+    }
+
+    private func assertHeldBack(_ body: () async throws -> Void,
+                                file: StaticString = #filePath, line: UInt = #line) async {
+        do {
+            try await body()
+            XCTFail("Expected the request to be held back", file: file, line: line)
+        } catch is UsageRequestHeldBack {
+        } catch {
+            XCTFail("Expected a held-back request, got \(error)", file: file, line: line)
+        }
+    }
+
+    func testConfiguredProfileUsesItsOwnCredentialsAndSkipsDefaultSources() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        addTeardownBlock { try FileManager.default.removeItem(at: root) }
+        let profile = AntigravityProfile(slug: root.lastPathComponent, configDirectory: root)
+        addTeardownBlock { AntigravityCredentials.forgetCached(for: profile) }
+        try Data(#"{"access_token":"test-token","expiry_date":4102444800000,"email":"work@example.com"}"#.utf8)
+            .write(to: profile.authURL)
+        let provider: any UsageProvider = AntigravityProvider(profile: profile, session: GoogleStub.session(),
+            localQuota: {
+                XCTFail("The default bridge must be skipped for configured profiles")
+                return nil
+            }, cliQuota: {
+                XCTFail("The default CLI must be skipped for configured profiles")
+                return nil
+            })
+
+        let snapshot = try await provider.fetchSnapshot(freshness: .fromSource)
+
+        XCTAssertEqual(snapshot.id, profile.id)
+        XCTAssertEqual(provider.account()?.label, "work@example.com")
+        XCTAssertEqual(provider.account()?.source, profile.sourceName)
+        XCTAssertGreaterThan(GoogleStub.requestCount, 0)
     }
 
     /// The whole point: a language server that answers ends the fetch before
@@ -1868,7 +2436,7 @@ final class AntigravitySourceOrderTests: XCTestCase {
     func testAnAnsweringBridgeEndsTheFetchBeforeTheKeychain() async throws {
         let windows = [LimitWindow(id: "gemini-weekly", label: "Weekly", usedFraction: 0.2)]
         let provider = AntigravityProvider(session: GoogleStub.session(),
-                                           localQuota: { windows })
+                                           localQuota: { windows }, cliQuota: { nil })
 
         let snapshot = try await provider.fetchSnapshot()
 
@@ -1890,7 +2458,7 @@ final class AntigravitySourceOrderTests: XCTestCase {
         GoogleStub.reset()
 
         do {
-            _ = try await provider.fetchSnapshot()
+            _ = try await provider.fetchSnapshot(freshness: .live, reason: .manual)
             XCTFail("expected credentialExpired")
         } catch UsageProviderError.credentialExpired {
             XCTAssertEqual(GoogleStub.requestCount, 0,

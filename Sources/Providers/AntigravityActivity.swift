@@ -29,16 +29,41 @@ struct AntigravityActivity: Equatable {
     /// So: all of them. Trajectories are UUID-named per install, so nothing is
     /// counted twice, and somebody who uses the IDE and the CLI in the same day
     /// gets one number for the day rather than whichever half was looked at.
+    ///
+    /// "All of them" means all of *this* installation's, though. A named
+    /// profile (`~/.gemini/antigravity-work`) is a different account with its
+    /// own credentials and its own `brain`, and it is read from that brain by
+    /// its own provider and monitor. It shares the `antigravity` prefix with
+    /// the internal flavours, so a prefix test swept it in here: the default
+    /// `gemini` row counted another account's requests, and because a live
+    /// transcript is what marks an account busy, one named profile in use
+    /// shortened the *default* account's poll from ten minutes to three.
     static var transcriptRoots: [URL] { transcriptRoots(home: URL(fileURLWithPath: NSHomeDirectory())) }
 
     static func transcriptRoots(home: URL) -> [URL] {
         let gemini = home.appendingPathComponent(".gemini")
         let names = (try? FileManager.default.contentsOfDirectory(atPath: gemini.path)) ?? []
         return names
-            .filter { $0.hasPrefix("antigravity") }
+            .filter(isDefaultInstallDirectory)
             .sorted()
             .map { gemini.appendingPathComponent($0).appendingPathComponent("brain") }
             .filter { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    /// Whether a `~/.gemini` entry is part of the default installation rather
+    /// than a named profile.
+    ///
+    /// The bare `antigravity` directory is the default, and `antigravity-ide`,
+    /// `-cli`, `-acp`, `-backup` and `-api` are internal flavours of the same
+    /// install — `AntigravityProfile.slug(fromDirectoryName:)` names no slug
+    /// for any of them, which is exactly the test for "not a separate account".
+    /// Anything it *does* slugify (`antigravity-work`) belongs to that profile
+    /// alone. Names that do not follow the convention stay in, as the directory
+    /// scan has always done; the one thing this must not do is mistake a
+    /// profile for a flavour.
+    static func isDefaultInstallDirectory(_ name: String) -> Bool {
+        guard name.hasPrefix(AntigravityProfile.directoryPrefix) else { return false }
+        return AntigravityProfile.slug(fromDirectoryName: name) == nil
     }
 
     /// Every install's activity, as one day's worth.
