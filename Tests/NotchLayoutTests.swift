@@ -90,13 +90,29 @@ final class NotchLayoutTests: XCTestCase {
     /// ring, and clear of the main ring's track outside it.
     func testTheWeeklyPaceTickStaysWithinTheWeeklyRingsClearances() {
         let reach = RingPaceMarker.weeklyLength / 2 + RingPaceMarker.edge
-        XCTAssertLessThanOrEqual(RingPaceMarker.weeklyWidth + 2 * RingPaceMarker.edge,
-                                 NotchLayout.weeklyRingStroke,
-                                 "the weekly pace tick is wider than the weekly ring")
+        // As drawn, in whole device pixels (see `PaceTick`), on the Retina
+        // scales. At 1x no width under a pixel can be drawn at all.
+        for scale: CGFloat in [2, 3] {
+            XCTAssertLessThanOrEqual(Design.devicePixels(RingPaceMarker.weeklyWidth, scale: scale)
+                                         + 2 * RingPaceMarker.edge,
+                                     NotchLayout.weeklyRingStroke,
+                                     "at \(scale)x, the weekly pace tick is wider than the weekly ring")
+        }
         XCTAssertGreaterThan(NotchLayout.weeklyInsideRadius - reach, NotchLayout.glyphSize / 2,
                              "inside, the weekly pace tick reaches into the glyph")
         XCTAssertGreaterThan(NotchLayout.weeklyOutsideRadius - reach, NotchLayout.ringDiameter / 2,
                              "outside, the weekly pace tick reaches into the main ring's track")
+    }
+
+    /// Whole device pixels, nearest first, never none — and the scale's
+    /// own pixel when the width already is one.
+    func testDevicePixelsRoundToWholePixelsAndNeverToNone() {
+        XCTAssertEqual(Design.devicePixels(0.75, scale: 2), 1)
+        XCTAssertEqual(Design.devicePixels(0.5, scale: 2), 0.5)
+        XCTAssertEqual(Design.devicePixels(0.2, scale: 2), 0.5)
+        XCTAssertEqual(Design.devicePixels(0.75, scale: 1), 1)
+        XCTAssertEqual(Design.devicePixels(0.75, scale: 3), 2.0 / 3, accuracy: 1e-9)
+        XCTAssertEqual(Design.devicePixels(1, scale: 3), 1)
     }
 
     /// The two pace ticks, edges and all, when both windows stand at the same

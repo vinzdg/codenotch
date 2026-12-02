@@ -713,4 +713,121 @@ final class PaceMarkerRenderTests: XCTestCase {
         XCTAssertLessThan(change(atRadius: between), 0.05,
                           "aligned, the two pace ticks' edges meet with no background between them")
     }
+
+    /// The tick's design widths are fractions of a device pixel, and the
+    /// renderer snaps a stroke's edges to the pixel grid, so the tick drew 1
+    /// or 2 pixels wide by where it stood and changed width as it moved. It
+    /// is drawn in whole pixels now, the same count at any offset, at every
+    /// display scale, for the bar's and both rings' widths.
+    func testPaceTickDrawsTheSameWholePixelsWhereverItStands() throws {
+        for displayScale: CGFloat in [1, 2, 3] {
+            for width in [Design.px(2), RingPaceMarker.weeklyWidth] {
+                let expected = Int((Design.devicePixels(width, scale: displayScale) * displayScale).rounded())
+                for step in 0..<10 {
+                    let offset = CGFloat(step) / 10
+                    let tick = PaceTick(width: width, length: 6, edge: RingPaceMarker.edge)
+                        .offset(x: offset)
+                        .frame(width: 12, height: 10)
+                        .background(Color(white: 0.5))
+                        .environment(\.colorScheme, .dark)
+                    let renderer = ImageRenderer(content: tick)
+                    renderer.scale = displayScale
+                    let pixels = NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
+                    let middle = pixels.pixelsHigh / 2
+                    let core = (0..<pixels.pixelsWide).filter { x in
+                        guard let c = pixels.colorAt(x: x, y: middle)?.usingColorSpace(.sRGB) else { return false }
+                        return c.redComponent > 0.9 && c.greenComponent > 0.9 && c.blueComponent > 0.9
+                    }.count
+                    XCTAssertEqual(core, expected,
+                                   "width \(width)pt at \(displayScale)x, offset \(offset)pt: \(core) white pixels, not \(expected)")
+                }
+            }
+        }
+    }
+
+    /// A ring's tick is turned to its angle with `rotationEffect`, and the
+    /// notch's size choice, the corner passage and the Dock chat scale the
+    /// rings with `scaleEffect`, both after layout. The renderer snaps the
+    /// tick's edges before either, on the display's own grid, so the
+    /// display's whole pixels are what keep the tick even there too: the ink
+    /// it draws stays the same at every offset, at every angle and size. A
+    /// width of 1.5 display pixels came out as 1 or 2 pixels' worth by where
+    /// the tick sat, whatever the angle — about 0.84 or 1.67 at Small.
+    func testPaceTickKeepsItsInkInsideARotationOrScaleEffect() throws {
+        let displayScale: CGFloat = 2
+        // Ring angles off and on the axes; Small and Large, the Dock chat's
+        // badge, and about what a notch merged with the hardware's is drawn at.
+        let transforms: [(degrees: Double, scale: CGFloat)] = [
+            (30, 1), (45, 1), (90, 1), (135, 1),
+            (0, NotchSize.small.scale), (0, NotchSize.large.scale),
+            (0, 49 / NotchLayout.ringDiameter), (30, 0.5),
+        ]
+        for (degrees, drawingScale) in transforms {
+            for width in [Design.px(2), RingPaceMarker.weeklyWidth] {
+                var inks: [CGFloat] = []
+                for step in 0..<10 {
+                    let tick = PaceTick(width: width, length: 6, edge: RingPaceMarker.edge)
+                        .offset(x: CGFloat(step) / 10)
+                        .frame(width: 12, height: 12)
+                        .rotationEffect(.degrees(degrees))
+                        .scaleEffect(drawingScale)
+                        .background(Color.black)
+                        .environment(\.colorScheme, .dark)
+                    let renderer = ImageRenderer(content: tick)
+                    renderer.scale = displayScale
+                    let pixels = NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
+                    var ink: CGFloat = 0
+                    for y in 0..<pixels.pixelsHigh {
+                        for x in 0..<pixels.pixelsWide {
+                            ink += pixels.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)?.redComponent ?? 0
+                        }
+                    }
+                    inks.append(ink)
+                }
+                let least = try XCTUnwrap(inks.min()), most = try XCTUnwrap(inks.max())
+                XCTAssertGreaterThan(least, 0, "width \(width)pt at \(degrees)° scaled \(drawingScale): no tick drawn")
+                XCTAssertLessThan(most / least, 1.2,
+                                  "width \(width)pt at \(degrees)° scaled \(drawingScale): ink ranges \(least) to \(most) by offset")
+            }
+        }
+    }
+
+    /// The same on a bar in the card, as the tick moves along it with time:
+    /// two device pixels wherever it stands. It drew one pixel wide in some
+    /// places and two in others before.
+    func testPaceMarkerKeepsItsWidthAsItMovesAlongTheBar() throws {
+        let paceKey = Preferences.showUsagePaceKey
+        let remainingKey = Preferences.showsRemainingInNotchKey
+        let savedPace = UserDefaults.standard.object(forKey: paceKey)
+        let savedRemaining = UserDefaults.standard.object(forKey: remainingKey)
+        defer {
+            if let savedPace { UserDefaults.standard.set(savedPace, forKey: paceKey) }
+            else { UserDefaults.standard.removeObject(forKey: paceKey) }
+            if let savedRemaining { UserDefaults.standard.set(savedRemaining, forKey: remainingKey) }
+            else { UserDefaults.standard.removeObject(forKey: remainingKey) }
+        }
+        UserDefaults.standard.set(true, forKey: paceKey)
+        UserDefaults.standard.set(false, forKey: remainingKey)
+
+        let now = Date()
+        let expected = Int((Design.devicePixels(Design.px(2), scale: scale) * scale).rounded())
+        // Steps of about 1.09 device pixels, so twelve of them land the tick
+        // across a whole pixel's worth of fractions, all on the 0.8-used fill.
+        for step in 0..<12 {
+            let elapsed = 0.2 + Double(step) * 0.0027
+            let card = ProviderSnapshot(
+                id: "pace", displayName: "Pace", glyph: .amp, fidelity: .official, status: .ok,
+                windows: [LimitWindow(id: "w", label: "Session", usedFraction: 0.8,
+                                      resetsAt: now.addingTimeInterval(3600 * (1 - elapsed)), duration: 3600)],
+                headlineID: "w", plan: nil)
+            let pixels = try render(snapshot: card, now: now)
+            let bar = orangeRows(in: pixels, column: markerColumn(fraction: 0.75))
+            let middle = try XCTUnwrap(bar.first) + bar.count / 2
+            let column = markerColumn(fraction: CGFloat(elapsed))
+            let core = ((column - 6)...(column + 6)).filter { x in
+                pixels.colorAt(x: x, y: middle)?.usingColorSpace(.sRGB).map(isMarkerWhite) ?? false
+            }.count
+            XCTAssertEqual(core, expected, "tick \(elapsed) along the bar: \(core) pixels wide, not \(expected)")
+        }
+    }
 }
