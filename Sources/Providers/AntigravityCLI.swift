@@ -272,16 +272,20 @@ enum AntigravityCLI {
         let rows = lines.filter { hasTextHeader || $0.contains("\t") }.map {
             $0.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         }
-        let windows = try Family.allCases.flatMap { family in
-            try Cadence.allCases.compactMap { cadence -> LimitWindow? in
+        let windows = Family.allCases.flatMap { family in
+            Cadence.allCases.compactMap { cadence -> LimitWindow? in
                 let heading = "\(family.rawValue) \(cadence.rawValue)"
                 let matches = rows.filter { $0 == heading || $0.hasPrefix(heading + " ") }
-                guard let row = matches.first else { return nil }
-                let values = row.dropFirst(heading.count).split(separator: " ", maxSplits: 1)
-                guard matches.count == 1, values.count == 2, values[0].hasSuffix("%"),
+                // A window the report states twice, or states without a usable
+                // percentage or reset, is dropped on its own. Guessing between
+                // two readings would invent a number, and one unusable line
+                // says nothing about the windows beside it.
+                guard matches.count == 1 else { return nil }
+                let values = matches[0].dropFirst(heading.count).split(separator: " ", maxSplits: 1)
+                guard values.count == 2, values[0].hasSuffix("%"),
                       let remaining = Double(values[0].dropLast()), (0...100).contains(remaining),
                       let reset = AntigravityCredentials.parse(String(values[1])), reset.timeIntervalSince1970 >= 0 else {
-                    throw Failure.invalidQuota
+                    return nil
                 }
                 // The CLI uses Unix epoch when the window has no reset scheduled.
                 let resetsAt = reset.timeIntervalSince1970 == 0 ? nil : reset
@@ -289,6 +293,7 @@ enum AntigravityCLI {
                                    usedFraction: 1 - remaining / 100, resetsAt: resetsAt, duration: cadence.duration)
             }
         }
+        // Nothing publishable is a failed read, not an empty report.
         guard !windows.isEmpty else { throw Failure.invalidQuota }
         return windows
     }

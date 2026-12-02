@@ -53,19 +53,83 @@ final class AntigravityCLITests: XCTestCase {
         XCTAssertEqual(windows[0].resetsAt, ISO8601DateFormatter().date(from: "2026-10-10T11:31:00Z"))
     }
 
-    func testOnlyRecognizedWellFormedUnambiguousQuotasCanSucceed() {
+    func testOnlyRecognizedWellFormedUnambiguousQuotasCanSucceed() throws {
         let argon = "Gemini 4 Argon\tGemini 4 Argon Weekly Limit\t64%\t2026-10-31T20:59:36Z"
         let unknown = "Some Gemini Models\tWeekly Limit Remaining\t64%\t2026-10-31T20:59:36Z"
-        let duplicate = "Gemini Models\tWeekly Limit Remaining\t40%\t2026-12-08T06:05:06Z"
-        for invalid in ["", "Quota:\nSign in", argon, unknown, Self.quotaTSV + "\n" + duplicate,
-                        Self.quotaTSV.replacingOccurrences(of: "98%", with: "101%"),
-                        Self.quotaTSV.replacingOccurrences(of: "98%", with: "NaN%"),
-                        Self.quotaTSV.replacingOccurrences(of: "2026-12-08T06:05:06Z", with: "unavailable")] {
-            XCTAssertThrowsError(try AntigravityCLI.parseQuota(invalid)) { error in
+        for unrecognized in ["", "   ", "Quota:\nSign in", argon, unknown] {
+            XCTAssertThrowsError(try AntigravityCLI.parseQuota(unrecognized)) { error in
                 XCTAssertEqual(error as? AntigravityCLI.Failure, .invalidQuota)
             }
         }
         XCTAssertEqual(try AntigravityCLI.parseQuota(Self.quotaTSV + "\n" + argon).count, 4)
+        XCTAssertEqual(try AntigravityCLI.parseQuota(Self.quotaTSV + "\n" + unknown).count, 4)
+    }
+
+    func testOneUnusableWindowIsDroppedWithoutWithholdingTheOtherThree() throws {
+        let weekly = "Gemini Models\tWeekly Limit Remaining\t98%\t2026-12-08T06:05:06Z"
+        let unusable = [
+            "Gemini Models\tWeekly Limit Remaining\t101%\t2026-12-08T06:05:06Z",
+            "Gemini Models\tWeekly Limit Remaining\t-1%\t2026-12-08T06:05:06Z",
+            "Gemini Models\tWeekly Limit Remaining\tNaN%\t2026-12-08T06:05:06Z",
+            "Gemini Models\tWeekly Limit Remaining\t98%\tunavailable",
+            "Gemini Models\tWeekly Limit Remaining\t98%"
+        ]
+        for row in unusable {
+            let windows = try AntigravityCLI.parseQuota(Self.quotaTSV.replacingOccurrences(of: weekly, with: row))
+            XCTAssertEqual(windows.map(\.id), ["gemini-5h", "3p-5h", "3p-weekly"], row)
+            for (window, used) in zip(windows, [0.08, 0.45, 0.59]) {
+                XCTAssertEqual(try XCTUnwrap(window.usedFraction), used, accuracy: 1e-10, row)
+            }
+            XCTAssertEqual(windows.compactMap(\.resetsAt).count, 3, row)
+        }
+        // Text reports normalize their columns before the same check runs.
+        let text = "Quota:\n" + Self.quotaTSV.replacingOccurrences(of: "\t", with: "  ")
+        let textWindows = try AntigravityCLI.parseQuota(text.replacingOccurrences(of: "98%", with: "101%"))
+        XCTAssertEqual(textWindows.map(\.id), ["gemini-5h", "3p-5h", "3p-weekly"])
+    }
+
+    func testADuplicatedWindowIsDroppedWithoutChoosingEitherReading() throws {
+        // The repeated row carries a different percentage, so a parser that
+        // resolved the ambiguity would publish one of them.
+        let duplicate = "Gemini Models\tWeekly Limit Remaining\t40%\t2026-12-08T06:05:06Z"
+        let repeated = Self.quotaTSV + "\n" + duplicate
+        for report in [repeated, "Quota:\n" + repeated.replacingOccurrences(of: "\t", with: "  ")] {
+            let windows = try AntigravityCLI.parseQuota(report)
+            XCTAssertEqual(windows.map(\.id), ["gemini-5h", "3p-5h", "3p-weekly"])
+            for (window, used) in zip(windows, [0.08, 0.45, 0.59]) {
+                XCTAssertEqual(try XCTUnwrap(window.usedFraction), used, accuracy: 1e-10)
+            }
+        }
+    }
+
+    func testAReportWithNoUsableWindowStillFails() {
+        let everyWindowUnusable = """
+            Gemini Models\tWeekly Limit Remaining\t101%\t2026-12-08T06:05:06Z
+            Gemini Models\tFive Hour Limit Remaining\t92%\tunavailable
+            Claude and GPT models\tWeekly Limit Remaining\tNaN%\t2026-12-07T02:38:04Z
+            Claude and GPT models\tFive Hour Limit Remaining\t55%
+            """
+        for report in [everyWindowUnusable, Self.quotaTSV + "\n" + Self.quotaTSV] {
+            XCTAssertThrowsError(try AntigravityCLI.parseQuota(report)) { error in
+                XCTAssertEqual(error as? AntigravityCLI.Failure, .invalidQuota)
+            }
+        }
+    }
+
+    func testFullAndEmptyBalancesAreRealReadingsRatherThanMissingValues() throws {
+        let report = """
+            Gemini Models\tWeekly Limit Remaining\t100%\t2026-12-08T06:05:06Z
+            Gemini Models\tFive Hour Limit Remaining\t0%\t2026-12-01T11:05:06Z
+            """
+        let windows = try AntigravityCLI.parseQuota(report)
+        XCTAssertEqual(windows.map(\.id), ["gemini-5h", "gemini-weekly"])
+        // 0% remaining is fully spent, and 100% remaining is an untouched
+        // window that still reports a reset — neither is a missing value.
+        XCTAssertEqual(windows[0].usedFraction, 1)
+        XCTAssertEqual(windows[1].usedFraction, 0)
+        let dates = ISO8601DateFormatter()
+        XCTAssertEqual(windows[0].resetsAt, dates.date(from: "2026-12-01T11:05:06Z"))
+        XCTAssertEqual(windows[1].resetsAt, dates.date(from: "2026-12-08T06:05:06Z"))
     }
 
     func testProxyPrecedenceIsPerSchemeAndPreservesTheEffectiveBypassList() {

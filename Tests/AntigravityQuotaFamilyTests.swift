@@ -41,6 +41,40 @@ final class AntigravityQuotaFamilyTests: XCTestCase {
         body()
     }
 
+    /// The chosen *period* is answered from itself too.
+    ///
+    /// A report that names one group's weekly window and not its five-hour one
+    /// used to answer an explicit ask for the five-hour window with the weekly
+    /// number — a different allowance, under the name of the one asked for.
+    private func withPreferredLimit(_ limit: AntigravityHeadlineLimit,
+                                    _ body: () -> Void) {
+        let key = "antigravityHeadlineLimit"
+        let previous = UserDefaults.standard.string(forKey: key)
+        UserDefaults.standard.set(limit.rawValue, forKey: key)
+        defer {
+            if let previous { UserDefaults.standard.set(previous, forKey: key) } else {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+        }
+        body()
+    }
+
+    func testAnExplicitPeriodIsNotAnsweredByTheSameGroupsOtherPeriod() {
+        withPreferredModel(.gemini) {
+            withPreferredLimit(.fiveHour) {
+                let provider = AntigravityProvider(session: URLSession.shared)
+                let weekly = window("gemini-weekly", "Gemini Models", "Weekly Limit", used: 0.4)
+                let absent = AntigravityProvider.unavailableSlot(for: .gemini, slot: "5h")
+                XCTAssertEqual(provider.resolveHeadlineID(for: [weekly, absent]), absent.id)
+                // The automatic choice still prefers the reading that has a
+                // number, so an absent period does not blank the ring.
+                withPreferredLimit(.automatic) {
+                    XCTAssertEqual(provider.resolveHeadlineID(for: [weekly, absent]), weekly.id)
+                }
+            }
+        }
+    }
+
     // MARK: - The chosen family is answered from itself
 
     func testTheChosenFamilyIsAnsweredFromItself() {
@@ -63,7 +97,7 @@ final class AntigravityQuotaFamilyTests: XCTestCase {
 
             XCTAssertEqual(
                 provider.resolveHeadlineID(for: windows),
-                AntigravityProvider.unavailableWindowID,
+                AntigravityProvider.unavailableWindowID(for: .gemini),
                 "a family that reported nothing must not be answered with another family"
             )
             XCTAssertNil(
@@ -79,7 +113,7 @@ final class AntigravityQuotaFamilyTests: XCTestCase {
             let provider = AntigravityProvider(session: URLSession.shared)
             XCTAssertEqual(
                 provider.resolveHeadlineID(for: geminiWindows),
-                AntigravityProvider.unavailableWindowID
+                AntigravityProvider.unavailableWindowID(for: .thirdParty)
             )
             XCTAssertNil(provider.resolveWeeklyID(for: geminiWindows))
         }
@@ -89,7 +123,7 @@ final class AntigravityQuotaFamilyTests: XCTestCase {
     /// cell says which one rather than going quiet.
     func testTheUnavailableReadingNamesTheFamily() {
         let unavailable = AntigravityProvider.unavailableWindow(for: .gemini)
-        XCTAssertEqual(unavailable.id, AntigravityProvider.unavailableWindowID)
+        XCTAssertEqual(unavailable.id, AntigravityProvider.unavailableWindowID(for: .gemini))
         XCTAssertEqual(unavailable.group, "Gemini Models")
         XCTAssertEqual(unavailable.label, "No reading")
         XCTAssertNil(unavailable.usedFraction, "an absent allowance is not a zero")
@@ -100,7 +134,7 @@ final class AntigravityQuotaFamilyTests: XCTestCase {
     func testTheUnavailableIdIsOutsideEveryFamily() {
         for model in AntigravityHeadlineModel.allCases {
             XCTAssertFalse(
-                AntigravityProvider.unavailableWindowID.hasPrefix(model.rawValue),
+                AntigravityProvider.unavailableWindowID(for: model).hasPrefix(model.rawValue),
                 "\(model.rawValue) would match the unavailable reading"
             )
         }
