@@ -119,6 +119,13 @@ fn parse_quota(text: &str) -> Result<Vec<LimitWindow>, String> {
         .lines()
         .filter(|line| line.contains("Limit Remaining") || (line.contains("Argon") && line.contains("Limit")))
     {
+        // agy 1.5.23 prints an unavailable lane as `disabled`, with no percentage and no
+        // reset. That lane has no reading; skip it instead of voiding the whole report.
+        if !line.contains('%')
+            && line.split_whitespace().any(|t| t.eq_ignore_ascii_case("disabled"))
+        {
+            continue;
+        }
         let (left, reset) = line.rsplit_once('%').ok_or("Invalid CLI quota row")?;
         let (label, remaining_str) = left
             .trim()
@@ -681,6 +688,25 @@ mod tests {
         ] {
             assert!(parse_quota(bad).is_err());
         }
+    }
+
+    #[test]
+    fn test_parse_quota_cli_1_5_23_disabled_lane() {
+        // agy 1.5.23, verbatim: an unavailable lane prints `disabled` with no % and no reset
+        let text = "Gemini Models\tWeekly Limit Remaining\t49%\t2026-12-08T15:15:59Z\nGemini Models\tFive Hour Limit Remaining\t95%\t2026-12-04T00:12:57Z\nClaude and GPT models\tWeekly Limit Remaining\t0%\t2026-12-04T10:53:09Z\nClaude and GPT models\tFive Hour Limit Remaining\tdisabled\t\n";
+        let windows = parse_quota(text).expect("a disabled lane must not void the reading");
+        assert_eq!(windows.len(), 3);
+        assert_eq!(windows[0].id, "Gemini Models Five Hour Limit");
+        assert!((windows[0].used - 0.05).abs() < 1e-5);
+        assert_eq!(windows[1].id, "Gemini Models Weekly Limit");
+        assert!((windows[1].used - 0.51).abs() < 1e-5);
+        assert_eq!(windows[2].id, "Claude and GPT models Weekly Limit");
+        assert_eq!(windows[2].used, 1.0);
+        assert!(windows.iter().all(|w| w.resets_at.is_some()));
+
+        // A row without % that does not say `disabled` is still a bad reading
+        let bad = text.replace("disabled", "garbage");
+        assert_eq!(parse_quota(&bad).unwrap_err(), "Invalid CLI quota row");
     }
 
     #[test]
