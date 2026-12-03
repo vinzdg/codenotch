@@ -130,10 +130,8 @@ fn parse_quota(text: &str) -> Result<Vec<LimitWindow>, String> {
         if !remaining.is_finite() || !(0.0..=100.0).contains(&remaining) {
             return Err("Quota percentage is out of range".into());
         }
-        let reset = parse_reset_time(reset)?;
-        if reset <= 0 {
-            return Err("Invalid quota reset time".into());
-        }
+        // agy 1.5.8 prints the Unix epoch for a lane that has not started: no reset yet
+        let reset = Some(parse_reset_time(reset)?).filter(|&ms| ms > 0).map(|ms| ms as u64);
         let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
         if label.to_lowercase().contains("argon") {
             out.push(LimitWindow {
@@ -142,7 +140,7 @@ fn parse_quota(text: &str) -> Result<Vec<LimitWindow>, String> {
                 duration_ms: crate::antigravity::lane_duration_ms(&label).or(Some(crate::usage::SEVEN_DAYS_MS)),
                 id: "Claude and GPT models Argon Weekly Limit".into(),
                 used: ((100.0 - remaining) / 100.0).clamp(0.0, 1.0),
-                resets_at: Some(reset as u64),
+                resets_at: reset,
                 ..Default::default()
             });
             continue;
@@ -169,7 +167,7 @@ fn parse_quota(text: &str) -> Result<Vec<LimitWindow>, String> {
             duration_ms: crate::antigravity::lane_duration_ms(&label),
             id: label,
             used: ((100.0 - remaining) / 100.0).clamp(0.0, 1.0),
-            resets_at: Some(reset as u64),
+            resets_at: reset,
             ..Default::default()
         });
     }
@@ -682,6 +680,22 @@ mod tests {
             assert!(parse_quota(bad).is_err());
         }
     }
+
+    #[test]
+    fn test_parse_quota_cli_1_5_8_unstarted_lane_has_no_reset() {
+        // agy 1.5.8 prints the Unix epoch as the reset of a lane that has not started yet
+        let text = "Gemini Models\tWeekly Limit Remaining\t93%\t2026-12-09T22:46:39Z\nGemini Models\tFive Hour Limit Remaining\t90%\t2026-12-03T11:38:26Z\nClaude and GPT models\tWeekly Limit Remaining\t100%\t1970-01-01T00:00:00Z\nClaude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z\n";
+        let windows = parse_quota(text).expect("CLI 1.5.8 quota");
+        assert_eq!(windows.len(), 4);
+        assert_eq!(windows[0].id, "Gemini Models Five Hour Limit");
+        assert!((windows[0].used - 0.10).abs() < 1e-5);
+        assert!(windows[0].resets_at.is_some());
+        assert_eq!(windows[2].id, "Claude and GPT models Five Hour Limit");
+        assert_eq!(windows[2].used, 0.0);
+        assert_eq!(windows[2].resets_at, None);
+        assert_eq!(windows[3].resets_at, None);
+    }
+
 
     #[test]
     fn test_parse_quota_cli_1_2_16_local_reset_times() {
