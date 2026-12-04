@@ -1,6 +1,8 @@
 import AppKit
 import Foundation
+import ImageIO
 import SwiftUI
+import UniformTypeIdentifiers
 
 public enum CustomEndpointHealth: String, Codable, Equatable, Sendable {
     case online
@@ -533,6 +535,42 @@ public enum CustomIconStore {
     public static func loadIcon(filename: String) -> NSImage? {
         let fileURL = customIconsDirectory.appendingPathComponent(filename)
         return NSImage(contentsOf: fileURL)
+    }
+
+    @MainActor private static var phoneThumbnails: [String: (modified: Date, data: Data?)] = [:]
+
+    /// The icon at ring size for Phone Link, so the snapshot carries a few
+    /// kilobytes rather than whatever image the user picked. The filename
+    /// comes from preferences; anything that resolves outside the icons
+    /// folder is refused. Kept until the file changes: a snapshot is built on
+    /// the main actor for every phone request, and decoding a full-size
+    /// picture each time would stall the notch.
+    @MainActor
+    static func phoneThumbnail(filename: String) -> Data? {
+        let directory = customIconsDirectory.resolvingSymlinksInPath()
+        let url = directory.appendingPathComponent(filename).resolvingSymlinksInPath()
+        guard url.deletingLastPathComponent().path == directory.path, url.pathExtension == "png",
+              let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?
+                .contentModificationDate else { return nil }
+        if let cached = phoneThumbnails[url.path], cached.modified == modified { return cached.data }
+        let data = thumbnail(of: url)
+        phoneThumbnails[url.path] = (modified, data)
+        return data
+    }
+
+    private static func thumbnail(of url: URL) -> Data? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 64
+              ] as CFDictionary) else { return nil }
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else {
+            return nil
+        }
+        CGImageDestinationAddImage(destination, thumbnail, nil)
+        return CGImageDestinationFinalize(destination) ? data as Data : nil
     }
 
     public static func deleteIcon(filename: String) {
