@@ -469,18 +469,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 getSnapshot: { @Sendable [weak store, weak fleet, weak preferences] in
                     guard let store, let fleet, let preferences else { return nil }
                     let snap = await MainActor.run {
-                        PhoneLinkSnapshotBuilder.build(
-                            snapshots: Self.drawn(store.snapshots,
-                                                  weekly: preferences.weeklyHeadline,
-                                                  paced: preferences.claudeDailyPaceRing,
-                                                  fullest: preferences.fullestLimitHeadline),
-                            sessions: Array(fleet.sessions.values.flatMap { $0 }),
-                            disconnected: store.disconnected,
-                            order: preferences.providerOrder,
-                            serverName: PhoneLinkNetwork.getComputerName(),
-                            serverVersion: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0.0",
-                            now: Date()
-                        )
+                        PhoneLinkSnapshotBuilder.current(store: store, fleet: fleet, preferences: preferences)
                     }
                     return try? JSONEncoder().encode(snap)
                 },
@@ -496,18 +485,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         try? await Task.sleep(nanoseconds: 1_000_000_000)
                     }
                     let snap = await MainActor.run {
-                        PhoneLinkSnapshotBuilder.build(
-                            snapshots: Self.drawn(store.snapshots,
-                                                  weekly: preferences.weeklyHeadline,
-                                                  paced: preferences.claudeDailyPaceRing,
-                                                  fullest: preferences.fullestLimitHeadline),
-                            sessions: Array(fleet.sessions.values.flatMap { $0 }),
-                            disconnected: store.disconnected,
-                            order: preferences.providerOrder,
-                            serverName: PhoneLinkNetwork.getComputerName(),
-                            serverVersion: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0.0",
-                            now: Date()
-                        )
+                        PhoneLinkSnapshotBuilder.current(store: store, fleet: fleet, preferences: preferences)
                     }
                     return try? JSONEncoder().encode(snap)
                 }

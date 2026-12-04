@@ -521,6 +521,171 @@ final class PhoneLinkTests: XCTestCase {
         }
     }
 
+    /// A client written before the optional fields existed ignores keys it
+    /// does not know, but would trip over a `null` where it expects nothing:
+    /// a field with nothing to say is left out.
+    func testOptionalSnapshotFieldsAreLeftOutWhenThereIsNothingToSay() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let provider = ProviderSnapshot(id: "claude", displayName: "Claude", glyph: .claude,
+                                        fidelity: .official, status: .ok,
+                                        windows: [.init(id: "session", label: "Current session", usedFraction: 0.4)])
+        let session = AgentSession(id: "s1", name: "Working", detail: "App", state: .idle,
+                                   waitingFor: nil, since: now)
+        let snapshot = PhoneLinkSnapshotBuilder.build(
+            snapshots: [provider], sessions: ["claude": [session]], disconnected: [],
+            order: [], serverName: "Mac", serverVersion: "1", now: now
+        )
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(snapshot)) as? [String: Any])
+        let providerJSON = try XCTUnwrap((root["providers"] as? [[String: Any]])?.first)
+        let windowJSON = try XCTUnwrap((providerJSON["windows"] as? [[String: Any]])?.first)
+
+        XCTAssertNil(root["ringSettings"])
+        for key in ["customIcon", "fiveHourId", "weeklyId", "compactWeeklyId", "weeklyExhausted",
+                    "headlinePace", "weeklyPace", "resetCredits", "tokenHistory", "projects"] {
+            XCTAssertNil(providerJSON[key], key)
+        }
+        for key in ["group", "detail", "usedText", "prefersUsedText", "bandOverride",
+                    "paceSummary", "paceIsDeficit", "paceMarker"] {
+            XCTAssertNil(windowJSON[key], key)
+        }
+        XCTAssertEqual(providerJSON["glyph"] as? String, "claude")
+        XCTAssertEqual(windowJSON["summary"] as? String, provider.windows[0].summary())
+        let sessionJSON = try XCTUnwrap((root["sessions"] as? [[String: Any]])?.first)
+        XCTAssertEqual(sessionJSON["state"] as? String, "idle")
+    }
+
+    func testSnapshotCarriesTokenHistoryWindowDetailAndEachSessionsProvider() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let today = CodexTokenUsage.dayKey(for: now, calendar: .current)
+        let provider = ProviderSnapshot(id: "claude-work", displayName: "Claude (Work)", glyph: .claude,
+                                        fidelity: .official, status: .ok,
+                                        windows: [.init(id: "session", group: "Limits", label: "Current session",
+                                                        usedFraction: 0.06, detail: "Weekly reserve")],
+                                        tokenUsage: .init(summary: .init(lifetimeTokens: 1_000),
+                                                          dailyUsageBuckets: [.init(startDate: today, tokens: 120)]))
+        let work = AgentSession(id: "work", name: "Working", detail: "App", state: .busy,
+                                waitingFor: nil, since: now)
+        let home = AgentSession(id: "home", name: "Waiting", detail: "App", state: .waiting,
+                                waitingFor: "permission prompt", since: now)
+        let source = PhoneLinkSnapshotBuilder.build(
+            snapshots: [provider], sessions: [provider.id: [work], "claude": [home]], disconnected: [],
+            order: [], serverName: "Mac", serverVersion: "1", now: now
+        )
+        let snapshot = try JSONDecoder().decode(PhoneLinkSnapshot.self, from: JSONEncoder().encode(source))
+        let decoded = try XCTUnwrap(snapshot.providers.first)
+        XCTAssertEqual(decoded.tokenHistory?.days.count, 30)
+        XCTAssertEqual(decoded.tokenHistory?.days.last, .init(date: today, tokens: 120))
+        XCTAssertEqual(decoded.tokenHistory?.today, 120)
+        XCTAssertEqual(decoded.tokenHistory?.lifetime, 1_000)
+        XCTAssertEqual(decoded.windows.first?.group, "Limits")
+        XCTAssertEqual(decoded.windows.first?.detail, "Weekly reserve")
+        XCTAssertEqual(snapshot.sessions.map(\.id), ["home", "work"])
+        XCTAssertEqual(snapshot.sessions.map(\.providerId), ["claude", "claude-work"])
+    }
+
+    /// With the weekly limit leading, the drawn snapshot's weekly ring is the
+    /// session; summaries that pair the five-hour and weekly limits still need
+    /// the vendor's own.
+    func testFiveHourAndWeeklyLimitsComeFromTheVendorReadingNotTheDrawnOne() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let vendor = ProviderSnapshot(
+            id: "claude", displayName: "Claude", glyph: .claude, fidelity: .official, status: .ok,
+            windows: [.init(id: "session", label: "Current session", usedFraction: 0.2,
+                            resetsAt: now.addingTimeInterval(3_600), duration: 5 * 3_600),
+                      .init(id: "weekly", label: "Weekly", usedFraction: 0.6,
+                            resetsAt: now.addingTimeInterval(86_400), duration: 7 * 86_400)],
+            headlineID: "session", weeklyID: "weekly")
+        let drawn = WeeklyHeadline.apply(to: vendor)
+        XCTAssertEqual(drawn.headlineID, "weekly")
+
+        let snapshot = PhoneLinkSnapshotBuilder.build(
+            snapshots: [drawn], sessions: [:], disconnected: [], order: [],
+            serverName: "Mac", serverVersion: "1", now: now, vendorSnapshots: [vendor]
+        )
+        let provider = try XCTUnwrap(snapshot.providers.first)
+        XCTAssertEqual(provider.headlineId, "weekly")
+        XCTAssertEqual(provider.weeklyId, "session")
+        XCTAssertEqual(provider.fiveHourId, "session")
+        XCTAssertEqual(provider.compactWeeklyId, "weekly")
+    }
+
+    @MainActor
+    func testPhoneThumbnailRefusesFilesOutsideTheIconsFolder() throws {
+        // A real PNG, so only the folder check can be what refuses it.
+        let png = try XCTUnwrap(Data(base64Encoded:
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="))
+        let outside = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(UUID().uuidString).png")
+        try png.write(to: outside)
+        defer { try? FileManager.default.removeItem(at: outside) }
+
+        let escaping = String(repeating: "../", count: 32) + outside.path.dropFirst()
+        XCTAssertNil(CustomIconStore.phoneThumbnail(filename: escaping))
+    }
+
+    @MainActor
+    func testRingSettingsCopyTheNotchPreferences() throws {
+        let name = "PhoneLinkTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let preferences = Preferences(defaults: defaults)
+        preferences.accentColor = .blue
+        preferences.weeklyRing = .outside
+        preferences.showsRemainingInNotch = true
+
+        let settings = PhoneLinkSnapshotBuilder.ringSettings(preferences)
+        XCTAssertEqual(settings.accentColor, 0x36A8EB)
+        XCTAssertEqual(settings.weeklyRing, "outside")
+        XCTAssertTrue(settings.showsRemaining)
+        XCTAssertEqual(settings.watchLimit, preferences.watchLimit)
+        XCTAssertEqual(settings.surfaceStyle, preferences.notchSurfaceStyle.rawValue)
+    }
+
+    func testSnapshotCarriesPaceCreditsAndRingSettingsWhenTheMacShowsThem() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let session = LimitWindow(id: "session", label: "Current session", usedFraction: 0.6,
+                                  resetsAt: now.addingTimeInterval(3_600), duration: 5 * 3_600)
+        let weekly = LimitWindow(id: "weekly", label: "Weekly", usedFraction: 1,
+                                 resetsAt: now.addingTimeInterval(86_400), duration: 7 * 86_400)
+        var provider = ProviderSnapshot(id: "codex", displayName: "Codex", glyph: .openai,
+                                        fidelity: .official, status: .ok, windows: [session, weekly],
+                                        headlineID: "session", weeklyID: "weekly")
+        provider.block = UsageBlock(reason: "Weekly limit reached", resetsAt: weekly.resetsAt,
+                                    isWeeklyExhaustion: true)
+        provider.resetCredits = UsageResetCredits(
+            availableCount: 2,
+            credits: [.init(id: "a", status: "available", expiresAt: now.addingTimeInterval(86_400), count: 2)],
+            checkedAt: now)
+        let projects = PhoneLinkSnapshot.ProjectBreakdown(period: "This week", currency: "EUR",
+                                                          rows: [.init(name: "website", percent: 12, cost: 3.5)])
+        var settings = PhoneLinkRingSettings()
+        settings.weeklyRing = "outside"
+        settings.accentColor = 0x36A8EB
+
+        let snapshot = PhoneLinkSnapshotBuilder.build(
+            snapshots: [provider], sessions: [:], disconnected: [], order: [],
+            serverName: "Mac", serverVersion: "1", now: now,
+            projects: ["codex": projects], showsPace: true, ringSettings: settings
+        )
+        let decoded = try JSONDecoder().decode(PhoneLinkSnapshot.self, from: JSONEncoder().encode(snapshot))
+        let codex = try XCTUnwrap(decoded.providers.first)
+        let window = try XCTUnwrap(codex.windows.first)
+
+        XCTAssertEqual(codex.weeklyId, "weekly")
+        XCTAssertEqual(codex.compactWeeklyId, "weekly")
+        XCTAssertEqual(codex.weeklyExhausted, true)
+        XCTAssertEqual(window.paceIsDeficit, false)
+        XCTAssertEqual(window.paceMarker ?? -1, 0.8, accuracy: 0.0001)
+        XCTAssertEqual(codex.headlinePace ?? -1, 0.8, accuracy: 0.0001)
+        XCTAssertNotNil(window.paceSummary)
+        XCTAssertEqual(codex.resetCredits?.availableCount, 2)
+        XCTAssertEqual(codex.resetCredits?.nextExpiry, "2027-01-16T08:00:00Z")
+        XCTAssertEqual(codex.resetCredits?.checkedAt, "2027-01-15T08:00:00Z")
+        XCTAssertEqual(codex.projects?.rows.first?.name, "website")
+        XCTAssertEqual(codex.projects?.currency, "EUR")
+        XCTAssertEqual(decoded.ringSettings, settings)
+    }
+
     private struct ServerContext {
         let directory: URL
         let registry: PhoneLinkRegistry
