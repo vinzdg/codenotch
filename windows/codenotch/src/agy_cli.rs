@@ -377,7 +377,7 @@ fn run_cmd_conpty(
     use windows::Win32::System::Pipes::CreatePipe;
     use windows::Win32::System::Threading::{
         CreateProcessW, GetExitCodeProcess, ResumeThread, WaitForSingleObject,
-        CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, PROCESS_INFORMATION,
+        CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, DETACHED_PROCESS, PROCESS_INFORMATION,
         STARTF_USESHOWWINDOW, STARTF_USESTDHANDLES, STARTUPINFOW,
     };
 
@@ -471,7 +471,8 @@ fn run_cmd_conpty(
             None,
             None,
             true,
-            CREATE_NO_WINDOW | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT,
+            // agy opens CONIN$ to offer OAuth if silent authentication fails.
+            DETACHED_PROCESS | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT,
             Some(env_u16.as_ptr() as *const core::ffi::c_void),
             cwd_u16.as_ref().map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr())),
             &si,
@@ -885,6 +886,19 @@ mod tests {
 
         let _ = std::fs::remove_file(&dest);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn quota_process_has_no_controlling_console() {
+        let cmd = std::env::var_os("ComSpec")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows\System32\cmd.exe"));
+        // The shell opens each redirection itself. Neither command reads or writes console input.
+        let probe = "((cd . <CONIN$ && exit /b 1) & (cd . >CONIN$ && exit /b 1)) 2>NUL & echo no-console";
+        let output = run_cmd_conpty(&cmd, &["/d", "/c", probe], None, Duration::from_secs(10))
+            .expect("quota process must not be able to open CONIN$ for reading or writing");
+        assert_eq!(output.trim(), "no-console");
     }
 
     #[cfg(windows)]
