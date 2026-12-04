@@ -455,6 +455,10 @@ enum TranscriptTitles {
         if let dirs = try? FileManager.default.contentsOfDirectory(atPath: home.path) {
             roots += dirs.filter { $0.hasPrefix(".claude-") || $0.hasPrefix(".claude_") }.map { home.appendingPathComponent($0).appendingPathComponent("projects") }
         }
+        let escouade = home.appendingPathComponent(ClaudeProfile.escouadeDirectory)
+        if let dirs = try? FileManager.default.contentsOfDirectory(atPath: escouade.path) {
+            roots += dirs.map { escouade.appendingPathComponent($0).appendingPathComponent("projects") }
+        }
         for root in roots {
             let file = root.appendingPathComponent(enc).appendingPathComponent(sessionID + ".jsonl")
             guard let fh = try? FileHandle(forReadingFrom: file) else { continue }

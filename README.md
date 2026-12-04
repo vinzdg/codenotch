@@ -177,7 +177,8 @@ Two Claude Code logins are two rings. Anyone who keeps a work account apart with
 personal one, with its own limits, its own sessions and its own row in Settings.
 Any `~/.claude-<slug>` directory Claude Code has run against is found at launch;
 the default `~/.claude` always comes first, the rest in alphabetical order, so the
-rings never swap places.
+rings never swap places. Accounts that Escouade keeps under
+`~/.escouade/claude/<name>` are found the same way and come after those.
 
 An account you only use in the Claude desktop app has no directory of its own,
 so it has no ring yet. While one is in use, the ring that is shown is named for
