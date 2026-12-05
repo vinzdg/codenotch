@@ -131,9 +131,10 @@ fn parse_quota(text: &str) -> Result<Vec<LimitWindow>, String> {
             return Err("Quota percentage is out of range".into());
         }
         let reset = parse_reset_time(reset)?;
-        if reset <= 0 {
+        if reset < 0 {
             return Err("Invalid quota reset time".into());
         }
+        let resets_at = (reset > 0).then_some(reset as u64);
         let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
         if label.to_lowercase().contains("argon") {
             out.push(LimitWindow {
@@ -142,7 +143,7 @@ fn parse_quota(text: &str) -> Result<Vec<LimitWindow>, String> {
                 duration_ms: crate::antigravity::lane_duration_ms(&label).or(Some(crate::usage::SEVEN_DAYS_MS)),
                 id: "Claude and GPT models Argon Weekly Limit".into(),
                 used: ((100.0 - remaining) / 100.0).clamp(0.0, 1.0),
-                resets_at: Some(reset as u64),
+                resets_at,
                 ..Default::default()
             });
             continue;
@@ -169,7 +170,7 @@ fn parse_quota(text: &str) -> Result<Vec<LimitWindow>, String> {
             duration_ms: crate::antigravity::lane_duration_ms(&label),
             id: label,
             used: ((100.0 - remaining) / 100.0).clamp(0.0, 1.0),
-            resets_at: Some(reset as u64),
+            resets_at,
             ..Default::default()
         });
     }
@@ -669,6 +670,14 @@ mod tests {
         assert_eq!(argon_windows[4].group.as_deref(), Some("Claude and GPT models"));
         assert!((argon_windows[4].used - 0.36).abs() < 1e-5);
         assert_eq!(argon_windows[4].duration_ms, Some(crate::usage::SEVEN_DAYS_MS));
+
+        let epoch_zero_tsv = "Gemini Models\tWeekly Limit Remaining\t97%\t2026-12-10T01:57:38Z\nGemini Models\tFive Hour Limit Remaining\t100%\t2026-12-06T01:47:26Z\nClaude and GPT models\tWeekly Limit Remaining\t100%\t1970-01-01T00:00:00Z\nClaude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z\n";
+        let epoch_windows = parse_quota(epoch_zero_tsv).expect("epoch-zero reset time");
+        assert_eq!(epoch_windows.len(), 4);
+        assert!(epoch_windows[0].resets_at.is_some());
+        assert!(epoch_windows[1].resets_at.is_some());
+        assert_eq!(epoch_windows[2].resets_at, None);
+        assert_eq!(epoch_windows[3].resets_at, None);
 
         for bad in [
             "",
