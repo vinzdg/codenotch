@@ -304,7 +304,9 @@ fn bridge_quota(ep: &Endpoint) -> Result<Vec<LimitWindow>, String> {
 fn parse_iso(v: Option<&serde_json::Value>) -> Option<u64> {
     v.and_then(|x| x.as_str())
         .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-        .map(|d| d.timestamp_millis().max(0) as u64)
+        .map(|d| d.timestamp_millis())
+        .filter(|&ms| ms > 0)
+        .map(|ms| ms as u64)
 }
 
 /// The server reports what remains and the notch shows what is used: flip it here so the view never learns about provider differences
