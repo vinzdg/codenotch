@@ -13,6 +13,7 @@ mod state;
 mod tray;
 mod traymenu;
 mod usage;
+mod claude_desktop_cache;
 mod claude_auth;
 mod claude_accounts;
 mod taskbar;

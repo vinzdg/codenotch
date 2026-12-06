@@ -14,6 +14,8 @@ pub struct Profile {
     pub dir: PathBuf,
     pub enabled: bool,
     pub address: Option<String>,
+    /// `oauthAccount.organizationUuid`: what matches this account to a Claude Desktop cache entry
+    pub organization: Option<String>,
 }
 
 fn valid_id(id: &str) -> bool {
@@ -42,27 +44,45 @@ struct AccountFile {
 struct OauthAccount {
     #[serde(rename = "emailAddress")]
     email_address: Option<String>,
+    #[serde(rename = "organizationUuid")]
+    organization_uuid: Option<String>,
+}
+
+/// Who is signed in, and under which organization.
+#[derive(Clone, Default, PartialEq, Debug)]
+struct SignedIn {
+    address: Option<String>,
+    organization: Option<String>,
 }
 
 type Stamp = (Option<SystemTime>, u64);
 
 /// The file also holds Claude Code's project history and is rewritten often, while the taskbar and
 /// the poller ask for profiles every few hundred milliseconds: parse it only when it changes.
-static ADDRESSES: Mutex<BTreeMap<PathBuf, (Stamp, Option<String>)>> = Mutex::new(BTreeMap::new());
+static ACCOUNTS: Mutex<BTreeMap<PathBuf, (Stamp, SignedIn)>> = Mutex::new(BTreeMap::new());
 
-fn signed_in_address(path: &Path) -> Option<String> {
-    let meta = std::fs::metadata(path).ok()?;
+/// Only a UUID-shaped organization is kept: it is matched against a URL path segment, so anything
+/// else could only ever be a mismatch or something worse.
+fn organization_id(raw: Option<String>) -> Option<String> {
+    raw.filter(|id| !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
+}
+
+fn signed_in(path: &Path) -> SignedIn {
+    let Ok(meta) = std::fs::metadata(path) else { return SignedIn::default() };
     let stamp = (meta.modified().ok(), meta.len());
-    let mut cache = ADDRESSES.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((seen, address)) = cache.get(path) {
-        if *seen == stamp { return address.clone(); }
+    let mut cache = ACCOUNTS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((seen, account)) = cache.get(path) {
+        if *seen == stamp { return account.clone(); }
     }
-    let address = std::fs::read(path).ok()
+    let oauth = std::fs::read(path).ok()
         .and_then(|bytes| serde_json::from_slice::<AccountFile>(&bytes).ok())
-        .and_then(|file| file.oauth_account?.email_address)
-        .filter(|address| !address.is_empty());
-    cache.insert(path.to_path_buf(), (stamp, address.clone()));
-    address
+        .and_then(|file| file.oauth_account);
+    let account = oauth.map(|o| SignedIn {
+        address: o.email_address.filter(|address| !address.is_empty()),
+        organization: organization_id(o.organization_uuid),
+    }).unwrap_or_default();
+    cache.insert(path.to_path_buf(), (stamp, account.clone()));
+    account
 }
 
 /// `Gmail` for a gmail.com address, `Acme` for someone@acme.co.uk: the domain, because that is
@@ -114,15 +134,15 @@ pub fn profiles_at(home: &Path, cfg: &Config) -> Vec<Profile> {
         found.sort();
         ids.extend(found);
     }
-    let accounts: Vec<(String, PathBuf, Option<String>)> = ids.into_iter().filter_map(|id| {
+    let accounts: Vec<(String, PathBuf, SignedIn)> = ids.into_iter().filter_map(|id| {
         let dir = directory(home, &id)?;
-        let address = signed_in_address(&account_file(home, &id, &dir));
-        Some((id, dir, address))
+        let account = signed_in(&account_file(home, &id, &dir));
+        Some((id, dir, account))
     }).collect();
-    let names = display_names(&accounts.iter().map(|(id, _, address)| (id.clone(), address.clone())).collect::<Vec<_>>());
-    accounts.into_iter().zip(names).map(|((id, dir, address), name)| {
+    let names = display_names(&accounts.iter().map(|(id, _, account)| (id.clone(), account.address.clone())).collect::<Vec<_>>());
+    accounts.into_iter().zip(names).map(|((id, dir, account), name)| {
         let enabled = cfg.claude_profiles.iter().find(|p| p.id == id).map(|p| p.enabled).unwrap_or(true);
-        Profile { id, name, dir, enabled, address }
+        Profile { id, name, dir, enabled, address: account.address, organization: account.organization }
     }).collect()
 }
 
@@ -260,6 +280,21 @@ mod tests {
         assert_eq!(account_file(home, "default", &home.join(".claude")), home.join(".claude.json"));
         assert_eq!(account_file(home, "work", &home.join(".claude-work")), home.join(".claude-work").join(".claude.json"));
     }
+    #[test]
+    fn the_account_file_names_the_address_and_a_uuid_shaped_organization() {
+        let dir = std::env::temp_dir().join(format!("codenotch-account-file-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(".claude.json");
+        std::fs::write(&file, r#"{"oauthAccount":{"emailAddress":"me@acme.com","organizationUuid":"11111111-2222-3333-4444-555555555555"}}"#).unwrap();
+        assert_eq!(signed_in(&file), SignedIn { address: Some("me@acme.com".into()),
+            organization: Some("11111111-2222-3333-4444-555555555555".into()) });
+        std::fs::write(&file, r#"{"oauthAccount":{"emailAddress":"me@acme.com","organizationUuid":"../usage?x"}}"#).unwrap();
+        assert_eq!(signed_in(&file).organization, None, "only a UUID is matched against a cache URL");
+        std::fs::write(&file, r#"{"projects":{}}"#).unwrap();
+        assert_eq!(signed_in(&file), SignedIn::default(), "a token-only install records no account");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn names_come_from_the_signed_in_domain_as_on_the_mac() {
         assert_eq!(account_label("me@gmail.com").as_deref(), Some("Gmail"));
