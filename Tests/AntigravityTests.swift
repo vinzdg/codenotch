@@ -627,6 +627,15 @@ final class AntigravityQuotaTests: XCTestCase {
             ["daily-cloudcode-pa.googleapis.com", "cloudcode-pa.googleapis.com"]
         )
     }
+
+    /// `daily-cloudcode-pa` omits the Gemini group when queried with the `hub`
+    /// User-Agent, even for tokens read from the shared `gemini` / `antigravity`
+    /// Keychain item now written by `antigravity acp`, so ACP must be tried first.
+    func testDirectQuotaAsksACPUserAgentBeforeHub() {
+        XCTAssertEqual(AntigravityProvider.quotaUserAgents.count, 2)
+        XCTAssertTrue(AntigravityProvider.quotaUserAgents[0].hasPrefix("antigravity/acp/"))
+        XCTAssertTrue(AntigravityProvider.quotaUserAgents[1].hasPrefix("antigravity/hub/"))
+    }
 }
 
 /// What an unlicensed account actually gets: a count of its own, rather than a
