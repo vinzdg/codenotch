@@ -45,9 +45,12 @@ const ZSTD_MAGIC: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
 /// this is orders of magnitude of headroom and still refuses the multi-megabyte asset entries.
 const MAX_ENTRY_BYTES: u64 = 512 * 1024;
 /// How many entries a scan will look inside, newest first. The usage entry is rewritten every time
-/// Desktop refreshes, so it is always among the most recently modified; needing to go past this
-/// means the directory is nothing like what is expected, and giving up beats walking it.
-const MAX_ENTRIES_EXAMINED: usize = 400;
+/// Desktop refreshes, so it is usually among the most recently modified -- but not right after
+/// Desktop starts: it then rewrites a thousand or so entries of its own (observed: 1,051, putting a
+/// usage entry written seconds earlier at place 444, past the Mac's 400). A look costs the header
+/// and the key, a few hundred bytes, and a full scan runs at most every `DESKTOP_RESCAN_MS`.
+/// Needing to go past this still means the directory is nothing like what is expected.
+const MAX_ENTRIES_EXAMINED: usize = 4000;
 /// A key longer than this is not one of ours, and reading it would be the one unbounded read in
 /// here. Chromium's own limit is far lower.
 const MAX_KEY_BYTES: usize = 8 * 1024;
@@ -66,6 +69,34 @@ pub struct Reading {
     /// The entry it was read from, for the log: which of the alternating keys answered is the first
     /// thing worth knowing when a reading looks wrong.
     pub entry: String,
+}
+
+/// The usage entries a scan found for one organization. Desktop rewrites these files in place when
+/// it refreshes, so between full scans reading just these two or three answers as well as listing
+/// the whole directory would. A new file (a new key) only a full scan can find.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Watch {
+    pub(crate) organization: String,
+    pub(crate) entries: Vec<PathBuf>,
+}
+
+impl Watch {
+    /// Whether the scan saw any usage entry of this account at all: Desktop is signed into it, even
+    /// while nothing it holds is recent.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+/// The newest reading among the entries a previous scan found, without listing the directory.
+/// Entries that have gone since drop out of the returned watch; an empty one means a full scan.
+pub fn read_watched(watch: &Watch, now: u64) -> (Option<Reading>, Watch) {
+    let mut entries: Vec<(PathBuf, SystemTime)> = watch.entries.iter()
+        .filter_map(|path| Some((path.clone(), std::fs::metadata(path).and_then(|m| m.modified()).ok()?)))
+        .collect();
+    entries.sort_by(|a, b| b.1.cmp(&a.1));
+    let reading = newest_reading(&entries, &watch.organization, now);
+    (reading, Watch { organization: watch.organization.clone(), entries: entries.into_iter().map(|(p, _)| p).collect() })
 }
 
 /// Where Claude Desktop keeps its HTTP cache. Every location that exists is scanned, because the
@@ -120,29 +151,35 @@ pub fn default_dirs() -> Vec<PathBuf> {
 ///
 /// Freshness is deliberately not judged here. This returns the newest reading there is, with the
 /// timestamp it actually has; whether that is recent enough to show as live is the caller's call.
-pub fn read(dirs: &[PathBuf], organization: Option<&str>, now: u64) -> Option<Reading> {
-    let entries = recent_entries(dirs);
+/// Alongside it comes the `Watch` over this organization's usage entries, reading or not.
+pub fn read(dirs: &[PathBuf], organization: Option<&str>, now: u64) -> (Option<Reading>, Watch) {
+    let usage: Vec<(PathBuf, SystemTime, String)> = recent_entries(dirs).into_iter()
+        .filter_map(|(path, at)| {
+            let org = read_key(&path).as_deref().and_then(usage_organization)?.to_string();
+            Some((path, at, org))
+        })
+        .collect();
     let target = match organization {
         Some(org) => org.to_string(),
         None => {
-            let mut found: Option<String> = None;
-            for (path, _) in &entries {
-                let Some(org) = read_key(path).as_deref().and_then(usage_organization).map(String::from) else { continue };
-                match &found {
-                    None => found = Some(org),
-                    Some(seen) if *seen != org => return None,
-                    Some(_) => {}
-                }
-            }
-            found?
+            let mut orgs = usage.iter().map(|(_, _, org)| org);
+            let Some(first) = orgs.next() else { return (None, Watch::default()) };
+            if orgs.any(|org| org != first) { return (None, Watch::default()); }
+            first.clone()
         }
     };
-    for (path, _) in &entries {
+    let mine: Vec<(PathBuf, SystemTime)> = usage.into_iter().filter(|(_, _, org)| *org == target).map(|(path, at, _)| (path, at)).collect();
+    let reading = newest_reading(&mine, &target, now);
+    (reading, Watch { organization: target, entries: mine.into_iter().map(|(path, _)| path).collect() })
+}
+
+/// The first entry of `entries` (newest first) that reads as this organization's usage.
+fn newest_reading(entries: &[(PathBuf, SystemTime)], target: &str, now: u64) -> Option<Reading> {
+    for (path, _) in entries {
         // The organization is checked twice on purpose: once against the key alone, to decide
         // whether the entry is worth reading whole, and once against the bytes actually parsed.
         // Chromium can rewrite the file between those two reads, and the one thing that must
         // never happen is another account's numbers reaching this card.
-        if read_key(path).as_deref().and_then(usage_organization) != Some(target.as_str()) { continue; }
         let Some((bytes, modified)) = read_entry(path) else { continue };
         let Some(parsed) = parse(&bytes) else { continue };
         if parsed.organization != target { continue; }
@@ -208,9 +245,17 @@ fn recent_entries(dirs: &[PathBuf]) -> Vec<(PathBuf, SystemTime)> {
 /// Read, not memory-mapped: Chromium owns these files and rewrites and truncates them underneath
 /// us. `std::fs::File` opens with read, write and delete sharing on Windows, so an entry Chromium
 /// holds open is still readable; the worst case is a torn snapshot, which parses to None.
+///
+/// The header first and then exactly the key it announces, so a look costs a few hundred bytes
+/// rather than the key cap: a scan makes thousands of these.
 fn read_key(path: &Path) -> Option<String> {
-    let mut head = Vec::with_capacity(HEADER_BYTES + MAX_KEY_BYTES);
-    std::fs::File::open(path).ok()?.take((HEADER_BYTES + MAX_KEY_BYTES) as u64).read_to_end(&mut head).ok()?;
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut head = vec![0u8; HEADER_BYTES];
+    file.read_exact(&mut head).ok()?;
+    if u64::from_le_bytes(head[0..8].try_into().ok()?) != ENTRY_MAGIC { return None; }
+    let key_length = u32::from_le_bytes(head[12..16].try_into().ok()?) as usize;
+    if key_length == 0 || key_length > MAX_KEY_BYTES { return None; }
+    file.take(key_length as u64).read_to_end(&mut head).ok()?;
     key_in(&head).map(String::from)
 }
 
@@ -470,11 +515,35 @@ mod tests {
             ("c_0", usage_entry(OTHER, &other, None)),
         ]);
         let dirs = vec![dir.clone()];
-        let reading = read(&dirs, Some(ORG), 0).unwrap();
+        let (reading, watch) = read(&dirs, Some(ORG), 0);
+        let reading = reading.unwrap();
         assert_eq!(reading.entry, "b_0");
         assert_eq!(reading.windows.iter().find(|w| w.id == "session").unwrap().used, 0.42);
         assert!(reading.captured_at > 0, "an entry with no Date: is dated by its file");
-        assert_eq!(read(&dirs, Some("00000000-0000-0000-0000-000000000000"), 0).map(|r| r.entry), None);
+        assert_eq!(watch.entries.len(), 2, "both of this account's entries are watched, the other account's not");
+        let (none, unknown) = read(&dirs, Some("00000000-0000-0000-0000-000000000000"), 0);
+        assert!(none.is_none() && unknown.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_watched_entries_alone_give_the_newest_reading_without_a_scan() {
+        let dir = fixture_dir("watch");
+        let newer = BODY.replace("42.0", "50.0");
+        write_entries(&dir, &[("a_0", usage_entry(ORG, BODY, None)), ("b_0", usage_entry(ORG, BODY, None))]);
+        let (_, watch) = read(&[dir.clone()], Some(ORG), 0);
+        // Desktop refreshes the older sibling in place, and a file no scan has seen appears beside it.
+        std::fs::write(dir.join("a_0"), usage_entry(ORG, &newer, None)).unwrap();
+        std::fs::write(dir.join("c_0"), usage_entry(ORG, BODY, None)).unwrap();
+        let (reading, kept) = read_watched(&watch, 0);
+        let reading = reading.unwrap();
+        assert_eq!(reading.entry, "a_0", "the rewritten sibling is the newest now");
+        assert_eq!(reading.windows.iter().find(|w| w.id == "session").unwrap().used, 0.5);
+        assert_eq!(kept.entries.len(), 2, "a new file waits for a full scan");
+        std::fs::remove_file(dir.join("a_0")).unwrap();
+        std::fs::remove_file(dir.join("b_0")).unwrap();
+        let (gone, emptied) = read_watched(&kept, 0);
+        assert!(gone.is_none() && emptied.is_empty(), "entries that went drop out");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -482,10 +551,11 @@ mod tests {
     fn with_no_recorded_organization_only_a_lone_one_is_trusted() {
         let lone = fixture_dir("lone");
         write_entries(&lone, &[("a_0", usage_entry(ORG, BODY, None))]);
-        assert_eq!(read(&[lone.clone()], None, 0).map(|r| r.entry).as_deref(), Some("a_0"));
+        assert_eq!(read(&[lone.clone()], None, 0).0.map(|r| r.entry).as_deref(), Some("a_0"));
         let two = fixture_dir("two");
         write_entries(&two, &[("a_0", usage_entry(ORG, BODY, None)), ("b_0", usage_entry(OTHER, BODY, None))]);
-        assert!(read(&[two.clone()], None, 0).is_none(), "two accounts in the cache: whose would it be?");
+        let (reading, watch) = read(&[two.clone()], None, 0);
+        assert!(reading.is_none() && watch.is_empty(), "two accounts in the cache: whose would it be?");
         let _ = std::fs::remove_dir_all(lone);
         let _ = std::fs::remove_dir_all(two);
     }
@@ -501,7 +571,7 @@ mod tests {
             ("c_1", usage_entry(ORG, BODY, None)),
             ("d_0", entry_with("https://claude.ai/api/bootstrap", &raw_zstd(b"{}"), &[])),
         ]);
-        assert_eq!(read(&[dir.clone()], Some(ORG), 0).map(|r| r.entry).as_deref(), Some("a_0"));
+        assert_eq!(read(&[dir.clone()], Some(ORG), 0).0.map(|r| r.entry).as_deref(), Some("a_0"));
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -509,7 +579,7 @@ mod tests {
     fn a_usage_response_that_names_no_window_is_no_reading() {
         let dir = fixture_dir("empty");
         write_entries(&dir, &[("a_0", usage_entry(ORG, "{}", None))]);
-        assert!(read(&[dir.clone()], Some(ORG), 0).is_none());
+        assert!(read(&[dir.clone()], Some(ORG), 0).0.is_none());
         let _ = std::fs::remove_dir_all(dir);
     }
 

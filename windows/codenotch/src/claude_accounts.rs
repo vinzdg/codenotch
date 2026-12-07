@@ -174,7 +174,11 @@ pub fn get_claude_accounts(app: AppHandle) -> Vec<AccountView> {
     let usage = st.usage.lock().unwrap();
     let mut views: Vec<AccountView> = profiles.into_iter().map(|p| {
         let snap = usage.accounts.iter().find(|s| s.id == p.id);
-        AccountView { connected: has_credential(&p.dir), status: snap.map(|s| s.status.clone()).unwrap_or_else(|| "needsAuth".into()),
+        // An account with a reading is connected even without a credential file of its own: Claude
+        // Desktop's cache answers for it, live or (Desktop closed) as its last known numbers. When
+        // nothing can read it the status is needsAuth, and Sign in comes back with it.
+        let reading = snap.is_some_and(|s| matches!(s.status.as_str(), "ok" | "stale"));
+        AccountView { connected: has_credential(&p.dir) || reading, status: snap.map(|s| s.status.clone()).unwrap_or_else(|| "needsAuth".into()),
             fetched_at: snap.map(|s| s.fetched_at).unwrap_or(0),
             backoff_until: snap.map(|s| s.backoff_until).unwrap_or(0), note: snap.map(|s| s.note.clone()).unwrap_or_default(),
             id: p.id, name: p.name, address: p.address, enabled: p.enabled }
