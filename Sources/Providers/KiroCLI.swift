@@ -121,8 +121,17 @@ struct KiroCLI: Sendable {
     // MARK: - Asking it
 
     /// Runs `/usage` and returns what it reported.
-    static func run(binary: URL, timeout: TimeInterval = timeout) throws -> String {
+    ///
+    /// `overrides` is how a second account is reached: kiro-cli keeps its login
+    /// under `$HOME`, so another account is the same binary under another
+    /// `HOME` (see `KiroProfile`).
+    static func run(binary: URL, overrides: [String: String] = [:],
+                    timeout: TimeInterval = timeout) throws -> String {
         var environment = ProcessInfo.processInfo.environment
+        if !overrides.isEmpty {
+            KiroProfile.inheritedOverridesToDrop.forEach { environment[$0] = nil }
+            environment.merge(overrides) { _, new in new }
+        }
         // 2.x defaults to a TUI. xterm-256color makes that TUI think it has
         // a capable terminal; launched from Terminal it then drives the
         // inherited /dev/tty and never returns. dumb plus redirected stdin
