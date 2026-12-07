@@ -3,7 +3,8 @@ import Security
 import SQLite3
 
 /// The session Cursor keeps for itself — the editor's SQLite store first,
-/// then the `cursor-agent` login if that store is missing or signed out.
+/// then the `cursor-agent` login (keychain, then `~/.grok/auth.json`) if that store
+/// is missing or signed out.
 ///
 /// Codenotch only ever reads it, the same bargain as Claude Code's keychain
 /// token: the owning tool mints and refreshes it, we borrow the current value.
@@ -37,6 +38,13 @@ struct CursorCredentials {
             .appendingPathComponent(".cursor/cli-config.json")
     }
 
+    /// Where newer `cursor-agent` builds (the `agent-host` binary that ships with
+    /// Grok Build) keep the session instead of the keychain. The Cursor login is
+    /// the `cursor::session` entry; the file also holds Grok's own sessions.
+    static var grokAuthURL: URL {
+        URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".grok/auth.json")
+    }
+
     /// Minted by ToDesktop, who build Cursor — stable across updates, but not
     /// across Cursor leaving ToDesktop or rebranding. Kept here beside the store
     /// path so the two facts about a Cursor installation change together: the
@@ -46,7 +54,19 @@ struct CursorCredentials {
     /// Identity, editor first. A machine with only `cursor-agent` has no
     /// `cachedEmail` row, so the CLI config is the address we can show.
     static func account() -> ProviderAccount? {
-        account(from: storeURL) ?? agentAccount(from: agentConfigURL)
+        account(from: storeURL) ?? agentAccount(from: agentConfigURL) ?? grokAccount(from: grokAuthURL)
+    }
+
+    /// No email is stored with this session, so the label stays empty and the
+    /// source says where the sign-in lives.
+    static func grokAccount(from url: URL) -> ProviderAccount? {
+        guard grokSession(from: url) != nil else { return nil }
+        return ProviderAccount(
+            label: nil,
+            plan: nil,
+            source: "cursor-agent",
+            manageURL: URL(string: "https://cursor.com/dashboard")
+        )
     }
 
     /// Identity, read from the same store as the session. Non-secret: the email
@@ -85,8 +105,12 @@ struct CursorCredentials {
         do {
             return try load(from: storeURL)
         } catch UsageProviderError.needsAuth {
-            return try session(fromAgentToken: try CursorAgentKeychain.load(),
-                               configURL: agentConfigURL)
+            do {
+                return try session(fromAgentToken: try CursorAgentKeychain.load(),
+                                   configURL: agentConfigURL)
+            } catch UsageProviderError.needsAuth {
+                return try session(fromGrokAuth: grokAuthURL)
+            }
         }
     }
 
@@ -130,12 +154,15 @@ struct CursorCredentials {
     /// Same precedence as `load()`, with the agent token injected so the
     /// fallback can be tested without a keychain.
     static func load(editorStore: URL, agentToken: String?, agentConfig: URL,
-                     now: Date = Date()) throws -> CursorCredentials {
+                     grokAuth: URL? = nil, now: Date = Date()) throws -> CursorCredentials {
         do {
             return try load(from: editorStore)
         } catch UsageProviderError.needsAuth {
-            guard let agentToken, !agentToken.isEmpty else { throw UsageProviderError.needsAuth }
-            return try session(fromAgentToken: agentToken, configURL: agentConfig, now: now)
+            if let agentToken, !agentToken.isEmpty {
+                return try session(fromAgentToken: agentToken, configURL: agentConfig, now: now)
+            }
+            guard let grokAuth else { throw UsageProviderError.needsAuth }
+            return try session(fromGrokAuth: grokAuth, now: now)
         }
     }
 
@@ -177,6 +204,28 @@ struct CursorCredentials {
               !accountID.isEmpty
         else { throw UsageProviderError.needsAuth }
         return CursorCredentials(accountID: accountID, accessToken: trimmed)
+    }
+
+    /// The `cursor::session` entry of `~/.grok/auth.json`. `user_id` is the WorkOS
+    /// subject (`google-oauth2|user_…`) the cookie wants, and `key` is the same
+    /// kind of JWT the keychain item holds. The `refresh_token` is never read:
+    /// the owning tool refreshes the session, Codenotch borrows the current one.
+    static func session(fromGrokAuth url: URL, now: Date = Date()) throws -> CursorCredentials {
+        guard let found = grokSession(from: url) else { throw UsageProviderError.needsAuth }
+        if agentTokenIsExpired(found.token, now: now) { throw UsageProviderError.credentialExpired }
+        return CursorCredentials(accountID: found.accountID, accessToken: found.token)
+    }
+
+    private static func grokSession(from url: URL) -> (accountID: String, token: String)? {
+        guard let data = try? Data(contentsOf: url),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let entry = root["cursor::session"] as? [String: Any],
+              let token = (entry["key"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !token.isEmpty
+        else { return nil }
+        let id = (entry["user_id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? subject(fromJWT: token)
+        guard let id, !id.isEmpty else { return nil }
+        return (id, token)
     }
 
     static func agentTokenIsExpired(_ token: String, now: Date = Date()) -> Bool {
