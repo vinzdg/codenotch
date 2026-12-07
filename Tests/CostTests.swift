@@ -165,4 +165,26 @@ final class CostTests: XCTestCase {
         XCTAssertGreaterThan(TimelinePane.clockHours(local(cal, 2026, 6, 11, 0, 30), on: day, calendar: cal), 24)
         XCTAssertLessThan(TimelinePane.clockHours(local(cal, 2026, 6, 9, 23, 30), on: day, calendar: cal), 0)
     }
+
+    /// The exchange rate comes from the second source only when the first fails, and a
+    /// failure is reported only when neither produced a rate.
+    func testExchangeRateFallsBackToTheSecondSource() async {
+        let body = Data(#"{"result":"success","rates":{"USD":1,"EUR":0.9}}"#.utf8)
+        var asked: [String] = []
+        let fx = await PriceTable.fetchRate(for: "EUR") { request in
+            asked.append(request.url?.host ?? "")
+            if request.url?.host == "open.er-api.com" { throw URLError(.timedOut) }
+            return body
+        }
+        XCTAssertEqual(fx.rate, 0.9)
+        XCTAssertNil(fx.failure)
+        XCTAssertEqual(asked, ["open.er-api.com", "allratestoday.com"])
+
+        let first = await PriceTable.fetchRate(for: "EUR") { _ in body }
+        XCTAssertEqual(first.rate, 0.9)
+
+        let none = await PriceTable.fetchRate(for: "EUR") { _ in throw URLError(.notConnectedToInternet) }
+        XCTAssertNil(none.rate)
+        XCTAssertNotNil(none.failure)
+    }
 }
