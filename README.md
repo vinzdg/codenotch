@@ -103,7 +103,7 @@ wire-level details.
 | **Command Code** | official | The GOAT plan's `/alpha` billing endpoints, with the key the Command Code app writes to `~/.commandcode/auth.json`. Further accounts are read from `~/.commandcode-<slug>` homes. |
 | **GitHub Copilot** | official | GitHub's Copilot quota endpoint, authenticated with the GitHub CLI session already on the Mac (`gh auth login`). |
 | **Kimi** | official | The Kimi Code CLI session in `~/.kimi-code/credentials/kimi-code.json`, against the same `/usages` endpoint the CLI's `/usage` asks. Shows the 5-hour rate window and the weekly or monthly quotas available on the account. |
-| **Kiro** | official | The kiro-cli session already on this Mac, against the same `/usage` that command prints. Shows monthly credits. |
+| **Kiro** | official | The kiro-cli session already on this Mac, against the same `/usage` that command prints. Shows monthly credits. Further accounts are read from `~/.kiro-<slug>` homes. |
 | **Amp** | official subscription percentages; derived free-allowance percentage | The Amp CLI login in `~/.local/share/amp/secrets.json`, against Amp's `userDisplayBalanceInfo` endpoint. Shows Agent and Orb usage, or the Free allowance and replenishment rate. See [Amp details](docs/providers/amp.md). |
 | **Apify** | official | The `apify login` session already on this Mac (`~/.apify/auth.json`, or the token the CLI keeps in the keychain), or a token pasted in Settings or exported as `APIFY_TOKEN`, against the `/v2/users/me/limits` endpoint the Console's Billing page draws from. Shows this cycle's platform spend against the account's monthly usage limit. See [Apify details](docs/providers/apify.md). |
 | **Kilo** | official | The Kilo CLI's own sign-in (`~/.local/share/kilo/auth.json`), against the same coding-plan quota and balance endpoints the CLI asks. Shows the plan's quota windows and the credit balance. |
@@ -230,6 +230,25 @@ lands in `~/.commandcode-work/.commandcode/auth.json`, and that is the file
 Codenotch reads; an `auth.json` placed directly in `~/.commandcode-work` is read
 too. `COMMAND_CODE_API_KEY` names one account, so it applies to the default
 ring only. Codenotch never copies, refreshes or writes these logins.
+
+Kiro has no setting for a second account either: kiro-cli keeps its login under
+`$HOME` (`~/Library/Application Support/kiro-cli/data.sqlite3` on a Mac). A
+second account therefore lives in a second home. Your own home stays the
+**Kiro** ring, and each `~/.kiro-<slug>` directory kiro-cli is signed into adds
+a **Kiro (slug)** ring with its own credits and Settings row:
+
+```sh
+mkdir -p "$HOME/.kiro-work"
+HOME="$HOME/.kiro-work" kiro-cli login
+```
+
+Sign in with the second account and restart Codenotch, then switch the new
+**Kiro (slug)** row on in Settings (extra accounts start off, as for Command
+Code). A directory is only picked up once kiro-cli has a token in it, so a
+signed-out or unrelated `~/.kiro-*` folder gets no ring, and an account that
+signs out loses its ring until it signs in again. Codenotch asks `/usage` of the
+same `kiro-cli` with that `HOME` and never copies, refreshes or writes these
+logins.
 
 ## When a session ends
 

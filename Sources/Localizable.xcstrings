@@ -73543,6 +73543,23 @@
         }
       }
     },
+    "Sign in to kiro-cli in ~/.kiro-%@ to read your usage": {
+      "extractionState": "manual",
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inicia sesión en kiro-cli en ~/.kiro-%@ para leer tu uso"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entre no kiro-cli em ~/.kiro-%@ para ler seu uso"
+          }
+        }
+      }
+    },
     "Start oMLX's server to monitor your local models": {
       "extractionState": "manual",
       "localizations": {

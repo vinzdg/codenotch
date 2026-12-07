@@ -120,9 +120,26 @@ struct KiroCLI: Sendable {
 
     // MARK: - Asking it
 
+    /// The environment the CLI is started with. With no overrides it is the
+    /// app's own, untouched. With overrides (a second account) the variables
+    /// that would send the CLI back to another account's data are dropped
+    /// first, so the account is the one the overrides name and not whichever
+    /// the app was launched under.
+    static func environment(base: [String: String], overrides: [String: String]) -> [String: String] {
+        guard !overrides.isEmpty else { return base }
+        var environment = base
+        KiroProfile.inheritedOverridesToDrop.forEach { environment[$0] = nil }
+        return environment.merging(overrides) { _, new in new }
+    }
+
     /// Runs `/usage` and returns what it reported.
-    static func run(binary: URL, timeout: TimeInterval = timeout) throws -> String {
-        var environment = ProcessInfo.processInfo.environment
+    ///
+    /// `overrides` is how a second account is reached: kiro-cli keeps its login
+    /// under `$HOME`, so another account is the same binary under another
+    /// `HOME` (see `KiroProfile`).
+    static func run(binary: URL, overrides: [String: String] = [:],
+                    timeout: TimeInterval = timeout) throws -> String {
+        var environment = environment(base: ProcessInfo.processInfo.environment, overrides: overrides)
         // 2.x defaults to a TUI. xterm-256color makes that TUI think it has
         // a capable terminal; launched from Terminal it then drives the
         // inherited /dev/tty and never returns. dumb plus redirected stdin

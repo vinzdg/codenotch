@@ -112,6 +112,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let antigravityProfiles = AntigravityProfile.discover()
     private let commandCodeProfiles = CommandCodeProfile.discover()
     private let grokProfiles = GrokProfile.discover()
+    /// `~/.kiro-<slug>` homes kiro-cli is signed into, beside the real one.
+    private let kiroProfiles = KiroProfile.discover()
     /// Held as concrete providers, not just handed to the store: the token
     /// refresher needs to ask one of them how long its token has left, and the
     /// protocol has no business carrying that.
@@ -238,8 +240,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 + [GLMProvider(), MiniMaxProvider(web: miniMaxWeb), GrokBotProvider(), DevinLocalProvider(), OpenCodeProvider()]
                 + grokProfiles.map { GrokLocalProvider(profile: $0) }
                 + commandCodeProfiles.map { CommandCodeProvider(profile: $0) }
-                + [GitHubCopilotProvider(), KimiProvider(), KiroProvider(), AmpProvider(),
-                   ApifyProvider(), KiloProvider(), HiggsfieldProvider(), KreaProvider(),
+                + [GitHubCopilotProvider(), KimiProvider()]
+                + kiroProfiles.map { KiroProvider(profile: $0) }
+                + [AmpProvider(), ApifyProvider(), KiloProvider(), HiggsfieldProvider(), KreaProvider(),
                    MuseLocalProvider(),
                    OllamaLocalProvider(endpoint: URL(string: preferences.ollamaEndpoint)!),
                    LMStudioLocalProvider(endpoint: URL(string: preferences.lmstudioEndpoint)!),

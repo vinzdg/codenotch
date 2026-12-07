@@ -9,9 +9,10 @@ import os
 /// and keeps the numbers `/usage` already printed. The numbers are Kiro's, so
 /// this is `.official`.
 actor KiroProvider: UsageProvider {
-    nonisolated let id = "kiro"
-    nonisolated let displayName = "Kiro"
+    nonisolated let id: String
+    nonisolated let displayName: String
     nonisolated let glyph = ProviderGlyph.kiro
+    nonisolated let profile: KiroProfile
 
     private let session: URLSession
     private let archive: UsageArchive
@@ -36,19 +37,23 @@ actor KiroProvider: UsageProvider {
     /// The plan `/usage` last named, for the settings row.
     nonisolated(unsafe) private var lastKnownPlan: String?
 
-    init(session: URLSession = .shared,
+    init(profile: KiroProfile = .default(),
+         session: URLSession = .shared,
          cli: (@Sendable () throws -> String)? = nil,
-         database: URL = KiroLimits.stateDatabaseURL(),
+         database: URL? = nil,
          archive: UsageArchive = UsageArchive(),
          authURL: URL? = nil,
          locateBinary: @escaping @Sendable () -> URL? = { KiroCLI.locateBinary() }) {
+        self.profile = profile
+        self.id = profile.id
+        self.displayName = profile.displayName
         self.session = session
         self.cli = cli
-        self.database = database
+        self.database = database ?? profile.database
         self.archive = archive
         self.authURL = authURL
         self.locateBinary = locateBinary
-        self.retryNoEarlierThan = archive.loadBackoffUntil(providerID: id)
+        self.retryNoEarlierThan = archive.loadBackoffUntil(providerID: profile.id)
     }
 
     /// kiro-cli is optional in the same way Devin's sources are: a Mac that
@@ -59,7 +64,7 @@ actor KiroProvider: UsageProvider {
     }
 
     nonisolated var signInRoute: SignInRoute {
-        .command("kiro-cli login", name: "Kiro", install: URL(string: "https://kiro.dev/cli/"))
+        .command(profile.signInCommand, name: displayName, install: URL(string: "https://kiro.dev/cli/"))
     }
 
     nonisolated func forgetCachedCredential() {
@@ -74,7 +79,7 @@ actor KiroProvider: UsageProvider {
         return ProviderAccount(
             label: nil,
             plan: lastKnownPlan,
-            source: "Kiro CLI",
+            source: profile.sourceName,
             manageURL: URL(string: "https://app.kiro.dev/account/usage")
         )
     }
@@ -124,7 +129,8 @@ actor KiroProvider: UsageProvider {
                 // login prompt on a Mac that has never had kiro-cli.
                 throw UsageProviderError.nothingMetered(L10n.t("Kiro CLI is not installed"))
             }
-            let runner = KiroCLI(binary: binary, output: { try KiroCLI.run(binary: binary) })
+            let overrides = profile.environmentOverrides
+            let runner = KiroCLI(binary: binary, output: { try KiroCLI.run(binary: binary, overrides: overrides) })
             work = { try runner.output() }
         }
         // Reading a pipe blocks the thread it is on; this actor also does the
@@ -165,7 +171,7 @@ actor KiroProvider: UsageProvider {
                 retryAfter: Self.retryAfter(from: response)
             )
             retryNoEarlierThan = Date().addingTimeInterval(wait)
-            archive.saveBackoffUntil(retryNoEarlierThan, providerID: id)
+            archive.saveBackoffUntil(retryNoEarlierThan, providerID: profile.id)
             Log.usage.notice("kiro: GetUsageLimits rate limited, next enrichment in \(wait, format: .fixed(precision: 0))s")
             // Nil, not `rateLimited`: that error would discard the CLI
             // snapshot `fetchSnapshot` already parsed.
@@ -175,7 +181,7 @@ actor KiroProvider: UsageProvider {
 
         consecutiveRateLimits = 0
         retryNoEarlierThan = nil
-        archive.saveBackoffUntil(nil, providerID: id)
+        archive.saveBackoffUntil(nil, providerID: profile.id)
         return try? KiroLimits.parse(data)
     }
 
