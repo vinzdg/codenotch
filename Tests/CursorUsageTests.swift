@@ -326,6 +326,44 @@ final class CursorCredentialsTests: XCTestCase {
         XCTAssertEqual(credentials.accountID, "auth0|user_KEYCHAIN")
     }
 
+    /// A build that moved to the auth file can leave an expired keychain item
+    /// behind. It must not hide the live session next to it.
+    func testAnExpiredKeychainTokenDoesNotHideALiveGrokSession() throws {
+        let missing = URL(fileURLWithPath: "/tmp/definitely-not-here-\(UUID().uuidString).vscdb")
+        let config = URL(fileURLWithPath: "/tmp/definitely-not-here-\(UUID().uuidString).json")
+        let stale = Self.jwt(sub: "auth0|user_OLD", exp: Date().timeIntervalSince1970 - 60)
+        let live = Self.jwt(sub: "auth0|user_GROK", exp: Date().timeIntervalSince1970 + 3600)
+        let auth = try writeGrokAuth(["key": live, "user_id": "auth0|user_GROK"])
+        defer { try? FileManager.default.removeItem(at: auth) }
+
+        let credentials = try CursorCredentials.load(editorStore: missing, agentToken: stale,
+                                                     agentConfig: config, grokAuth: auth)
+        XCTAssertEqual(credentials.accountID, "auth0|user_GROK")
+    }
+
+    func testTheKeychainErrorStandsWhenTheGrokFileHasNothingEither() throws {
+        let missing = URL(fileURLWithPath: "/tmp/definitely-not-here-\(UUID().uuidString).vscdb")
+        let config = URL(fileURLWithPath: "/tmp/definitely-not-here-\(UUID().uuidString).json")
+        let stale = Self.jwt(sub: "auth0|user_OLD", exp: Date().timeIntervalSince1970 - 60)
+        let auth = try writeGrokAuth(nil)
+        defer { try? FileManager.default.removeItem(at: auth) }
+        XCTAssertThrowsError(try CursorCredentials.load(editorStore: missing, agentToken: stale,
+                                                       agentConfig: config, grokAuth: auth)) { error in
+            guard case UsageProviderError.credentialExpired = error else {
+                return XCTFail("expected credentialExpired, got \(error)")
+            }
+        }
+    }
+
+    func testTheGrokAccountCarriesTheFilesEmailWhenThereIsOne() throws {
+        let token = Self.jwt(sub: "auth0|user_GROK", exp: Date().timeIntervalSince1970 + 3600)
+        let auth = try writeGrokAuth(["key": token, "user_id": "auth0|user_GROK", "email": "me@example.com"])
+        defer { try? FileManager.default.removeItem(at: auth) }
+        let account = try XCTUnwrap(CursorCredentials.grokAccount(from: auth))
+        XCTAssertEqual(account.label, "me@example.com")
+        XCTAssertEqual(account.source, "cursor-agent")
+    }
+
     func testAnExpiredGrokAuthSessionKeepsTheLastReading() throws {
         let token = Self.jwt(sub: "auth0|user_GROK", exp: Date().timeIntervalSince1970 - 60)
         let auth = try writeGrokAuth(["key": token, "user_id": "auth0|user_GROK"])

@@ -57,12 +57,12 @@ struct CursorCredentials {
         account(from: storeURL) ?? agentAccount(from: agentConfigURL) ?? grokAccount(from: grokAuthURL)
     }
 
-    /// No email is stored with this session, so the label stays empty and the
-    /// source says where the sign-in lives.
+    /// The file's `email` is often null for this session, so the label is
+    /// whatever it holds, if anything; the source says where the sign-in lives.
     static func grokAccount(from url: URL) -> ProviderAccount? {
-        guard grokSession(from: url) != nil else { return nil }
+        guard let found = grokSession(from: url) else { return nil }
         return ProviderAccount(
-            label: nil,
+            label: found.email,
             plan: nil,
             source: "cursor-agent",
             manageURL: URL(string: "https://cursor.com/dashboard")
@@ -105,11 +105,33 @@ struct CursorCredentials {
         do {
             return try load(from: storeURL)
         } catch UsageProviderError.needsAuth {
+            return try agentSession(grokAuth: grokAuthURL) {
+                try session(fromAgentToken: try CursorAgentKeychain.load(), configURL: agentConfigURL)
+            }
+        }
+    }
+
+    /// The `cursor-agent` login, keychain first and Grok's auth file second.
+    ///
+    /// The file is tried after *any* keychain failure, not only a missing item:
+    /// a build that has moved to the file can leave an old, expired keychain
+    /// item behind, and a refused keychain read must not hide a live session
+    /// next to it. If both fail, the keychain's error stands — except when it
+    /// is plain signed-out, where the file's own error (an expired session
+    /// keeps its last reading) is the more useful answer.
+    private static func agentSession(
+        grokAuth: URL?,
+        keychain: () throws -> CursorCredentials
+    ) throws -> CursorCredentials {
+        do {
+            return try keychain()
+        } catch let first {
+            guard let grokAuth else { throw first }
             do {
-                return try session(fromAgentToken: try CursorAgentKeychain.load(),
-                                   configURL: agentConfigURL)
-            } catch UsageProviderError.needsAuth {
-                return try session(fromGrokAuth: grokAuthURL)
+                return try session(fromGrokAuth: grokAuth)
+            } catch let second {
+                if case UsageProviderError.needsAuth = first { throw second }
+                throw first
             }
         }
     }
@@ -158,11 +180,10 @@ struct CursorCredentials {
         do {
             return try load(from: editorStore)
         } catch UsageProviderError.needsAuth {
-            if let agentToken, !agentToken.isEmpty {
+            return try agentSession(grokAuth: grokAuth) {
+                guard let agentToken, !agentToken.isEmpty else { throw UsageProviderError.needsAuth }
                 return try session(fromAgentToken: agentToken, configURL: agentConfig, now: now)
             }
-            guard let grokAuth else { throw UsageProviderError.needsAuth }
-            return try session(fromGrokAuth: grokAuth, now: now)
         }
     }
 
@@ -216,7 +237,7 @@ struct CursorCredentials {
         return CursorCredentials(accountID: found.accountID, accessToken: found.token)
     }
 
-    private static func grokSession(from url: URL) -> (accountID: String, token: String)? {
+    private static func grokSession(from url: URL) -> (accountID: String, token: String, email: String?)? {
         guard let data = try? Data(contentsOf: url),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let entry = root["cursor::session"] as? [String: Any],
@@ -225,7 +246,8 @@ struct CursorCredentials {
         else { return nil }
         let id = (entry["user_id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? subject(fromJWT: token)
         guard let id, !id.isEmpty else { return nil }
-        return (id, token)
+        let email = (entry["email"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        return (id, token, email)
     }
 
     static func agentTokenIsExpired(_ token: String, now: Date = Date()) -> Bool {
