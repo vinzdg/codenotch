@@ -75,7 +75,12 @@ final class PriceTable: ObservableObject {
     // MARK: Daily refresh from public sources (no keys)
 
     static let modelsURL = URL(string: "https://openrouter.ai/api/v1/models")!
-    static let fxURL = URL(string: "https://open.er-api.com/v6/latest/USD")!
+    /// The second source returns the same JSON from another host (ECB reference currencies
+    /// only), so a fresh install still gets a rate when the first is down.
+    nonisolated static let fxSources: [(url: URL, timeout: TimeInterval)] = [
+        (URL(string: "https://open.er-api.com/v6/latest/USD")!, 60),
+        (URL(string: "https://allratestoday.com/api/open/latest/USD")!, 15),
+    ]
 
     func refreshIfDue(force: Bool = false) {
         let day: TimeInterval = 24 * 3600
@@ -95,11 +100,9 @@ final class PriceTable: ObservableObject {
             }
             if needRate {
                 if currency == "USD" { newRate = 1 } else {
-                    do {
-                        let (data, _) = try await URLSession.shared.data(from: Self.fxURL)
-                        if let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-                           let rates = root["rates"] as? [String: Any], let r = rates[currency] as? Double { newRate = r }
-                    } catch { failure = "FX: \(error.localizedDescription)" }
+                    let fx = await Self.fetchRate(for: currency) { try await URLSession.shared.data(for: $0).0 }
+                    newRate = fx.rate
+                    if let e = fx.failure { failure = e }
                 }
             }
             let p = newPrices, r = newRate, e = failure
@@ -109,6 +112,21 @@ final class PriceTable: ObservableObject {
                 self.lastError = e
             }
         }
+    }
+
+    /// 1 USD in `currency` from the first source that answers with it. The failure is
+    /// reported only when no source produced a rate.
+    nonisolated static func fetchRate(for currency: String,
+                                      load: (URLRequest) async throws -> Data) async -> (rate: Double?, failure: String?) {
+        var failure: String?
+        for source in fxSources {
+            do {
+                let data = try await load(URLRequest(url: source.url, timeoutInterval: source.timeout))
+                if let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                   let rates = root["rates"] as? [String: Any], let r = rates[currency] as? Double { return (r, nil) }
+            } catch { failure = "FX: \(error.localizedDescription)" }
+        }
+        return (nil, failure)
     }
 
     /// OpenRouter lists prices per token; keep the vendor models we care about
