@@ -242,10 +242,13 @@ mkdir -p "$HOME/.kiro-work"
 HOME="$HOME/.kiro-work" kiro-cli login
 ```
 
-Sign in with the second account, restart Codenotch, then switch the new **Kiro (slug)** row on in Settings (extra accounts start off, as for Command Code). A directory is only
-picked up once kiro-cli has a token in it, so a signed-out or unrelated
-`~/.kiro-*` folder gets no ring. Codenotch asks `/usage` of the same `kiro-cli`
-with that `HOME` and never copies, refreshes or writes these logins.
+Sign in with the second account and restart Codenotch, then switch the new
+**Kiro (slug)** row on in Settings (extra accounts start off, as for Command
+Code). A directory is only picked up once kiro-cli has a token in it, so a
+signed-out or unrelated `~/.kiro-*` folder gets no ring, and an account that
+signs out loses its ring until it signs in again. Codenotch asks `/usage` of the
+same `kiro-cli` with that `HOME` and never copies, refreshes or writes these
+logins.
 
 ## When a session ends
 

@@ -85,8 +85,11 @@ struct KiroProfile: Equatable, Hashable {
         slug == nil ? [:] : ["HOME": home.path]
     }
 
-    /// Variables that would send the CLI back to another account's data.
-    static let inheritedOverridesToDrop = ["KIRO_DATA_DIR"]
+    /// Variables that would send the CLI back to another account: a data
+    /// directory shared by every home, and an API key, which names one account
+    /// whatever `HOME` says (the same reason `COMMAND_CODE_API_KEY` only ever
+    /// applies to Command Code's default ring).
+    static let inheritedOverridesToDrop = ["KIRO_DATA_DIR", "KIRO_API_KEY"]
 
     var displayPath: String {
         let home = NSHomeDirectory()

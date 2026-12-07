@@ -55,8 +55,20 @@ final class KiroProfileTests: XCTestCase {
         let root = try makeHome([".kiro-work"])
         let profile = KiroProfile(slug: "work", home: root.appendingPathComponent(".kiro-work"))
         XCTAssertEqual(profile.environmentOverrides, ["HOME": profile.home.path])
-        // KIRO_DATA_DIR would send every account back to one database.
-        XCTAssertTrue(KiroProfile.inheritedOverridesToDrop.contains("KIRO_DATA_DIR"))
+
+        let base = ["HOME": "/Users/me", "KIRO_DATA_DIR": "/elsewhere", "KIRO_API_KEY": "k", "PATH": "/usr/bin"]
+        let environment = KiroCLI.environment(base: base, overrides: profile.environmentOverrides)
+        XCTAssertEqual(environment["HOME"], profile.home.path)
+        // Either of these would send every account back to one login.
+        XCTAssertNil(environment["KIRO_DATA_DIR"])
+        XCTAssertNil(environment["KIRO_API_KEY"])
+        XCTAssertEqual(environment["PATH"], "/usr/bin")
+    }
+
+    func testTheDefaultProfileKeepsTheEnvironmentItAlwaysHad() {
+        let base = ["HOME": "/Users/me", "KIRO_DATA_DIR": "/custom", "KIRO_API_KEY": "k"]
+        let profile = KiroProfile.default(home: URL(fileURLWithPath: "/Users/me"))
+        XCTAssertEqual(KiroCLI.environment(base: base, overrides: profile.environmentOverrides), base)
     }
 
     func testAProfileReadsItsOwnDatabase() throws {
