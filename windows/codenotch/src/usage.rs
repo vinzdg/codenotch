@@ -7,6 +7,9 @@
 //!     here — it is what CLAUDE_CONFIG_DIR points a shell at, and what the Mac app already reads several accounts
 //!     by. Each account's windows carry its name in `group`, so the card stacks them exactly as Antigravity's
 //!     model families stack, and a machine with one account produces byte-for-byte the old reading
+//!   - first, as on the Mac, Claude Desktop's own HTTP cache (claude_desktop_cache.rs): the usage response its
+//!     panel already fetched, matched to the account by organization. Costs no token, no request and no write;
+//!     only a reading under 30 minutes old whose windows have not reset is used, otherwise the endpoint path below
 //!   - 401 → re-read the credential once and retry (Claude Code may have just refreshed the token) → still
 //!     failing means needsAuth; 403 is access denied, not proof of lost authentication
 //!   - 429 → back off 60 s × 2^n capped at 15 min, Retry-After only raises it, even past the cap; the deadline is persisted
@@ -62,8 +65,16 @@ const RENEW_COOLDOWN_MS: u64 = 10 * 60 * 1000;
 /// A token that did not renew is tried again, each wait twice the last, never more than an hour apart
 const RENEW_RETRY_CAP_MS: u64 = 60 * 60 * 1000;
 const RENEW_TIMEOUT_SECS: u64 = 30;
+/// How recent a Claude Desktop cache reading must be to stand in for a live one. The Mac's
+/// `desktopFreshness`: Desktop rewrites the entry every five to fifteen minutes while open, so thirty
+/// rides out an ordinary gap without presenting a number that could be far wrong.
+const DESKTOP_FRESH_MS: u64 = 30 * 60 * 1000;
+/// After a miss, how long before the cache is scanned again (the Mac's `desktopRescanInterval`), so a
+/// machine without Claude Desktop does not walk a directory every poll for something that is not there.
+const DESKTOP_RESCAN_MS: u64 = 5 * 60 * 1000;
 const EXPIRED_NOTE: &str = "Credential expired — run claude once in a terminal to renew it";
 const SIGNED_OUT_NOTE: &str = "Claude Code sign-in expired and cannot renew — sign in again";
+const DESKTOP_IDLE_NOTE: &str = "Claude Desktop has not refreshed usage — open it to update";
 
 #[derive(Default)]
 struct RefreshRequest {
@@ -140,6 +151,9 @@ struct Profile {
     label: Option<String>,
     /// Who is signed in, from Claude Code's `.claude.json`
     address: Option<String>,
+    /// The account's organization UUID, from the same file: what ties a Claude Desktop cache entry to
+    /// this account and no other
+    organization: Option<String>,
 }
 
 impl Profile {
@@ -162,7 +176,8 @@ fn profiles() -> Vec<Profile> {
     crate::claude_accounts::profiles(&crate::config::load()).into_iter()
         .filter(|p| p.enabled)
         .map(|p| Profile { dir: p.dir, slug: if p.id == "default" { None } else { Some(p.id) },
-            label: if p.name == "Claude" { None } else { Some(p.name) }, address: p.address }).collect()
+            label: if p.name == "Claude" { None } else { Some(p.name) }, address: p.address,
+            organization: p.organization }).collect()
 }
 
 /// Every account directory, for anything that watches a profile's files (the session watcher)
@@ -354,7 +369,9 @@ pub fn probe_credentials() -> String {
             ),
         })
         .collect();
-    format!("{}; {cli}", lines.join("
+    let desktop = crate::claude_desktop_cache::describe(&crate::claude_desktop_cache::default_dirs(), now_ms());
+    format!("{}; {cli}
+  {desktop}", lines.join("
   "))
 }
 
@@ -579,7 +596,8 @@ fn duration_for(kind: &str) -> Option<u64> {
     }
 }
 
-fn parse_response(v: &serde_json::Value) -> Vec<LimitWindow> {
+/// Also how Claude Desktop's cached usage response is read: it is the same JSON.
+pub(crate) fn parse_response(v: &serde_json::Value) -> Vec<LimitWindow> {
     let mut out: Vec<LimitWindow> = Vec::new();
     if let Some(arr) = v.get("limits").and_then(|x| x.as_array()) {
         for l in arr {
@@ -711,6 +729,13 @@ struct Account {
     fetched_at: u64,
     last_fetch: u64,
     last_rate_limit_at: u64,
+    /// When Claude Desktop's cache directory was last scanned in full (0 = never)
+    last_desktop_scan: u64,
+    /// The Desktop entry's own date last taken, so the log speaks only when Desktop wrote a new one
+    desktop_captured_at: u64,
+    /// This account's usage entries in Desktop's cache as of the last scan. Non-empty means Desktop
+    /// is signed into the account, and between full scans these alone are read.
+    desktop_watch: crate::claude_desktop_cache::Watch,
 }
 
 fn key(p: &Profile) -> String {
@@ -834,6 +859,87 @@ fn aggregate(order: &[Profile], accounts: &HashMap<String, Account>) -> UsageSna
     snap
 }
 
+/// Whether a Claude Desktop cache reading may be shown as live: under thirty minutes old either way
+/// (a negative age is two clocks disagreeing -- the date is the server's -- not a reading from the
+/// future), and no window in it has already reset, which would make it a description of a period
+/// that is over however recently it was written. The Mac's `isFresh` and `hasExpiredWindow`.
+pub(crate) fn desktop_usable(windows: &[LimitWindow], captured_at: u64, now: u64) -> bool {
+    now.abs_diff(captured_at) < DESKTOP_FRESH_MS
+        && !windows.iter().any(|w| matches!(w.resets_at, Some(reset) if reset <= now))
+}
+
+/// What a look at Claude Desktop's cache came to.
+enum DesktopRead {
+    /// Recent enough to show as live.
+    Live(crate::claude_desktop_cache::Reading),
+    /// Looked, and nothing live: the newest reading there is, if any, for showing as last known.
+    Lapsed(Option<crate::claude_desktop_cache::Reading>),
+    /// Did not look: no usage entry of this account is known and the next full scan is not due.
+    NotNow,
+}
+
+/// What Claude Desktop's cache holds for this profile's account.
+///
+/// Never an error: Desktop not installed, closed, signed into another account, a reading too old,
+/// a format that has moved on -- every one is a reason to ask the endpoint, not to fail the poll.
+///
+/// The directory is listed in full at most every `DESKTOP_RESCAN_MS` (the Mac's rescan interval):
+/// it holds thousands of files. In between, only this account's usage entries from the last scan
+/// are read again. Desktop rewrites those same files when it refreshes, so the numbers show the
+/// poll after Desktop has them; a new key waits for the next full scan, and so does an account
+/// whose entries have all gone.
+fn desktop_reading(p: &Profile, acc: &mut Account, now: u64) -> DesktopRead {
+    // A named profile with no recorded organization cannot be told apart from the others, so it never
+    // takes Desktop's numbers; only the default profile may fall back to a lone organization.
+    let organization = match (&p.organization, &p.slug) {
+        (Some(org), _) => Some(org.as_str()),
+        (None, None) => None,
+        (None, Some(_)) => return DesktopRead::NotNow,
+    };
+    let due = acc.last_desktop_scan == 0 || now.saturating_sub(acc.last_desktop_scan) >= DESKTOP_RESCAN_MS;
+    let mut found = None;
+    if !due && !acc.desktop_watch.is_empty() {
+        let (reading, watch) = crate::claude_desktop_cache::read_watched(&acc.desktop_watch, now);
+        acc.desktop_watch = watch;
+        found = Some(reading);
+    }
+    let reading = match found {
+        Some(reading) if !acc.desktop_watch.is_empty() => reading,
+        // Every watched entry went: Chromium evicted or renamed them, so look again now.
+        Some(_) => scan_desktop(acc, organization, now),
+        None if due => scan_desktop(acc, organization, now),
+        None => return DesktopRead::NotNow,
+    };
+    match reading {
+        Some(reading) if desktop_usable(&reading.windows, reading.captured_at, now) => DesktopRead::Live(reading),
+        lapsed => DesktopRead::Lapsed(lapsed),
+    }
+}
+
+fn scan_desktop(acc: &mut Account, organization: Option<&str>, now: u64) -> Option<crate::claude_desktop_cache::Reading> {
+    acc.last_desktop_scan = now;
+    let (reading, watch) = crate::claude_desktop_cache::read(&crate::claude_desktop_cache::default_dirs(), organization, now);
+    acc.desktop_watch = watch;
+    reading
+}
+
+/// Puts a usable Desktop reading on the account. It is stamped with the time it was read, not the
+/// entry's own date: Desktop rewrites the entry only every so often, and the card dims a reading
+/// fifteen minutes after `fetched_at`, so an entry `desktop_usable` still accepts would otherwise go
+/// grey between two Desktop refreshes. Whether it is current enough stays `desktop_usable`'s call, on
+/// the entry's date; the Mac's `UsageStore` likewise stamps a Desktop snapshot when it is read.
+fn take_desktop(acc: &mut Account, reading: crate::claude_desktop_cache::Reading, p: &Profile, group: Option<&str>, now: u64) {
+    if acc.desktop_captured_at != reading.captured_at {
+        crate::applog(&format!("claude[{}]: {} windows from the Claude Desktop cache entry {}",
+            p.name(), reading.windows.len(), reading.entry));
+        acc.desktop_captured_at = reading.captured_at;
+    }
+    acc.status = "ok".into();
+    acc.windows = decorate(reading.windows, p, group);
+    acc.fetched_at = now;
+    acc.note.clear();
+}
+
 /// One account's turn: renew if the token is aging, then read it, exactly as the single-account loop did.
 fn poll_account(p: &Profile, acc: &mut Account, group: Option<&str>) {
     let who = p.name();
@@ -841,6 +947,18 @@ fn poll_account(p: &Profile, acc: &mut Account, group: Option<&str>) {
     if let Some(cred) = read_credentials(&p.dir) {
         acc.renewer.maybe_renew(&cred, &p.dir, &who);
     }
+    // Ahead of the back-off and the endpoint's floor, as on the Mac: this is the cheapest source and the
+    // one that can never be refused, because it reads a file Claude Desktop has already written. The
+    // endpoint's deadline is the endpoint's and stays untouched.
+    let now = now_ms();
+    let lapsed = match desktop_reading(p, acc, now) {
+        DesktopRead::Live(reading) => {
+            take_desktop(acc, reading, p, group, now);
+            return;
+        }
+        DesktopRead::Lapsed(reading) => reading,
+        DesktopRead::NotNow => None,
+    };
     // No requests inside this account's back-off window
     if acc.backoff_until > now_ms() {
         return;
@@ -850,6 +968,17 @@ fn poll_account(p: &Profile, acc: &mut Account, group: Option<&str>) {
         return;
     }
     match read_credentials(&p.dir) {
+        // Desktop is signed into this account and has only not refreshed lately -- closed, asleep.
+        // That is not signed out: the last numbers it had stay, dimmed and dated by when they were
+        // true, and Sign in is kept for an account nothing can read at all.
+        None if !acc.desktop_watch.is_empty() => {
+            if let Some(reading) = lapsed {
+                acc.windows = decorate(reading.windows, p, group);
+                acc.fetched_at = reading.captured_at;
+            }
+            acc.status = if acc.windows.is_empty() { "needsAuth" } else { "stale" }.into();
+            acc.note = DESKTOP_IDLE_NOTE.into();
+        }
         None => {
             acc.status = "needsAuth".into();
             acc.note = "No Claude Code credential found".into();
@@ -1230,7 +1359,71 @@ mod tests {
             slug: slug.map(String::from),
             label: None,
             address: None,
+            organization: None,
         }
+    }
+
+    #[test]
+    fn a_desktop_reading_is_stamped_when_read_not_when_desktop_wrote_it() {
+        let written = EXP - 20 * 60 * 1000;
+        let reading = || crate::claude_desktop_cache::Reading { windows: vec![win("session")], captured_at: written, entry: "x_0".into() };
+        // Already taken once, so nothing goes to the app's real run.log from a test.
+        let mut acc = Account { status: "needsAuth".into(), note: "old".into(), desktop_captured_at: written, ..Default::default() };
+        take_desktop(&mut acc, reading(), &prof(None), None, EXP);
+        assert_eq!(acc.fetched_at, EXP, "a twenty-minute-old entry must not show as fifteen minutes stale");
+        assert_eq!((acc.status.as_str(), acc.note.as_str()), ("ok", ""));
+        take_desktop(&mut acc, reading(), &prof(None), None, EXP + 60_000);
+        assert_eq!(acc.fetched_at, EXP + 60_000);
+    }
+
+    #[test]
+    fn a_desktop_reading_is_live_only_while_recent_and_before_any_reset() {
+        let at = |resets_at: Option<u64>| vec![LimitWindow { id: "session".into(), resets_at, ..Default::default() }];
+        let now = EXP;
+        assert!(desktop_usable(&at(Some(now + 1)), now - 60_000, now));
+        assert!(desktop_usable(&at(None), now - DESKTOP_FRESH_MS + 1, now));
+        assert!(!desktop_usable(&at(None), now - DESKTOP_FRESH_MS, now), "thirty minutes is too old");
+        assert!(desktop_usable(&at(None), now + 60_000, now), "a server clock slightly ahead is still current");
+        assert!(!desktop_usable(&at(None), now + DESKTOP_FRESH_MS, now), "but not one far in the future");
+        assert!(!desktop_usable(&at(Some(now)), now - 60_000, now), "a window that has reset is a period that is over");
+    }
+
+    #[test]
+    fn a_named_profile_without_an_organization_never_takes_desktop_numbers() {
+        let mut acc = Account::default();
+        assert!(matches!(desktop_reading(&prof(Some("work")), &mut acc, EXP), DesktopRead::NotNow));
+        assert_eq!(acc.last_desktop_scan, 0, "it does not even look");
+    }
+
+    #[test]
+    fn the_cache_directory_is_scanned_at_most_every_rescan_interval() {
+        let mut acc = Account::default();
+        assert!(matches!(desktop_reading(&prof(None), &mut acc, EXP), DesktopRead::Lapsed(None)), "first poll scans");
+        assert_eq!(acc.last_desktop_scan, EXP);
+        assert!(matches!(desktop_reading(&prof(None), &mut acc, EXP + 1), DesktopRead::NotNow), "nothing known, scan not due");
+        assert!(matches!(desktop_reading(&prof(None), &mut acc, EXP + DESKTOP_RESCAN_MS), DesktopRead::Lapsed(None)));
+        assert_eq!(acc.last_desktop_scan, EXP + DESKTOP_RESCAN_MS);
+    }
+
+    #[test]
+    fn an_account_desktop_knows_stays_on_its_last_numbers_rather_than_asking_to_sign_in() {
+        let dir = std::env::temp_dir().join(format!("codenotch-desktop-idle-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let entry = dir.join("a_0");
+        std::fs::write(&entry, b"x").unwrap();
+        let mut p = prof(None);
+        p.dir = dir.join("no-credentials");
+        // Between full scans, with a watched entry that reads as nothing current, and no credential file.
+        let mut acc = Account { windows: vec![win("session")], status: "ok".into(), last_desktop_scan: now_ms(),
+            desktop_watch: crate::claude_desktop_cache::Watch { organization: "org".into(), entries: vec![entry.clone()] },
+            ..Default::default() };
+        poll_account(&p, &mut acc, None);
+        assert_eq!((acc.status.as_str(), acc.note.as_str()), ("stale", DESKTOP_IDLE_NOTE));
+        assert_eq!(acc.windows.len(), 1, "the last numbers stay");
+        acc.desktop_watch = Default::default();
+        poll_account(&p, &mut acc, None);
+        assert_eq!(acc.status, "needsAuth", "an account nothing can read does ask");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn win(id: &str) -> LimitWindow {
@@ -1420,7 +1613,7 @@ mod tests {
     #[test]
     fn expired_and_unrenewable_asks_for_sign_in_even_with_a_reading() {
         let dir = cred_dir("signedout", serde_json::json!({"accessToken": "a", "expiresAt": 1.0}));
-        let p = Profile { dir: dir.clone(), slug: Some("signedout".into()), label: None, address: None };
+        let p = Profile { dir: dir.clone(), slug: Some("signedout".into()), label: None, address: None, organization: None };
         let mut acc = Account { windows: vec![win("session")], ..Default::default() };
         poll_account(&p, &mut acc, None);
         assert_eq!(acc.status, "needsAuth");
