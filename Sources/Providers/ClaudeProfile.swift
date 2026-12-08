@@ -284,6 +284,7 @@ struct ClaudeProfile: Equatable, Hashable {
             /// `claude_enterprise`, `claude_team` and so on: the kind of
             /// organization the account belongs to.
             let organizationType: String?
+            let planDisplayName: String?
         }
         let oauthAccount: Account?
     }
@@ -322,13 +323,17 @@ struct ClaudeProfile: Equatable, Hashable {
         return uuid
     }
 
-    /// The kind of organization this profile's account belongs to, as Claude
-    /// Code recorded it — `claude_enterprise` comes back as `enterprise`.
+    /// The plan this profile's account is on, as Claude Code last recorded it:
+    /// the plan's display name, else the kind of organization, with
+    /// `claude_enterprise` coming back as `enterprise`.
     ///
-    /// For a reading taken from Claude Desktop's cache, which carries no plan
-    /// of its own. That reading is matched to this profile by `organizationID`
-    /// from the same record, so the two cannot describe different accounts.
+    /// Preferred over the token's `subscriptionType`, which is written at
+    /// sign-in and never again, so an upgrade only ever reaches this record.
+    /// Also the only plan a reading from Claude Desktop's cache can have; that
+    /// reading is matched to this profile by `organizationID` from the same
+    /// record, so the two cannot describe different accounts.
     func organizationPlan() -> String? {
+        if let name = account()?.planDisplayName?.nonEmptyPlan { return name }
         guard let type = account()?.organizationType?.nonEmptyPlan else { return nil }
         let prefix = "claude_"
         return type.hasPrefix(prefix) ? String(type.dropFirst(prefix.count)).nonEmptyPlan : type
