@@ -295,7 +295,9 @@ struct ClaudeUsageCLI: Sendable {
     /// ignored — it is approximate by its own admission, and none of it is a
     /// limit.
     private static let line = try! NSRegularExpression(
-        pattern: #"^(?:Current\s+)?(?:(session)|week(?:ly)?\s*\(([^)]+)\)):\s*(\d+(?:\.\d+)?)%\s*used(?:\s*[·•\-\–,|]?\s*resets(?:\s*at)?\s*(.+?))?\s*$"#,
+        // Claude Code 2.1.3xx prints progress between the two (`· 2h 44m of 5h ·`,
+        // `· day 1 of 7 ·`), so anything may sit between `used` and `resets`.
+        pattern: #"^(?:Current\s+)?(?:(session)|week(?:ly)?\s*\(([^)]+)\)):\s*(\d+(?:\.\d+)?)%\s*used(?:[^\n]*?\bresets(?:\s*at)?\s*([^\n]+))?[^\n]*$"#,
         options: [.anchorsMatchLines, .caseInsensitive]
     )
 

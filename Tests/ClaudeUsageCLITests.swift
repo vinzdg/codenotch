@@ -392,4 +392,17 @@ final class ClaudeUsageCLITests: XCTestCase {
         }
         return root
     }
+
+    func testProgressBetweenUsedAndResets() throws {
+        let text = """
+        Current session: 9% used · 2h 44m of 5h · resets Dec 12 at 12:10am (Europe/Warsaw)
+        Current week (all models): 3% used · day 1 of 7 · resets Dec 18 at 4pm (Europe/Warsaw)
+        Current week (Fable): 0% used · resets Dec 18 at 4pm (Europe/Warsaw)
+        """
+        let windows = try ClaudeUsageCLI.parse(text)
+        XCTAssertEqual(windows.map(\.id), ["session", "weekly_all", "weekly_fable"])
+        XCTAssertEqual(windows[0].usedFraction ?? -1, 0.09, accuracy: 0.0001)
+        XCTAssertNotNil(windows[0].resetsAt)
+        XCTAssertNotNil(windows[1].resetsAt)
+    }
 }
