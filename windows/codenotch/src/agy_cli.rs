@@ -102,22 +102,111 @@ fn sanitize_terminal_output(input: &str) -> String {
     out
 }
 
-/// Parses official Antigravity CLI quota output into `LimitWindow` items.
-/// Converts remaining percentage to fraction used (used = 1.0 - remaining / 100).
-/// Returns an error on invalid or unrecognized format; never returns dummy 0% quotas.
+fn parse_quota_json(text: &str) -> Option<Vec<LimitWindow>> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    let groups = v
+        .pointer("/command/data/groups")
+        .or_else(|| v.pointer("/response/groups"))
+        .and_then(|g| g.as_array())?;
+    let mut out = Vec::new();
+    for g in groups {
+        let gname = g.get("name").or_else(|| g.get("displayName")).and_then(|x| x.as_str());
+        let is_carbon_group = gname.is_some_and(|n| n.to_lowercase().contains("carbon"));
+        let Some(buckets) = g.get("buckets").and_then(|b| b.as_array()) else { continue };
+        for b in buckets {
+            let Some(rem) = b
+                .get("remaining_fraction")
+                .or_else(|| b.get("remainingFraction"))
+                .and_then(|x| x.as_f64())
+            else {
+                continue;
+            };
+            if !rem.is_finite() || !(0.0..=1.0).contains(&rem) {
+                continue;
+            }
+            let bname = b.get("name").or_else(|| b.get("displayName")).and_then(|x| x.as_str());
+            let raw_id = b
+                .get("id")
+                .or_else(|| b.get("bucketId"))
+                .and_then(|x| x.as_str())
+                .or(gname)
+                .unwrap_or("quota");
+            let window_hint = b.get("window").and_then(|x| x.as_str());
+            let is_carbon = is_carbon_group
+                || raw_id.to_lowercase().contains("carbon")
+                || bname.is_some_and(|n| n.to_lowercase().contains("carbon"));
+            let resets_at = b
+                .get("reset_time")
+                .or_else(|| b.get("resetTime"))
+                .and_then(|x| x.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .and_then(|s| parse_reset_time(s).ok())
+                .filter(|&ms| ms > 0)
+                .map(|ms| ms as u64);
+            if is_carbon {
+                out.push(LimitWindow {
+                    label: "Carbon".into(),
+                    group: Some("Claude and GPT models".into()),
+                    duration_ms: window_hint
+                        .and_then(crate::antigravity::lane_duration_ms)
+                        .or_else(|| crate::antigravity::lane_duration_ms(raw_id))
+                        .or(Some(crate::usage::SEVEN_DAYS_MS)),
+                    id: "Claude and GPT models Carbon Weekly Limit".into(),
+                    used: (1.0 - rem).clamp(0.0, 1.0),
+                    resets_at,
+                    ..Default::default()
+                });
+                continue;
+            }
+            let lane_src = window_hint.unwrap_or(raw_id);
+            let lane = crate::antigravity::lane_name(lane_src)
+                .or_else(|| bname.and_then(crate::antigravity::lane_name));
+            let canonical_id = match (gname, lane) {
+                (Some(g), Some("Weekly Limit")) => format!("{g} Weekly Limit"),
+                (Some(g), Some("5-hour Limit")) => format!("{g} Five Hour Limit"),
+                _ => raw_id.to_string(),
+            };
+            let duration_ms = window_hint
+                .and_then(crate::antigravity::lane_duration_ms)
+                .or_else(|| crate::antigravity::lane_duration_ms(raw_id))
+                .or_else(|| bname.and_then(crate::antigravity::lane_duration_ms));
+            out.push(LimitWindow {
+                label: lane.or(gname).or(bname).unwrap_or("Usage").to_string(),
+                group: gname.map(String::from),
+                duration_ms,
+                id: canonical_id,
+                used: (1.0 - rem).clamp(0.0, 1.0),
+                resets_at,
+                ..Default::default()
+            });
+        }
+    }
+    if out.is_empty() {
+        return None;
+    }
+    crate::antigravity::order_lanes(&mut out);
+    Some(out)
+}
+
 fn parse_quota(text: &str) -> Result<Vec<LimitWindow>, String> {
     let clean = sanitize_terminal_output(text);
+    let trimmed = clean.trim();
+    if trimmed.starts_with('{') {
+        if let Some(windows) = parse_quota_json(trimmed) {
+            return Ok(windows);
+        }
+    }
     let has_header = clean.lines().any(|line| line.trim() == "Quota:");
     let has_tsv_rows = clean
         .lines()
-        .any(|line| line.contains('\t') && (line.contains("Limit Remaining") || (line.contains("Argon") && line.contains("Limit"))));
+        .any(|line| line.contains('\t') && (line.contains("Limit Remaining") || (line.to_lowercase().contains("carbon") && line.contains("Limit"))));
     if !has_header && !has_tsv_rows {
         return Err("CLI did not return a quota report".into());
     }
     let mut out = Vec::new();
     for line in clean
         .lines()
-        .filter(|line| line.contains("Limit Remaining") || (line.contains("Argon") && line.contains("Limit")))
+        .filter(|line| line.contains("Limit Remaining") || (line.to_lowercase().contains("carbon") && line.contains("Limit")))
     {
         let (left, reset) = line.rsplit_once('%').ok_or("Invalid CLI quota row")?;
         let (label, remaining_str) = left
@@ -130,18 +219,22 @@ fn parse_quota(text: &str) -> Result<Vec<LimitWindow>, String> {
         if !remaining.is_finite() || !(0.0..=100.0).contains(&remaining) {
             return Err("Quota percentage is out of range".into());
         }
-        let reset = parse_reset_time(reset)?;
-        if reset < 0 {
-            return Err("Invalid quota reset time".into());
-        }
-        let resets_at = (reset > 0).then_some(reset as u64);
+        let resets_at = if reset.trim().is_empty() {
+            None
+        } else {
+            let ms = parse_reset_time(reset)?;
+            if ms < 0 {
+                return Err("Invalid quota reset time".into());
+            }
+            (ms > 0).then_some(ms as u64)
+        };
         let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
-        if label.to_lowercase().contains("argon") {
+        if label.to_lowercase().contains("carbon") {
             out.push(LimitWindow {
-                label: "Argon".into(),
+                label: "Carbon".into(),
                 group: Some("Claude and GPT models".into()),
                 duration_ms: crate::antigravity::lane_duration_ms(&label).or(Some(crate::usage::SEVEN_DAYS_MS)),
-                id: "Claude and GPT models Argon Weekly Limit".into(),
+                id: "Claude and GPT models Carbon Weekly Limit".into(),
                 used: ((100.0 - remaining) / 100.0).clamp(0.0, 1.0),
                 resets_at,
                 ..Default::default()
@@ -158,7 +251,6 @@ fn parse_quota(text: &str) -> Result<Vec<LimitWindow>, String> {
             .replace(" and ", "/")
             .replace(" Weekly Limit", " · Weekly")
             .replace(" Five Hour Limit", " · 5h");
-        // Grouped by model family and named by lane, as the Mac card shows them
         let group = [" Weekly Limit", " Five Hour Limit"]
             .iter()
             .find_map(|s| label.strip_suffix(s))
@@ -566,8 +658,33 @@ pub fn read_quota() -> Result<Vec<LimitWindow>, String> {
 pub fn read_quota_with(agy: &Path) -> Result<Vec<LimitWindow>, String> {
     let dir = crate::config::config_path().with_file_name("quota-work");
     std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create CLI working directory: {e}"))?;
+    if let Ok(json_out) = run_cmd_conpty(agy, &["usage", "--json"], Some(&dir), Duration::from_secs(30)) {
+        if let Ok(windows) = parse_quota(&json_out) {
+            return Ok(windows);
+        }
+    }
     let output = run_cmd_conpty(agy, &["--sandbox", "--print-timeout", "30s", "--print", "/usage"], Some(&dir), Duration::from_secs(70))?;
     parse_quota(&output)
+}
+
+pub fn read_login_email_with(agy: &Path) -> Option<String> {
+    let dir = crate::config::config_path().with_file_name("quota-work");
+    let _ = std::fs::create_dir_all(&dir);
+    let output = run_cmd_conpty(agy, &["login", "--status"], Some(&dir), Duration::from_secs(15)).ok()?;
+    parse_login_email(&output)
+}
+
+pub(crate) fn parse_login_email(output: &str) -> Option<String> {
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("Signed in as ") {
+            let token = rest.split_whitespace().next()?;
+            if token.contains('@') {
+                return Some(token.trim_matches(|c: char| matches!(c, '(' | ')' | '.' | ',')).to_string());
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -662,14 +779,29 @@ mod tests {
         assert_eq!(windows[3].used, 0.0);
         assert!(windows[3].resets_at.is_some());
 
-        let argon_tsv = "Gemini Models\tWeekly Limit Remaining\t100%\t2026-10-31T21:02:20Z\nGemini Models\tFive Hour Limit Remaining\t100%\t2026-10-25T02:02:20Z\nClaude and GPT models\tWeekly Limit Remaining\t100%\t2026-10-31T22:31:55Z\nClaude and GPT models\tFive Hour Limit Remaining\t100%\t2026-10-25T03:31:55Z\nGemini 4 Argon\tGemini 4 Argon Weekly Limit\t64%\t2026-10-31T20:59:36Z\n";
-        let argon_windows = parse_quota(argon_tsv).expect("valid Argon TSV quota");
-        assert_eq!(argon_windows.len(), 5);
-        assert_eq!(argon_windows[4].id, "Claude and GPT models Argon Weekly Limit");
-        assert_eq!(argon_windows[4].label, "Argon");
-        assert_eq!(argon_windows[4].group.as_deref(), Some("Claude and GPT models"));
-        assert!((argon_windows[4].used - 0.36).abs() < 1e-5);
-        assert_eq!(argon_windows[4].duration_ms, Some(crate::usage::SEVEN_DAYS_MS));
+        let carbon_tsv = "Gemini Models\tWeekly Limit Remaining\t100%\t2026-10-31T21:02:20Z\nGemini Models\tFive Hour Limit Remaining\t100%\t2026-10-25T02:02:20Z\nClaude and GPT models\tWeekly Limit Remaining\t100%\t2026-10-31T22:31:55Z\nClaude and GPT models\tFive Hour Limit Remaining\t100%\t2026-10-25T03:31:55Z\nGemini 4 Carbon\tGemini 4 Carbon Weekly Limit\t64%\t2026-10-31T20:59:36Z\n";
+        let carbon_windows = parse_quota(carbon_tsv).expect("valid Carbon TSV quota");
+        assert_eq!(carbon_windows.len(), 5);
+        assert_eq!(carbon_windows[4].id, "Claude and GPT models Carbon Weekly Limit");
+        assert_eq!(carbon_windows[4].label, "Carbon");
+        assert_eq!(carbon_windows[4].group.as_deref(), Some("Claude and GPT models"));
+        assert!((carbon_windows[4].used - 0.36).abs() < 1e-5);
+        assert_eq!(carbon_windows[4].duration_ms, Some(crate::usage::SEVEN_DAYS_MS));
+
+        let empty_reset_tsv = "Gemini Models\tWeekly Limit Remaining\t62%\t2026-12-14T20:40:43Z\nGemini Models\tFive Hour Limit Remaining\t99%\t2026-12-13T01:22:12Z\nClaude and GPT models\tWeekly Limit Remaining\t100%\t\nClaude and GPT models\tFive Hour Limit Remaining\t100%\t\n";
+        let empty_reset_windows = parse_quota(empty_reset_tsv).expect("valid TSV with empty reset times");
+        assert_eq!(empty_reset_windows.len(), 4);
+        assert!(empty_reset_windows[0].resets_at.is_some());
+        assert_eq!(empty_reset_windows[2].resets_at, None);
+        assert_eq!(empty_reset_windows[3].resets_at, None);
+
+        let json_sample = r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.62,"reset_time":"2026-12-14T20:40:43Z"},{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.99,"reset_time":"2026-12-13T01:22:12Z"}]},{"name":"Claude and GPT models","buckets":[{"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":1},{"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":1}]}]}}}"#;
+        let json_windows = parse_quota(json_sample).expect("valid JSON quota");
+        assert_eq!(json_windows.len(), 4);
+        assert_eq!(json_windows[0].id, "Gemini Models Five Hour Limit");
+        assert!((json_windows[0].used - 0.01).abs() < 1e-5);
+        assert_eq!(json_windows[2].resets_at, None);
+        assert_eq!(parse_login_email("Signed in as alice@example.com (Google OAuth).").as_deref(), Some("alice@example.com"));
 
         let epoch_zero_tsv = "Gemini Models\tWeekly Limit Remaining\t97%\t2026-12-10T01:57:38Z\nGemini Models\tFive Hour Limit Remaining\t100%\t2026-12-06T01:47:26Z\nClaude and GPT models\tWeekly Limit Remaining\t100%\t1970-01-01T00:00:00Z\nClaude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z\n";
         let epoch_windows = parse_quota(epoch_zero_tsv).expect("epoch-zero reset time");

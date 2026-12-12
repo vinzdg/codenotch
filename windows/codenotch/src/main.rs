@@ -30,6 +30,7 @@ mod deepseek_harness;
 mod grok;
 mod copilot;
 mod antigravity;
+mod antigravity_accounts;
 mod glm;
 mod opencode;
 mod commandcode;
@@ -1389,11 +1390,11 @@ pub(crate) fn snapshot_of(app: &AppHandle, id: &str) -> usage::UsageSnapshot {
 /// A provider's ring as a whole percentage, for the tray icon and the settings picker. A count
 /// window has no percentage to draw, so it is a dash.
 pub(crate) fn antigravity_composite_fraction(windows: &[usage::LimitWindow]) -> Option<f64> {
-    let is_argon = |w: &usage::LimitWindow| {
-        w.id.to_lowercase().contains("argon") || w.label.to_lowercase().contains("argon")
+    let is_carbon = |w: &usage::LimitWindow| {
+        w.id.to_lowercase().contains("carbon") || w.label.to_lowercase().contains("carbon")
     };
     let is_claude_5h = |w: &usage::LimitWindow| {
-        !is_argon(w)
+        !is_carbon(w)
             && (w.id.to_lowercase().contains("claude")
                 || w.id.to_lowercase().contains("gpt")
                 || w.id.to_lowercase().contains("3p")
@@ -1410,14 +1411,14 @@ pub(crate) fn antigravity_composite_fraction(windows: &[usage::LimitWindow]) -> 
                 || w.id.to_lowercase().contains("5h"))
     };
 
-    let w_argon = windows.iter().find(|w| is_argon(w));
+    let w_carbon = windows.iter().find(|w| is_carbon(w));
     let w_claude = windows.iter().find(|w| is_claude_5h(w));
     let w_gemini = windows.iter().find(|w| is_gemini_5h(w));
 
     let mut sum = 0.0f64;
     let mut total_weight = 0.0f64;
 
-    if let Some(w) = w_argon {
+    if let Some(w) = w_carbon {
         if w.used.is_finite() {
             sum += 0.25 * w.used.clamp(0.0, 1.0);
             total_weight += 0.25;
@@ -2276,6 +2277,12 @@ fn main() {
             claude_accounts::add_claude_account,
             claude_accounts::set_claude_account_enabled,
             claude_accounts::connect_claude_account,
+            antigravity_accounts::get_antigravity_accounts,
+            antigravity_accounts::get_antigravity_auth,
+            antigravity_accounts::add_antigravity_account,
+            antigravity_accounts::set_antigravity_account_enabled,
+            antigravity_accounts::connect_antigravity_account,
+            antigravity_accounts::remove_antigravity_account,
             taskbar::get_taskbar_options,
             taskbar::set_taskbar_options,
             taskbar::get_taskbar_items,
@@ -2841,11 +2848,11 @@ mod tests {
     }
 
     #[test]
-    fn antigravity_composite_fraction_uses_25_argon_25_claude_50_gemini_5h() {
+    fn antigravity_composite_fraction_uses_25_carbon_25_claude_50_gemini_5h() {
         let windows = [
             LimitWindow {
-                id: "Claude and GPT models Argon Weekly Limit".into(),
-                label: "Argon".into(),
+                id: "Claude and GPT models Carbon Weekly Limit".into(),
+                label: "Carbon".into(),
                 used: 0.40,
                 ..Default::default()
             },

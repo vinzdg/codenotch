@@ -51,15 +51,21 @@ const LS_SERVICE: &str = "/exa.language_server_pb.LanguageServerService/Retrieve
 const CSRF_HEADER: &str = "x-codeium-csrf-token";
 
 static REFRESH_CLI: Mutex<Option<std::sync::mpsc::SyncSender<()>>> = Mutex::new(None);
+static FORCE_CLI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static REFRESH_LEGACY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static HOVERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn request_refresh() {
     if let Some(sender) = REFRESH_CLI.lock().unwrap().as_ref() {
+        FORCE_CLI.store(true, std::sync::atomic::Ordering::Release);
         let _ = sender.try_send(());
     } else {
         REFRESH_LEGACY.store(true, std::sync::atomic::Ordering::Relaxed);
     }
+}
+
+pub fn request_force_refresh() {
+    request_refresh();
 }
 
 #[cfg(test)]
@@ -315,7 +321,7 @@ pub fn windows_from_bridge(v: &serde_json::Value) -> Vec<LimitWindow> {
     let Some(groups) = v.pointer("/response/groups").and_then(|g| g.as_array()) else { return out };
     for g in groups {
         let gname = g.get("displayName").and_then(|x| x.as_str());
-        let is_argon_group = gname.is_some_and(|n| n.to_lowercase().contains("argon"));
+        let is_carbon_group = gname.is_some_and(|n| n.to_lowercase().contains("carbon"));
         let Some(buckets) = g.get("buckets").and_then(|b| b.as_array()) else { continue };
         for b in buckets {
             let Some(rem) = b.get("remainingFraction").and_then(|x| x.as_f64()) else { continue };
@@ -324,20 +330,20 @@ pub fn windows_from_bridge(v: &serde_json::Value) -> Vec<LimitWindow> {
             }
             let bname = b.get("displayName").and_then(|x| x.as_str());
             let raw_id = b.get("bucketId").and_then(|x| x.as_str()).or(gname).unwrap_or("quota");
-            let is_argon = is_argon_group
-                || raw_id.to_lowercase().contains("argon")
-                || bname.is_some_and(|n| n.to_lowercase().contains("argon"));
-            let id = if is_argon {
-                "Claude and GPT models Argon Weekly Limit".to_string()
+            let is_carbon = is_carbon_group
+                || raw_id.to_lowercase().contains("carbon")
+                || bname.is_some_and(|n| n.to_lowercase().contains("carbon"));
+            let id = if is_carbon {
+                "Claude and GPT models Carbon Weekly Limit".to_string()
             } else {
                 raw_id.to_string()
             };
-            let label = if is_argon {
-                "Argon".to_string()
+            let label = if is_carbon {
+                "Carbon".to_string()
             } else {
                 lane_name(&id).or(gname).or(bname).unwrap_or("Usage").to_string()
             };
-            let group = if is_argon {
+            let group = if is_carbon {
                 Some("Claude and GPT models".to_string())
             } else {
                 gname.map(String::from)
@@ -345,7 +351,7 @@ pub fn windows_from_bridge(v: &serde_json::Value) -> Vec<LimitWindow> {
             out.push(LimitWindow {
                 label,
                 group,
-                duration_ms: quota_duration_ms(b).or(if is_argon { Some(SEVEN_DAYS_MS) } else { None }),
+                duration_ms: quota_duration_ms(b).or(if is_carbon { Some(SEVEN_DAYS_MS) } else { None }),
                 id,
                 used: (1.0 - rem).clamp(0.0, 1.0),
                 resets_at: parse_iso(b.get("resetTime")),
@@ -407,7 +413,7 @@ pub(crate) fn order_lanes(windows: &mut [LimitWindow]) {
         }
     }
     let rank = |w: &LimitWindow| {
-        if w.id.to_lowercase().contains("argon") || w.label.to_lowercase().contains("argon") {
+        if w.id.to_lowercase().contains("carbon") || w.label.to_lowercase().contains("carbon") {
             2
         } else {
             match lane_name(&w.id) {
@@ -428,30 +434,10 @@ struct Creds {
     auth_method: String,
 }
 
-/// Windows Credential Manager: generic credential with target = "gemini:antigravity" (Go keyring's service:user naming)
 #[cfg(windows)]
 fn read_credential_raw() -> Option<Vec<u8>> {
-    use windows::core::PCWSTR;
-    use windows::Win32::Security::Credentials::{CredFree, CredReadW, CREDENTIALW, CRED_TYPE_GENERIC};
-    let target: Vec<u16> = "gemini:antigravity".encode_utf16().chain(std::iter::once(0)).collect();
-    let mut pcred: *mut CREDENTIALW = std::ptr::null_mut();
-    unsafe {
-        if CredReadW(PCWSTR(target.as_ptr()), CRED_TYPE_GENERIC, 0, &mut pcred).is_err() || pcred.is_null() {
-            return None;
-        }
-        let c = &*pcred;
-        let blob = if c.CredentialBlobSize > 0 && !c.CredentialBlob.is_null() {
-            std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize).to_vec()
-        } else {
-            Vec::new()
-        };
-        CredFree(pcred as *const core::ffi::c_void);
-        if blob.is_empty() {
-            None
-        } else {
-            Some(blob)
-        }
-    }
+    crate::antigravity_accounts::read_target_blob(crate::antigravity_accounts::LIVE_TARGET)
+        .or_else(|| crate::antigravity_accounts::read_target_blob(crate::antigravity_accounts::LEGACY_TARGET))
 }
 #[cfg(not(windows))]
 fn read_credential_raw() -> Option<Vec<u8>> {
@@ -793,6 +779,107 @@ pub fn start(app: AppHandle) {
     }
 }
 
+fn poll_cli_accounts(app: &AppHandle, previous: &UsageSnapshot) -> UsageSnapshot {
+    let Some(agy) = crate::agy_cli::find_agy().or_else(crate::agy_cli::bundled_agy) else {
+        return UsageSnapshot {
+            status: if previous.windows.is_empty() { "error".into() } else { "stale".into() },
+            note: "Antigravity CLI is not installed".into(),
+            ..previous.clone()
+        };
+    };
+    let cfg = app.state::<AppState>().cfg.lock().unwrap().clone();
+    let enabled_profiles: Vec<crate::antigravity_accounts::Profile> =
+        crate::antigravity_accounts::profiles(&cfg)
+            .into_iter()
+            .filter(|p| p.enabled)
+            .collect();
+    let mut accounts = Vec::with_capacity(enabled_profiles.len());
+    for p in enabled_profiles {
+        let prev_acc = previous.accounts.iter().find(|a| a.id == p.id);
+        let prev_windows = prev_acc
+            .map(|a| a.windows.clone())
+            .or_else(|| if p.id == "default" { Some(previous.windows.clone()) } else { None })
+            .unwrap_or_default();
+        let prev_fetched = prev_acc
+            .map(|a| a.fetched_at)
+            .unwrap_or_else(|| if p.id == "default" { previous.fetched_at } else { 0 });
+        let mut address = p.address.clone();
+        let polled = crate::antigravity_accounts::with_account_credentials(&p.id, || {
+            let windows = crate::agy_cli::read_quota_with(&agy)?;
+            let email = if address.is_none() {
+                crate::agy_cli::read_login_email_with(&agy)
+            } else {
+                None
+            };
+            Ok((windows, email))
+        });
+        match polled {
+            Ok((windows, discovered_email)) => {
+                if let Some(ref addr) = discovered_email {
+                    address = Some(addr.clone());
+                    crate::antigravity_accounts::update_profile_address(app, &p.id, addr);
+                }
+                accounts.push(crate::usage::ClaudeAccountUsage {
+                    id: p.id,
+                    name: p.name,
+                    status: "ok".into(),
+                    note: "via Antigravity CLI".into(),
+                    fetched_at: now_ms(),
+                    address,
+                    windows,
+                    ..Default::default()
+                });
+            }
+            Err(error) => {
+                let status = if error == "needsAuth" {
+                    "needsAuth".into()
+                } else if prev_windows.is_empty() {
+                    "error".into()
+                } else {
+                    "stale".into()
+                };
+                let note = if error == "needsAuth" {
+                    "Sign in to Antigravity to see usage.".into()
+                } else {
+                    format!(
+                        "via Antigravity CLI — {error}.{}",
+                        if prev_windows.is_empty() { "" } else { " Last reading kept." }
+                    )
+                };
+                accounts.push(crate::usage::ClaudeAccountUsage {
+                    id: p.id,
+                    name: p.name,
+                    status,
+                    note,
+                    fetched_at: prev_fetched,
+                    address,
+                    windows: prev_windows,
+                    ..Default::default()
+                });
+            }
+        }
+    }
+    let primary = accounts
+        .iter()
+        .find(|a| a.status == "ok")
+        .or_else(|| accounts.iter().find(|a| a.id == "default"))
+        .or_else(|| accounts.first());
+    match primary {
+        Some(p) => UsageSnapshot {
+            accounts: accounts.clone(),
+            status: p.status.clone(),
+            windows: p.windows.clone(),
+            fetched_at: p.fetched_at,
+            note: p.note.clone(),
+            backoff_until: p.backoff_until,
+        },
+        None => UsageSnapshot {
+            status: "absent".into(),
+            ..Default::default()
+        },
+    }
+}
+
 fn start_cli(app: AppHandle) {
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
     *REFRESH_CLI.lock().unwrap() = Some(sender);
@@ -811,44 +898,26 @@ fn start_cli(app: AppHandle) {
                 Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
             }
-            if last_attempt.is_some_and(|last| last.elapsed() < CLI_TTL) {
+            if crate::antigravity_accounts::is_auth_busy() {
                 continue;
             }
+            let forced = FORCE_CLI.swap(false, std::sync::atomic::Ordering::AcqRel);
             let st = app.state::<AppState>();
             let previous = st.antigravity.lock().unwrap().clone();
-            if !previous.windows.is_empty()
-                && now_ms().saturating_sub(previous.fetched_at) < CLI_TTL.as_millis() as u64
-            {
-                continue;
+            if !forced {
+                if last_attempt.is_some_and(|last| last.elapsed() < CLI_TTL) {
+                    continue;
+                }
+                if previous.status == "ok"
+                    && !previous.windows.is_empty()
+                    && now_ms().saturating_sub(previous.fetched_at) < CLI_TTL.as_millis() as u64
+                {
+                    continue;
+                }
             }
             last_attempt = Some(Instant::now());
 
-            let snap = match crate::agy_cli::read_quota() {
-                Ok(windows) => UsageSnapshot {
-                    status: "ok".into(),
-                    windows,
-                    fetched_at: now_ms(),
-                    note: "via Antigravity CLI".into(),
-                    ..Default::default()
-                },
-                Err(error) => UsageSnapshot {
-                    status: if previous.windows.is_empty() {
-                        "error".into()
-                    } else {
-                        "stale".into()
-                    },
-                    note: format!(
-                        "via Antigravity CLI — {error}.{}",
-                        if previous.windows.is_empty() {
-                            ""
-                        } else {
-                            " Last reading kept."
-                        }
-                    ),
-                    ..previous
-                },
-            };
-
+            let snap = poll_cli_accounts(&app, &previous);
             *st.antigravity.lock().unwrap() = snap.clone();
             persist(&snap);
             let _ = app.emit("antigravity", &snap);

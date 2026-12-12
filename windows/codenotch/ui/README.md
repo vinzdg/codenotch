@@ -38,7 +38,12 @@ The UI supports separate anti-aliasing modes configured through Settings:
 ## Antigravity Composite Calculation
 
 The overall Antigravity percentage in `headlineOf` is computed using weighted quotas:
-- 25% Argon
+- 25% Carbon
 - 25% Claude and GPT (5h)
 - 50% Gemini Models (5h)
+
+## Antigravity Multi-Account UI
+
+- `notch.html` expands `agSnap.accounts` via `antigravityCells()` into individual rings (`gemini` for the default account, `gemini@<id>` for additional accounts).
+- `settings.html` renders per-account rows for Antigravity with sign-in, enable/disable, remove (for non-default accounts), and an `Add an Antigravity account` action backed by `antigravity_accounts.rs`.
 

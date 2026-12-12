@@ -681,7 +681,7 @@ let uiLang='en';
 // showing half a translation, so adding one is only ever data.
 const TEXT={
   en:{
-    'Claude and GPT models':'Claude, GPT and Argon models',
+    'Claude and GPT models':'Claude, GPT and Carbon models',
   },
   ko:{
     'Included usage':'포함 사용량',
@@ -697,8 +697,8 @@ const TEXT={
     '5-Hour Limit':'5시간 한도',
     '5-hour Limit':'5시간 한도',
     'Gemini Models':'Gemini 모델',
-    'Claude and GPT models':'Claude, GPT 및 Argon 모델',
-    'Claude, GPT and Argon models':'Claude, GPT 및 Argon 모델',
+    'Claude and GPT models':'Claude, GPT 및 Carbon 모델',
+    'Claude, GPT and Carbon models':'Claude, GPT 및 Carbon 모델',
     'Monthly limit':'월간 한도',
     'Monthly Limit':'월간 한도',
     'Longer window':'장기 사용 기간',
@@ -778,8 +778,8 @@ const TEXT={
     '5-Hour Limit':'Limite de 5 horas',
     '5-hour Limit':'Limite de 5 horas',
     'Gemini Models':'Modelos Gemini',
-    'Claude and GPT models':'Modelos Claude, GPT e Argon',
-    'Claude, GPT and Argon models':'Modelos Claude, GPT e Argon',
+    'Claude and GPT models':'Modelos Claude, GPT e Carbon',
+    'Claude, GPT and Carbon models':'Modelos Claude, GPT e Carbon',
     'Monthly limit':'Limite mensal',
     'Monthly Limit':'Limite mensal',
     'Longer window':'Janela mais longa',
@@ -841,8 +841,8 @@ const TEXT={
     '5-Hour Limit':'Ліміт 5 годин',
     '5-hour Limit':'Ліміт 5 годин',
     'Gemini Models':'Моделі Gemini',
-    'Claude and GPT models':'Моделі Claude, GPT і Argon',
-    'Claude, GPT and Argon models':'Моделі Claude, GPT і Argon',
+    'Claude and GPT models':'Моделі Claude, GPT і Carbon',
+    'Claude, GPT and Carbon models':'Моделі Claude, GPT і Carbon',
     'Monthly limit':'Місячний ліміт',
     'Monthly Limit':'Місячний ліміт',
     'Longer window':'Довше вікно',
@@ -904,8 +904,8 @@ const TEXT={
     '5-Hour Limit':'Límite de 5 horas',
     '5-hour Limit':'Límite de 5 horas',
     'Gemini Models':'Modelos Gemini',
-    'Claude and GPT models':'Modelos Claude, GPT y Argon',
-    'Claude, GPT and Argon models':'Modelos Claude, GPT y Argon',
+    'Claude and GPT models':'Modelos Claude, GPT y Carbon',
+    'Claude, GPT and Carbon models':'Modelos Claude, GPT y Carbon',
     'Monthly limit':'Límite mensual',
     'Monthly Limit':'Límite mensual',
     'Longer window':'Periodo más largo',
@@ -967,8 +967,8 @@ const TEXT={
     '5-Hour Limit':'Лимит на 5 часов',
     '5-hour Limit':'Лимит на 5 часов',
     'Gemini Models':'Модели Gemini',
-    'Claude and GPT models':'Модели Claude, GPT и Argon',
-    'Claude, GPT and Argon models':'Модели Claude, GPT и Argon',
+    'Claude and GPT models':'Модели Claude, GPT и Carbon',
+    'Claude, GPT and Carbon models':'Модели Claude, GPT и Carbon',
     'Monthly limit':'Месячный лимит',
     'Monthly Limit':'Месячный лимит',
     'Longer window':'Более длительный период',
@@ -1014,8 +1014,8 @@ const TEXT={
     '5-Hour Limit':'5 小时限额',
     '5-hour Limit':'5 小时限额',
     'Gemini Models':'Gemini 模型',
-    'Claude and GPT models':'Claude、GPT 与 Argon 模型',
-    'Claude, GPT and Argon models':'Claude、GPT 与 Argon 模型',
+    'Claude and GPT models':'Claude、GPT 与 Carbon 模型',
+    'Claude, GPT and Carbon models':'Claude、GPT 与 Carbon 模型',
     'Monthly limit':'每月限额',
     'Monthly Limit':'每月限额',
     'Longer window':'更长的周期',
@@ -1077,8 +1077,8 @@ const TEXT={
     '5-Hour Limit':'5 小時限額',
     '5-hour Limit':'5 小時限額',
     'Gemini Models':'Gemini 模型',
-    'Claude and GPT models':'Claude、GPT 與 Argon 模型',
-    'Claude, GPT and Argon models':'Claude、GPT 與 Argon 模型',
+    'Claude and GPT models':'Claude、GPT 與 Carbon 模型',
+    'Claude, GPT and Carbon models':'Claude、GPT 與 Carbon 模型',
     'Monthly limit':'每月限額',
     'Monthly Limit':'每月限額',
     'Longer window':'更長的週期',
@@ -1537,6 +1537,17 @@ function accountLine(a){
   const plan=typeof a.plan==='string'&&a.plan?a.plan.charAt(0).toUpperCase()+a.plan.slice(1):'';
   return [a.address||'',plan].filter(Boolean).join(' · ');
 }
+function antigravityCells(){
+  if(agSnap.status==='absent') return [];
+  if(Array.isArray(agSnap.accounts) && agSnap.accounts.length){
+    const several=agSnap.accounts.length>1;
+    return agSnap.accounts.map(a=>({id:a.id==='default'?'gemini':'gemini@'+a.id,base:'gemini',
+      name:a.name==='default'?'Antigravity':a.name,glyph:'Ag',snap:{status:a.status,note:a.note,
+        fetched_at:a.fetched_at,windows:a.windows,backoff_until:a.backoff_until||0},
+      account:several?accountLine(a):''}));
+  }
+  return [{id:'gemini',base:'gemini',name:'Antigravity',glyph:'Ag',snap:agSnap}];
+}
 function providers(){
   const list=claudeCells();
   if(codexSnap.status!=='absent') list.push({id:'codex',base:'codex',name:'Codex',glyph:'Cx',snap:codexSnap});
@@ -1547,7 +1558,7 @@ function providers(){
   if(cursorSnap.status!=='absent') list.push({id:'cursor',base:'cursor',name:'Cursor',glyph:'Cu',snap:cursorSnap});
   if(grokSnap.status!=='absent') list.push({id:'grok',base:'grok',name:'Grok',glyph:'Gk',snap:grokSnap});
   if(copilotSnap.status!=='absent') list.push({id:'copilot',base:'copilot',name:'GitHub Copilot',glyph:'Cp',snap:copilotSnap});
-  if(agSnap.status!=='absent') list.push({id:'gemini',base:'gemini',name:'Antigravity',glyph:'Ag',snap:agSnap});
+  list.push(...antigravityCells());
   if(qoderSnap.status!=='absent') list.push({id:'qoder',base:'qoder',name:'Qoder',glyph:'Q',snap:qoderSnap});
   if(mistralSnap.status!=='absent'&&headlineOf(mistralSnap,'mistral')) list.push({id:'mistral',base:'mistral',name:'Mistral',glyph:'M',snap:mistralSnap});
   if(Array.isArray(notchSlots)&&notchSlots.length){
@@ -1588,18 +1599,18 @@ function headlineOf(snap,id){
   if(id==='commandcode') return byId('monthly');
   if(id==='qoder') return byId('quota');
   if(id==='mistral') return ws[0];
-  const isArgon=w=>(w.id&&w.id.toLowerCase().includes('argon'))||(w.label&&w.label.toLowerCase().includes('argon'));
-  const isClaude5h=w=>!isArgon(w)&&((w.id&&(w.id.toLowerCase().includes('claude')||w.id.toLowerCase().includes('gpt')||w.id.toLowerCase().includes('3p')))||(w.group&&w.group.toLowerCase().includes('claude')))&&laneIs(w,'5h');
+  const isCarbon=w=>(w.id&&w.id.toLowerCase().includes('carbon'))||(w.label&&w.label.toLowerCase().includes('carbon'));
+  const isClaude5h=w=>!isCarbon(w)&&((w.id&&(w.id.toLowerCase().includes('claude')||w.id.toLowerCase().includes('gpt')||w.id.toLowerCase().includes('3p')))||(w.group&&w.group.toLowerCase().includes('claude')))&&laneIs(w,'5h');
   const isGemini5h=w=>((w.id&&w.id.toLowerCase().includes('gemini'))||(w.group&&w.group.toLowerCase().includes('gemini')))&&laneIs(w,'5h');
-  const wArgon=ws.find(isArgon);
+  const wCarbon=ws.find(isCarbon);
   const wClaude=ws.find(isClaude5h);
   const wGemini=ws.find(isGemini5h);
   let totalWeight=0, sum=0;
   const resets=[];
-  if(wArgon && typeof wArgon.used==='number' && Number.isFinite(wArgon.used)){
-    sum+=0.25*Math.min(Math.max(wArgon.used,0),1);
+  if(wCarbon && typeof wCarbon.used==='number' && Number.isFinite(wCarbon.used)){
+    sum+=0.25*Math.min(Math.max(wCarbon.used,0),1);
     totalWeight+=0.25;
-    if(wArgon.resets_at) resets.push(wArgon.resets_at);
+    if(wCarbon.resets_at) resets.push(wCarbon.resets_at);
   }
   if(wClaude && typeof wClaude.used==='number' && Number.isFinite(wClaude.used)){
     sum+=0.25*Math.min(Math.max(wClaude.used,0),1);

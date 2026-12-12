@@ -35,9 +35,22 @@ pub struct ClaudeProfileConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AntigravityProfileConfig {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub address: Option<String>,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
     #[serde(default)]
     pub claude_profiles: Vec<ClaudeProfileConfig>,
+    #[serde(default)]
+    pub antigravity_profiles: Vec<AntigravityProfileConfig>,
     /// off | left | right; an owned child window on the primary Windows taskbar.
     #[serde(default = "default_taskbar_mode")]
     pub taskbar_mode: String,
@@ -402,6 +415,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             claude_profiles: Vec::new(),
+            antigravity_profiles: Vec::new(),
             taskbar_mode: default_taskbar_mode(),
             port: default_port(),
             lang: default_lang(),
