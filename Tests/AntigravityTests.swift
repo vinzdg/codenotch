@@ -2257,3 +2257,180 @@ final class AntigravityOmpUsageTests: XCTestCase {
         XCTAssertEqual(AntigravityBridge.orphanPIDs(in: table), [101])
     }
 }
+
+final class AntigravityUsageCLITests: XCTestCase {
+    func testOfficialCLIJSONEnvelopeIsParsedAndEpochZeroResetIsOmitted() throws {
+        let payload = Data("""
+        {
+          "conversation_id": "",
+          "status": "SUCCESS",
+          "response": "Gemini Models\\tWeekly Limit Remaining\\t16%\\t2026-12-12T21:51:37Z\\n",
+          "usage": {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
+          "command": {
+            "name": "usage",
+            "data": {
+              "groups": [
+                {
+                  "name": "Gemini Models",
+                  "buckets": [
+                    {
+                      "id": "gemini-weekly",
+                      "name": "Weekly Limit Remaining",
+                      "window": "weekly",
+                      "remaining_fraction": 0.1570938,
+                      "reset_time": "2026-12-12T21:51:37Z"
+                    },
+                    {
+                      "id": "gemini-5h",
+                      "name": "Five Hour Limit Remaining",
+                      "window": "5h",
+                      "remaining_fraction": 0.9424364,
+                      "reset_time": "2026-12-12T20:22:24Z"
+                    }
+                  ]
+                },
+                {
+                  "name": "Claude and GPT models",
+                  "buckets": [
+                    {
+                      "id": "3p-weekly",
+                      "name": "Weekly Limit Remaining",
+                      "window": "weekly",
+                      "remaining_fraction": 0.3512676,
+                      "reset_time": "2026-12-17T02:34:52Z"
+                    },
+                    {
+                      "id": "3p-5h",
+                      "name": "Five Hour Limit Remaining",
+                      "window": "5h",
+                      "remaining_fraction": 1,
+                      "reset_time": "1970-01-01T00:00:00Z"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+        """.utf8)
+
+        let windows = try AntigravityUsageCLI.parse(payload)
+        XCTAssertEqual(windows.map(\.id), ["gemini-5h", "gemini-weekly", "3p-5h", "3p-weekly"])
+        XCTAssertEqual(try XCTUnwrap(windows[0].usedFraction), 1 - 0.9424364, accuracy: 1e-6)
+        XCTAssertEqual(windows[0].group, "Gemini Models")
+        XCTAssertEqual(windows[0].label, "5-hour Limit")
+        XCTAssertEqual(windows[0].duration, 5 * 3600)
+        XCTAssertNotNil(windows[0].resetsAt)
+
+        XCTAssertEqual(try XCTUnwrap(windows[1].usedFraction), 1 - 0.1570938, accuracy: 1e-6)
+        XCTAssertEqual(windows[1].label, "Weekly Limit")
+        XCTAssertEqual(windows[1].duration, 7 * 86400)
+
+        XCTAssertEqual(try XCTUnwrap(windows[2].usedFraction), 0, accuracy: 1e-6)
+        XCTAssertNil(windows[2].resetsAt, "1970 epoch placeholder must be treated as no reset time")
+
+        XCTAssertEqual(try XCTUnwrap(windows[3].usedFraction), 1 - 0.3512676, accuracy: 1e-6)
+        XCTAssertNotNil(windows[3].resetsAt)
+    }
+
+    func testOfficialCLIFallsBackToTSVResponseWhenStructuredDataIsAbsent() throws {
+        let payload = Data("""
+        {
+          "status": "SUCCESS",
+          "response": "Gemini Models\\tWeekly Limit Remaining\\t16%\\t2026-12-12T21:51:37Z\\nGemini Models\\tFive Hour Limit Remaining\\t94%\\t2026-12-12T20:22:24Z\\nClaude and GPT models\\tFive Hour Limit Remaining\\t100%\\t1970-01-01T00:00:00Z\\n"
+        }
+        """.utf8)
+
+        let windows = try AntigravityUsageCLI.parse(payload)
+        XCTAssertEqual(windows.map(\.id), ["gemini-5h", "gemini-weekly", "3p-5h"])
+        XCTAssertEqual(try XCTUnwrap(windows[0].usedFraction), 0.06, accuracy: 1e-6)
+        XCTAssertEqual(try XCTUnwrap(windows[1].usedFraction), 0.84, accuracy: 1e-6)
+        XCTAssertEqual(try XCTUnwrap(windows[2].usedFraction), 0.0, accuracy: 1e-6)
+        XCTAssertNil(windows[2].resetsAt)
+    }
+
+    func testOfficialCLIRejectsErrorStatus() {
+        let payload = Data(#"{"status":"ERROR","response":"Not signed in"}"#.utf8)
+        XCTAssertThrowsError(try AntigravityUsageCLI.parse(payload))
+    }
+
+    func testOfficialCLILocateFindsHomebrewBinaryInIsolatedRoot() throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("agy-locate-\(UUID().uuidString)")
+        let home = root.appendingPathComponent("home")
+        let brewBin = root.appendingPathComponent("opt/homebrew/bin")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: brewBin, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let binary = brewBin.appendingPathComponent("agy")
+        try "#!/bin/sh\n".write(to: binary, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
+
+        let located = AntigravityUsageCLI.locate(home: home, root: root, environment: [:])
+        XCTAssertEqual(located?.binary.path, binary.path)
+    }
+
+    func testProviderPrefersOfficialCLIWithCachingWithoutCallingGoogle() async throws {
+        final class State: @unchecked Sendable {
+            private let lock = NSLock()
+            var calls = 0
+            var currentNow = ISO8601DateFormatter().date(from: "2026-12-12T10:00:00Z")!
+            var shouldFail = false
+            func nextCall() throws -> Data {
+                lock.lock(); defer { lock.unlock() }
+                calls += 1
+                if shouldFail { throw UsageProviderError.timedOut }
+                return Data("""
+                {"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+                  {"name":"Gemini Models","buckets":[
+                    {"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.8,"reset_time":"2026-12-12T15:00:00Z"},
+                    {"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.5,"reset_time":"2026-12-17T00:00:00Z"}
+                  ]}
+                ]}}}
+                """.utf8)
+            }
+            func advance(_ seconds: TimeInterval) {
+                lock.lock(); currentNow = currentNow.addingTimeInterval(seconds); lock.unlock()
+            }
+            func now() -> Date { lock.lock(); defer { lock.unlock() }; return currentNow }
+            func setFail(_ value: Bool) { lock.lock(); shouldFail = value; lock.unlock() }
+            func count() -> Int { lock.lock(); defer { lock.unlock() }; return calls }
+        }
+
+        let state = State()
+        let cli = AntigravityUsageCLI(binary: URL(fileURLWithPath: "/opt/homebrew/bin/agy")) {
+            try state.nextCall()
+        }
+        GoogleStub.reset()
+        let provider = AntigravityProvider(
+            session: GoogleStub.session(),
+            cli: cli,
+            cliRefreshInterval: 300,
+            liveCLIRefreshInterval: 120,
+            minManualRefreshInterval: 30,
+            now: { state.now() }
+        )
+
+        let first = try await provider.fetchSnapshot(freshness: .standard)
+        XCTAssertEqual(first.fidelity, .official)
+        XCTAssertEqual(state.count(), 1)
+        XCTAssertEqual(GoogleStub.requestCount, 0)
+
+        state.advance(60)
+        _ = try await provider.fetchSnapshot(freshness: .standard)
+        _ = try await provider.fetchSnapshot(freshness: .live)
+        XCTAssertEqual(state.count(), 1)
+
+        state.advance(70)
+        _ = try await provider.fetchSnapshot(freshness: .live)
+        XCTAssertEqual(state.count(), 2)
+
+        state.advance(35)
+        state.setFail(true)
+        let kept = try await provider.fetchSnapshot(freshness: .fromSource)
+        XCTAssertEqual(state.count(), 3)
+        XCTAssertEqual(kept.fidelity, .official)
+        XCTAssertEqual(GoogleStub.requestCount, 0)
+    }
+}
