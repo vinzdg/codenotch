@@ -37,6 +37,7 @@ enum ProviderGlyph: String, Codable, Equatable {
     case kiro
     case amp
     case apify
+    case venice
     case minimax
     case ollama
     case ollamaLocal = "ollama-local"
@@ -113,7 +114,7 @@ enum ProviderGlyph: String, Codable, Equatable {
         // The "M" fills its box the way Kimi's "K" does, so it takes the same
         // evening-out.
         case .mimo: return 0.95
-        case .devin, .qwen, .gemma, .meta, .deepseek, .mistral, .manual: return 1.0
+        case .devin, .qwen, .gemma, .meta, .deepseek, .mistral, .venice, .manual: return 1.0
         }
     }
 
@@ -156,7 +157,7 @@ enum ProviderGlyph: String, Codable, Equatable {
         // glyph-kimi in the asset catalogue are drawn instead.
         case .glm:    return GlyphOutline.glm
         case .devin, .qwen, .gemma, .meta, .deepseek, .mistral, .lmstudio,
-             .omlx, .qianwenAI, .qoder, .amp, .apify, .llamaCpp, .grokbot, .higgsfield, .krea: return []
+             .omlx, .qianwenAI, .qoder, .amp, .apify, .llamaCpp, .grokbot, .higgsfield, .krea, .venice: return []
         case .grok:   return GlyphOutline.grok
         case .opencode: return GlyphOutline.opencode
         case .commandcode: return GlyphOutline.commandcode
