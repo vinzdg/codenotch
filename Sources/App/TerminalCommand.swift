@@ -31,16 +31,49 @@ enum TerminalCommand {
     /// search — `~/.grok/bin`, say — the bare name in a new Terminal window
     /// was "command not found" though the tool is right there.
     static func resolved(command: String) -> String {
-        var words = command.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
-        guard let index = words.firstIndex(where: { !$0.isEmpty && !$0.contains("=") }),
-              let path = location(of: words[index]) else { return command }
-        words[index] = shellQuoted(path)
-        return words.joined(separator: " ")
+        guard let range = programRange(in: command),
+              let path = location(of: String(command[range])) else { return command }
+        var resolved = command
+        resolved.replaceSubrange(range, with: shellQuoted(path))
+        return resolved
     }
 
     /// The first word of a command that is not an environment assignment.
-    private static func program(in command: String) -> String? {
-        command.split(separator: " ").map(String.init).first(where: { !$0.contains("=") })
+    static func program(in command: String) -> String? {
+        programRange(in: command).map { String(command[$0]) }
+    }
+
+    /// Where that word sits in the command. Words are split the way the shell
+    /// splits them, because a profile path is quoted and may hold a space:
+    /// `CLAUDE_CONFIG_DIR='/Users/a/.claude-my work' claude` split on every
+    /// space gave `work'` as the program. Nil when a quote is left open, as
+    /// the shell would not run that line either.
+    private static func programRange(in command: String) -> Range<String.Index>? {
+        var index = command.startIndex
+        while index < command.endIndex {
+            if command[index] == " " {
+                index = command.index(after: index)
+                continue
+            }
+            let start = index
+            var quote: Character?
+            while index < command.endIndex, quote != nil || command[index] != " " {
+                let character = command[index]
+                if character == "\\", quote != "'" {
+                    // Escaped, a space or quote does not end the word or the quote.
+                    index = command.index(after: index)
+                    guard index < command.endIndex else { return nil }
+                } else if character == quote {
+                    quote = nil
+                } else if quote == nil, character == "'" || character == "\"" {
+                    quote = character
+                }
+                index = command.index(after: index)
+            }
+            guard quote == nil else { return nil }
+            if !command[start..<index].contains("=") { return start..<index }
+        }
+        return nil
     }
 
     /// Where a program is on this Mac: looked up where the usual installers
