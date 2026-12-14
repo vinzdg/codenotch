@@ -1654,10 +1654,12 @@ const installedDot = remote('get_installed_dot', 'set_installed_dot', 'Dot on in
 document.getElementById('sw-installed-dot').addEventListener('click', () => installedDot.toggle());
 document.getElementById('btn-reset-preview').addEventListener('click', async e => {
   const button = e.currentTarget;
+  if(button.disabled) return;
   button.disabled = true;
   try { await invoke('preview_reset_alert'); }
   catch(err) { strip('Preview card failed: ' + errText(err)); }
-  finally { button.disabled = false; }
+  // The card stays up about six seconds; the button rests a moment so it cannot be hammered
+  finally { setTimeout(() => { button.disabled = false; }, 1500); }
 });
 try { window.__TAURI__.event.listen('reset_alert_preview_error', e => strip('Preview card failed: ' + errText(e.payload))); } catch(e) { /* invoke failure uses the strip */ }
 const adaptivePill = remote('get_adaptive_pill', 'set_adaptive_pill', 'Adaptive pill', () => drawSwitch(document.getElementById('sw-adaptive'), adaptivePill));

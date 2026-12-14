@@ -475,6 +475,11 @@ pub fn preview_reset_alert(app: AppHandle) -> Result<(), String> {
     if crate::target_screen(&app).is_none() {
         return Err("No display available for the reset card".into());
     }
+    // One card at a time: a preview while one is up (or still on its way out) is the same preview,
+    // and queueing more would only line up copies of it behind the one on screen
+    if app.state::<AppState>().reset_alerts.state.lock().unwrap().running {
+        return Ok(());
+    }
     let now = crate::now_ms();
     enqueue_unchecked(
         &app,
