@@ -39,6 +39,17 @@ struct Placed {
     visible: bool,
 }
 static PLACED: Mutex<Option<Placed>> = Mutex::new(None);
+/// The renewed provider's ring on the open notch, in physical px along its edge from the notch
+/// window's start, as the notch page measures it: the card's tail points at it instead of the middle.
+static ANCHOR: Mutex<Option<f64>> = Mutex::new(None);
+
+/// Told to the notch page as a card comes and goes: which ring to point at and, after its first
+/// moments, the token to dismiss it with when the pointer opens the hover card instead.
+#[derive(Serialize, Clone)]
+struct Shown {
+    provider: String,
+    token: u64,
+}
 /// Bumped by every move, so a glide still running gives way to the newer one.
 static GLIDE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -169,6 +180,8 @@ fn show_on_main(app: &AppHandle, event: ResetEvent, token: u64) -> Result<(), St
     };
     let vertical = config::edge_is_vertical(&edge);
     let geometry = notch_geometry(app);
+    *ANCHOR.lock().unwrap() = None;
+    let provider = event.provider.clone();
     // The hidden notch window still sits at its old place on its edge, which is not where the user
     // looks once the taskbar strip stands in for it.
     let popup = if visible { None } else { crate::taskbar::popup_beside_strip(app, &event.provider, CARD_W, CARD_H, CARD_SIDE) };
@@ -264,6 +277,9 @@ fn show_on_main(app: &AppHandle, event: ResetEvent, token: u64) -> Result<(), St
         let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
     }
     window.show().map_err(|e| e.to_string())?;
+    if popup.is_none() {
+        let _ = app.emit_to("notch", "reset_card", Some(Shown { provider, token }));
+    }
 
     let sound_on = app.state::<AppState>().cfg.lock().unwrap().reset_notification_sound;
     if sound_on {
@@ -289,11 +305,16 @@ fn notch_spot(
         Some((nx, ny, nw, nh)) => {
             let depth = if crate::notch_folded() { REST_DEPTH } else { PILL_DEPTH };
             let pill = (depth * density).round() as i32;
+            // Open, the tail (the middle of the card's window, reset-alert.html) meets the renewed
+            // provider's own ring; folded, the rings are hidden and it meets the resting pill's middle.
+            let anchor = if crate::notch_folded() { None } else { *ANCHOR.lock().unwrap() };
+            let mid_y = anchor.map_or(ny + nh / 2, |a| ny + a.round() as i32);
+            let mid_x = anchor.map_or(nx + nw / 2, |a| nx + a.round() as i32);
             match edge {
-                "left" => (nx + pill, ny + nh / 2 - height as i32 / 2),
-                "top" => (nx + nw / 2 - width as i32 / 2, ny + pill),
-                "bottom" => (nx + nw / 2 - width as i32 / 2, ny + nh - pill - height as i32),
-                _ => (nx + nw - pill - width as i32, ny + nh / 2 - height as i32 / 2),
+                "left" => (nx + pill, mid_y - height as i32 / 2),
+                "top" => (mid_x - width as i32 / 2, ny + pill),
+                "bottom" => (mid_x - width as i32 / 2, ny + nh - pill - height as i32),
+                _ => (nx + nw - pill - width as i32, mid_y - height as i32 / 2),
             }
         }
         // The notch window could not be measured (very unlikely, since it exists from launch): fall
@@ -314,8 +335,15 @@ fn notch_spot(
     (x.clamp(ax, ax + aw - width as i32), y.clamp(ay, ay + ah - height as i32))
 }
 
-/// The notch folded or opened while a card hangs off it: the card glides to the pill's new depth.
-pub fn notch_folded_changed(app: &AppHandle) {
+/// Where the notch page found the renewed provider's ring (None: not on the notch); the card glides there.
+#[tauri::command]
+pub fn reset_card_anchor(app: AppHandle, along: Option<f64>) {
+    *ANCHOR.lock().unwrap() = along.filter(|a| a.is_finite() && *a >= 0.0);
+    follow_notch(&app);
+}
+
+/// The notch folded or opened, or the ring was found, while a card hangs off it: it glides to match.
+pub fn follow_notch(app: &AppHandle) {
     let Some(window) = app.get_webview_window(LABEL) else { return };
     let target = {
         let placed = PLACED.lock().unwrap();
@@ -422,6 +450,8 @@ fn close(app: &AppHandle) {
                 let _ = window.destroy();
             }
             *PLACED.lock().unwrap() = None;
+            *ANCHOR.lock().unwrap() = None;
+            let _ = app_for_main.emit_to("notch", "reset_card", None::<Shown>);
             let _ = sender.send(());
         })
         .is_ok()

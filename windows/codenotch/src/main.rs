@@ -838,7 +838,7 @@ fn set_hot(app: AppHandle, rects: Vec<[f64; 4]>, expanded: bool, probe: Option<[
     // A reset card beside the notch follows the pill between its open and folded depths
     if let Some(folded) = folded {
         if NOTCH_FOLDED.swap(folded, std::sync::atomic::Ordering::Relaxed) != folded {
-            reset_alert::notch_folded_changed(&app);
+            reset_alert::follow_notch(&app);
         }
     }
     *HOT.lock().unwrap() = rects;
@@ -2364,6 +2364,7 @@ fn main() {
             set_reset_notification_sound,
             reset_alert::preview_reset_alert,
             reset_alert::dismiss_reset_alert,
+            reset_alert::reset_card_anchor,
             get_cursor,
             get_grok,
             get_copilot,

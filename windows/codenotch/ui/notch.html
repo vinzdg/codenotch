@@ -1984,6 +1984,8 @@ function showCard(){
   // Caught while it was leaving: it simply stays, with no second entrance
   const returning=cardLeaving; stopCardMotion();
   card.classList.add('show');renderCard();armWatchdog();refreshClock(); // show first, then render: placeCard needs offsetHeight
+  // The hover card takes over from a reset card past its hold: it goes, the way it came
+  if(resetCard){ const token=resetCard.token; resetCard=null; clearTimeout(resetWake); invoke('dismiss_reset_alert',{token}).catch(()=>{}); }
   if(!returning) wobble(true);
 }
 /* The card's entrance and exit, wobbly like the pill's own birth: one jelly settle when it opens and
@@ -2002,6 +2004,34 @@ const WOBBLE_OUT=[
   {scale:'1 1',opacity:1,offset:0},
   {scale:'1.05 .96',opacity:1,offset:.3},
   {scale:'.5 .3',opacity:0,offset:1}];
+/* The reset card is a window of its own beside the notch. Its tail points at the ring that renewed,
+   measured here, and for its first RESET_HOLD ms it has the notch to itself: the hover card waits.
+   After that, the pointer on a ring opens the hover card there and the reset card goes. */
+const RESET_HOLD=2000;
+let resetCard=null, resetWake=0;
+function reportResetAnchor(){
+  if(!resetCard||CARD_ONLY) return;
+  const cells=[...pill.querySelectorAll('.cell')], id=resetCard.provider;
+  const el=cells.find(c=>c.dataset.p===id)||cells.find(c=>(c.dataset.p||'').split('@')[0]===id);
+  let along=null;
+  if(el){
+    const r=el.getBoundingClientRect(), k=window.devicePixelRatio||1; // rects come back zoomed, as wakeRect's
+    along=((notchEdge==='top'||notchEdge==='bottom')?r.left+r.width/2:r.top+r.height/2)*k;
+  }
+  invoke('reset_card_anchor',{along}).catch(()=>{});
+}
+function resetHolds(){ return !!resetCard&&performance.now()-resetCard.since<RESET_HOLD; }
+// Still on a ring when the hold runs out: the hover card opens without waiting for the pointer to move
+function wakeAfterReset(){
+  clearTimeout(resetWake);
+  if(!resetCard) return;
+  resetWake=setTimeout(()=>{ if(pointerIn&&hoverId&&(!card.classList.contains('show')||cardLeaving)&&!dragging) showCard(); },Math.max(0,RESET_HOLD-(performance.now()-resetCard.since))+20);
+}
+listen('reset_card',e=>{
+  const p=e.payload;
+  resetCard=p&&p.provider?{provider:p.provider,token:p.token,since:performance.now()}:null;
+  if(resetCard){ if(card.classList.contains('show')) hideCard(); reportResetAnchor(); } else clearTimeout(resetWake);
+}).catch(()=>{});
 function stopCardMotion(){ cardLeaving=false; for(const a of cardMotion) a.cancel(); cardMotion=[]; }
 function cardOrigin(){
   const c=card.getBoundingClientRect(), t=tail.getBoundingClientRect();
@@ -2176,7 +2206,7 @@ document.addEventListener('mousemove',e=>{
     clearTimeout(hideTimer);
     const id=cellAt(e.clientX,e.clientY);
     if(id&&id!==hoverId){ hoverId=id; if(card.classList.contains('show')){ glideCard(); renderCard(); armWatchdog(); } }
-    if(!card.classList.contains('show')||cardLeaving) showCard();
+    if(!card.classList.contains('show')||cardLeaving){ if(resetHolds()) wakeAfterReset(); else showCard(); }
   }
   else if(card.classList.contains('show')){ if(hideLogged++<5) jslog(`mousemove left the hot area -> collapse at ${e.clientX},${e.clientY}`); scheduleHide(); }
 });
