@@ -35,6 +35,7 @@ mod opencode;
 mod commandcode;
 mod qoder;
 mod mistral;
+mod workbuddy;
 mod agy_cli;
 mod glyphs;
 mod trayicon;
@@ -89,6 +90,8 @@ pub struct AppState {
     pub qoder: Mutex<usage::UsageSnapshot>,
     /// Mistral AI / Mistral Vibe monthly budget snapshot.
     pub mistral: Mutex<usage::UsageSnapshot>,
+    /// WorkBuddy session snapshot, read from ~/.workbuddy/workbuddy.db's session_usage table.
+    pub workbuddy: Mutex<usage::UsageSnapshot>,
     /// Provider glyph cache, collected at launch and again on a tray refresh
     pub glyphs: Mutex<std::collections::HashMap<String, glyphs::Glyph>>,
     /// Working state of the non-Claude providers (Cursor reports it; Codex and Antigravity are inferred from recent writes)
@@ -621,6 +624,7 @@ pub(crate) fn refresh_provider(_app: &AppHandle, provider: &str) -> bool {
         "commandcode" => commandcode::request_refresh(),
         "qoder" => qoder::request_refresh(),
         "mistral" => mistral::request_refresh(),
+        "workbuddy" => workbuddy::request_refresh(),
         _ => return false,
     }
     true
@@ -673,6 +677,11 @@ fn get_qoder(state: tauri::State<AppState>) -> usage::UsageSnapshot {
 #[tauri::command]
 fn get_mistral(state: tauri::State<AppState>) -> usage::UsageSnapshot {
     state.mistral.lock().unwrap().clone()
+}
+
+#[tauri::command]
+fn get_workbuddy(state: tauri::State<AppState>) -> usage::UsageSnapshot {
+    state.workbuddy.lock().unwrap().clone()
 }
 
 #[tauri::command]
@@ -746,6 +755,8 @@ pub(crate) fn provider_page(provider: &str) -> Option<(&'static str, &'static st
         // The account page the SDK README documents (usage/plan and token minting live here)
         "qoder" => ("https://qoder.com/account/integrations", "qoder.com"),
         "mistral" => ("https://console.mistral.ai/billing", "console.mistral.ai"),
+        // WorkBuddy's own site; the usage it meters is local to the app, not a web dashboard
+        "workbuddy" => ("https://www.workbuddy.cn", "workbuddy.cn"),
         _ => return None,
     })
 }
@@ -1320,6 +1331,9 @@ fn ring_window<'a>(
         "qoder" => by_id("quota"),
         // Sorted descending by usage percentage in mistral::parse_budgets so windows[0] leads.
         "mistral" => windows.first(),
+        // WorkBuddy's ring is the context window its session is filling; the credit row has no
+        // denominator, so it must not fall through to Antigravity's lane picker and be ringed
+        "workbuddy" => by_id("context").or_else(|| windows.iter().find(|w| w.metered())),
         _ => antigravity_lane(windows, antigravity_limit, antigravity_model),
     }
 }
@@ -1382,6 +1396,7 @@ pub(crate) fn snapshot_of(app: &AppHandle, id: &str) -> usage::UsageSnapshot {
         "commandcode" => st.commandcode.lock().unwrap().clone(),
         "qoder" => st.qoder.lock().unwrap().clone(),
         "mistral" => st.mistral.lock().unwrap().clone(),
+        "workbuddy" => st.workbuddy.lock().unwrap().clone(),
         _ => st.usage.lock().unwrap().clone(),
     }
 }
@@ -2040,12 +2055,13 @@ pub fn provider_label(id: &str) -> &'static str {
         "deepseek" => "DeepSeek Harness",
         "qoder" => "Qoder",
         "mistral" => "Mistral",
+        "workbuddy" => "WorkBuddy",
         _ => "Claude",
     }
 }
 
 /// Every provider the tray menu can offer, in the order the notch shows them.
-pub const TRAY_PROVIDER_IDS: [&str; 12] = ["claude", "codex", "glm", "opencode", "commandcode", "cursor", "grok", "copilot", "gemini", "deepseek", "qoder", "mistral"];
+pub const TRAY_PROVIDER_IDS: [&str; 13] = ["claude", "codex", "glm", "opencode", "commandcode", "cursor", "grok", "copilot", "gemini", "deepseek", "qoder", "mistral", "workbuddy"];
 
 /// Keeps the tray menu current. macOS rebuilds its menu as it opens; Tauri has no such hook, so it
 /// is rebuilt whenever a reading changes, and once a minute besides — otherwise "Resets in 12 min"
@@ -2264,6 +2280,7 @@ fn main() {
             commandcode: Mutex::new(commandcode::load_persisted()),
             qoder: Mutex::new(qoder::load_persisted()),
             mistral: Mutex::new(mistral::load_persisted()),
+            workbuddy: Mutex::new(workbuddy::load_persisted()),
             glyphs: Mutex::new(Default::default()),
             activity: Mutex::new(Vec::new()),
         })
@@ -2307,6 +2324,7 @@ fn main() {
             get_commandcode,
             get_qoder,
             get_mistral,
+            get_workbuddy,
             get_glyphs,
             get_activity,
             open_data_dir,
@@ -2420,6 +2438,7 @@ fn main() {
             commandcode::start(handle.clone());
             qoder::start(handle.clone());
             mistral::start(handle.clone());
+            workbuddy::start(handle.clone());
             activity::start(handle.clone());
             reset_watch::start(handle.clone());
             // Collecting glyphs may read icon resources out of a few executables; do it off the main thread and push when done
