@@ -366,6 +366,28 @@ final class ClaudeProfileTests: XCTestCase {
         XCTAssertEqual(ClaudeOAuthProvider.planName(profile.organizationPlan()), "Enterprise")
     }
 
+    func testThePlansDisplayNameWinsOverTheOrganizationType() throws {
+        let home = try accountHome(address: "one@example.com")
+        let json = #"{"oauthAccount":{"emailAddress":"one@example.com","organizationUuid":"org-one","organizationType":"claude_max","planDisplayName":"Ultra"}}"#
+        try Data(json.utf8).write(to: home.appendingPathComponent(".claude.json"))
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_800_000_600)],
+                                              ofItemAtPath: home.appendingPathComponent(".claude.json").path)
+
+        let profile = ClaudeProfile.default(home: home)
+        XCTAssertEqual(profile.organizationPlan(), "Ultra")
+        XCTAssertEqual(ClaudeOAuthProvider.planName(profile.organizationPlan()), "Ultra")
+    }
+
+    func testAnEmptyDisplayNameFallsBackToTheOrganizationType() throws {
+        let home = try accountHome(address: "one@example.com")
+        let json = #"{"oauthAccount":{"emailAddress":"one@example.com","organizationUuid":"org-one","organizationType":"claude_max","planDisplayName":" "}}"#
+        try Data(json.utf8).write(to: home.appendingPathComponent(".claude.json"))
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_800_000_700)],
+                                              ofItemAtPath: home.appendingPathComponent(".claude.json").path)
+
+        XCTAssertEqual(ClaudeProfile.default(home: home).organizationPlan(), "max")
+    }
+
     /// An older record names no organization type, and then there is simply
     /// nothing to say — not a guess.
     func testNoOrganizationTypeMeansNoPlan() throws {

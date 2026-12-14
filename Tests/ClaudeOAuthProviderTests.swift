@@ -355,6 +355,26 @@ final class ClaudeOAuthProviderTests: XCTestCase {
         XCTAssertEqual(StubEndpoint.requestCount, 0, "a weekly-only answer still fell back to the endpoint")
     }
 
+    func testACLIAnswerWithoutAPlanTakesTheProfilesPlanName() async throws {
+        let source = CredentialSource(readable: true)
+        let provider = makeProvider(source: source, cli: Self.cli(answering: Self.cliUsage),
+                                    profile: try Self.profile(planDisplayName: "Ultra"))
+
+        let snapshot = try await provider.fetchSnapshot()
+
+        XCTAssertEqual(snapshot.plan, "Ultra")
+    }
+
+    func testTheEndpointReadingTakesTheProfilesPlanNameOverTheCredentials() async throws {
+        StubEndpoint.reset([.init(status: 200, body: Self.usagePayload)])
+        let source = CredentialSource(readable: true)
+        let provider = makeProvider(source: source, profile: try Self.profile(planDisplayName: "Ultra"))
+
+        let snapshot = try await provider.fetchSnapshot()
+
+        XCTAssertEqual(snapshot.plan, "Ultra")
+    }
+
     /// A CLI that cannot answer is a reason to ask the endpoint, never a reason
     /// to fail the refresh — otherwise installing Claude Code and signing out
     /// of it would take the ring down on a machine whose token is fine.
@@ -867,6 +887,16 @@ final class ClaudeOAuthProviderTests: XCTestCase {
             .replacingOccurrences(of: "PM", with: "pm")
     }
 
+    private static func profile(planDisplayName: String) throws -> ClaudeProfile {
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ClaudeOAuthProviderTests.\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: home.appendingPathComponent(".claude"),
+                                                withIntermediateDirectories: true)
+        let json = #"{"oauthAccount":{"emailAddress":"one@example.com","organizationType":"claude_max","planDisplayName":"\#(planDisplayName)"}}"#
+        try Data(json.utf8).write(to: home.appendingPathComponent(".claude.json"))
+        return .default(home: home)
+    }
+
     private static func cli(answering text: String) -> ClaudeUsageCLI {
         cli { text }
     }
@@ -1015,16 +1045,20 @@ private final class StubEndpoint: URLProtocol {
 /// and a prompt nobody answers hangs the whole suite — which is exactly what it
 /// did, on `providerSummaries`.
 final class ClaudeAccountSourceTests: XCTestCase {
-    private func provider(_ load: @escaping @Sendable () throws -> ClaudeCredentials)
+    private func provider(home: URL? = nil,
+                          _ load: @escaping @Sendable () throws -> ClaudeCredentials)
         -> ClaudeOAuthProvider {
         let name = "ClaudeAccountSourceTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
         defaults.removePersistentDomain(forName: name)
+        let home = home ?? FileManager.default.temporaryDirectory
+            .appendingPathComponent(name, isDirectory: true)
         // `cli: nil` as well as the injected source: `account()` answers from
         // Claude Code's own config where it can find it, so without this the
         // answer would come from whatever the developer has installed rather
         // than from the credential this test handed it.
-        return ClaudeOAuthProvider(archive: UsageArchive(defaults: defaults),
+        return ClaudeOAuthProvider(profile: .default(home: home),
+                                   archive: UsageArchive(defaults: defaults),
                                    loadCredentials: load,
                                    cli: nil)
     }
@@ -1039,6 +1073,22 @@ final class ClaudeAccountSourceTests: XCTestCase {
 
         XCTAssertEqual(reads, 1, "the keychain must not be consulted behind our back")
         XCTAssertEqual(account?.plan, "team")
+    }
+
+    func testTheProfilesPlanNameWinsOverTheCredentials() throws {
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ClaudeAccountSourceTests.\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: home.appendingPathComponent(".claude"),
+                                                withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: home) }
+        let json = #"{"oauthAccount":{"emailAddress":"one@example.com","organizationType":"claude_max","planDisplayName":"Ultra"}}"#
+        try Data(json.utf8).write(to: home.appendingPathComponent(".claude.json"))
+
+        let account = provider(home: home) {
+            ClaudeCredentials(accessToken: "t", expiresAt: .distantFuture, subscriptionType: "max")
+        }.account()
+
+        XCTAssertEqual(account?.plan, "Ultra")
     }
 
     /// A source that has nothing is no account, and no crash.

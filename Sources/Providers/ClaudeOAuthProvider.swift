@@ -271,7 +271,8 @@ actor ClaudeOAuthProvider: UsageProvider {
         // with the same figure. Named profiles read their own token instead.
         if Self.cliEstimateApplies(slug: profile.slug, loginCount: Self.loginCount),
            let windows = await cliWindows(reusableFor: cliAllowance) {
-            return snapshot(windows: windows, plan: lastCLIPlan, resetCredits: resets)
+            return snapshot(windows: windows, plan: lastCLIPlan ?? profile.organizationPlan(),
+                            resetCredits: resets)
         }
         do {
             var result = try await fetchFromKeychain(reusableFor: endpointAllowance)
@@ -543,7 +544,8 @@ actor ClaudeOAuthProvider: UsageProvider {
                 L10n.t("Claude answered, but listed no usage limits for this account. Some Enterprise and team plans don't report them.")
             )
         }
-        let result = snapshot(windows: windows, plan: credentials?.subscriptionType,
+        let result = snapshot(windows: windows,
+                              plan: profile.organizationPlan() ?? credentials?.subscriptionType,
                               resetCredits: payload.cedarEmber?.credits(at: Date()))
         lastEndpoint = (result, Date(), token)
         return result
@@ -636,15 +638,11 @@ actor ClaudeOAuthProvider: UsageProvider {
         // the CLI can answer, the readings never touch the token, and opening
         // Settings to see whose account a ring is for would have been the one
         // thing that did — the exact interruption this provider now avoids.
-        //
-        // The trade is the plan name for the address, and the address is the
-        // more useful half: it says *which* account, which is the only question
-        // two Claude rings ever raise, and the token could never answer it.
         if cli != nil {
             guard let address = profile.signedInAddress() else { return nil }
             return ProviderAccount(
                 label: address,
-                plan: nil,   // Claude Code's own config does not name the plan
+                plan: profile.organizationPlan(),
                 source: profile.sourceName,
                 manageURL: manageURL
             )
@@ -660,7 +658,7 @@ actor ClaudeOAuthProvider: UsageProvider {
         guard let credentials = try? loadCredentials() else { return nil }
         return ProviderAccount(
             label: profile.signedInAddress(),
-            plan: credentials.subscriptionType,
+            plan: profile.organizationPlan() ?? credentials.subscriptionType,
             source: profile.sourceName,
             manageURL: manageURL
         )
