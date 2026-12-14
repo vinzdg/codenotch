@@ -334,7 +334,25 @@ fn word_dismiss(lang: &str) -> &'static str {
     }
 }
 
+/// How long reset-alert.html's exit (`body.leaving`) takes, with a frame to spare.
+const LEAVE_FOR: Duration = Duration::from_millis(290);
+
 fn close(app: &AppHandle) {
+    // The card squashes away first, so it leaves the way it came in instead of vanishing
+    let app_for_leave = app.clone();
+    let (left_sender, left_receiver) = mpsc::sync_channel(1);
+    if app
+        .run_on_main_thread(move || {
+            let shown = app_for_leave
+                .get_webview_window(LABEL)
+                .is_some_and(|w| w.eval("document.body.classList.add('leaving')").is_ok());
+            let _ = left_sender.send(shown);
+        })
+        .is_ok()
+        && left_receiver.recv_timeout(Duration::from_secs(15)) == Ok(true)
+    {
+        std::thread::sleep(LEAVE_FOR);
+    }
     let app_for_main = app.clone();
     let (sender, receiver) = mpsc::sync_channel(1);
     if app

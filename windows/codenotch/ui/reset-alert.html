@@ -45,7 +45,24 @@
   .dot{width:8px;height:8px;flex:none;border-radius:50%;background:var(--ample)}
   #next{font-size:11px;color:var(--muted);margin:8px 0 0 16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #next:empty{display:none}
-  @media (prefers-reduced-motion: no-preference){#card{animation:appear .18s ease-out both}@keyframes appear{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}}
+  /* Wobbly, as the notch's pill is born and its hover card opens: a jelly settle out of the tail on
+     arrival, a squash away (body.leaving, set by Rust before it closes the window) on the way out */
+  body[data-edge="right"] #card{transform-origin:100% 64px}
+  body[data-edge="left"] #card{transform-origin:0 64px}
+  body[data-edge="top"] #card{transform-origin:50% 0}
+  body[data-edge="bottom"] #card{transform-origin:50% 100%}
+  body[data-attached="false"] #card{transform-origin:50% 50%}
+  @media (prefers-reduced-motion: no-preference){
+    #card{animation:wobble-in .56s ease-out both}
+    #tail{animation:tail-in .56s both}
+    body.leaving #card{animation:wobble-out .26s ease-in both}
+    body.leaving #tail{animation:tail-out .26s both}
+    @keyframes wobble-in{0%{opacity:0;scale:.55 .35}38%{opacity:1;scale:1.07 .95}60%{scale:.97 1.03}80%{scale:1.015 .99}100%{opacity:1;scale:1 1}}
+    @keyframes wobble-out{0%{opacity:1;scale:1 1}30%{opacity:1;scale:1.05 .96}100%{opacity:0;scale:.5 .3}}
+    @keyframes tail-in{0%,15%{opacity:0}40%,100%{opacity:1}}
+    @keyframes tail-out{0%{opacity:1}45%,100%{opacity:0}}
+  }
+  @media (prefers-reduced-motion: reduce){body.leaving #card,body.leaving #tail{opacity:0}}
 </style>
 </head>
 <body data-edge="right" data-attached="false">

@@ -1979,7 +1979,46 @@ function followGlide(){ if(!card.classList.contains('gliding')) return; reportHo
 function endGlide(){ clearTimeout(glideEnd); card.classList.remove('gliding'); tail.classList.remove('gliding'); reportHot(); }
 card.addEventListener('transitionend',e=>{ if(e.target===card&&(e.propertyName==='top'||e.propertyName==='left')) endGlide(); });
 let hideTimer=null;
-function showCard(){clearTimeout(hideTimer);clearTimeout(glideEnd);card.classList.remove('gliding');tail.classList.remove('gliding');card.classList.add('show');renderCard();armWatchdog();refreshClock();} // show first, then render: placeCard needs offsetHeight
+function showCard(){
+  clearTimeout(hideTimer);clearTimeout(glideEnd);card.classList.remove('gliding');tail.classList.remove('gliding');
+  // Caught while it was leaving: it simply stays, with no second entrance
+  const returning=cardLeaving; stopCardMotion();
+  card.classList.add('show');renderCard();armWatchdog();refreshClock(); // show first, then render: placeCard needs offsetHeight
+  if(!returning) wobble(true);
+}
+/* The card's entrance and exit, wobbly like the pill's own birth: one jelly settle when it opens and
+   one squash away when it closes. Moving between rings only glides the open card, so the wobble is
+   paid once per opening and shared by every reading looked at while it stays open. Played on the
+   `scale` property, which leaves the `transform` placeCard sets alone, from the point where the tail
+   meets the card, so it grows out of the ring it belongs to. */
+let cardLeaving=false, cardMotion=[];
+const WOBBLE_IN=[
+  {scale:'.55 .35',opacity:0,offset:0},
+  {scale:'1.07 .95',opacity:1,offset:.38},
+  {scale:'.97 1.03',offset:.6},
+  {scale:'1.015 .99',offset:.8},
+  {scale:'1 1',opacity:1,offset:1}];
+const WOBBLE_OUT=[
+  {scale:'1 1',opacity:1,offset:0},
+  {scale:'1.05 .96',opacity:1,offset:.3},
+  {scale:'.5 .3',opacity:0,offset:1}];
+function stopCardMotion(){ cardLeaving=false; for(const a of cardMotion) a.cancel(); cardMotion=[]; }
+function cardOrigin(){
+  const c=card.getBoundingClientRect(), t=tail.getBoundingClientRect();
+  if(!c.width||!t.width) return 'center';
+  const x=Math.round(t.left+t.width/2-c.left), y=Math.round(t.top+t.height/2-c.top);
+  if(notchEdge==='top') return x+'px 0';
+  if(notchEdge==='bottom') return x+'px 100%';
+  return (notchEdge==='left'?'0 ':'100% ')+y+'px';
+}
+function wobble(entering){
+  if(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
+  card.style.transformOrigin=cardOrigin();
+  const a=card.animate(entering?WOBBLE_IN:WOBBLE_OUT,entering?{duration:560,easing:'ease-out'}:{duration:260,easing:'ease-in'});
+  const t=tail.animate(entering?[{opacity:0},{opacity:0,offset:.15},{opacity:1,offset:.4},{opacity:1}]:[{opacity:1},{opacity:0,offset:.45},{opacity:0}],{duration:entering?560:260});
+  cardMotion=[a,t];
+  return a;
+}
 // Nothing is broadcast when the Windows clock format changes, so ask again each time the card opens
 function refreshClock(){
   invoke('get_state').then(s=>{
@@ -1988,7 +2027,22 @@ function refreshClock(){
     if(card.classList.contains('show')) renderCard();
   }).catch(()=>{});
 }
-function hideCard(){if(CARD_ONLY) return;card.classList.remove('show');reportHot();}
+// `now` drops it at once, for a carry that is about to take the pill away
+function hideCard(now){
+  if(CARD_ONLY) return;
+  if(!card.classList.contains('show')){ stopCardMotion(); return; }
+  if(now!==true){
+    if(cardLeaving) return;
+    stopCardMotion();
+    const a=wobble(false);
+    if(a){
+      cardLeaving=true;
+      a.finished.then(()=>{ if(!cardLeaving) return; stopCardMotion(); card.classList.remove('show'); reportHot(); },()=>{});
+      return;
+    }
+  }
+  stopCardMotion(); card.classList.remove('show'); reportHot();
+}
 function scheduleHide(){clearTimeout(hideTimer);hideTimer=setTimeout(hideCard,250);}
 // ===== Diagnostics + geometry =====
 function jslog(m){invoke('log_js',{msg:String(m)}).catch(()=>{});}
@@ -2122,7 +2176,7 @@ document.addEventListener('mousemove',e=>{
     clearTimeout(hideTimer);
     const id=cellAt(e.clientX,e.clientY);
     if(id&&id!==hoverId){ hoverId=id; if(card.classList.contains('show')){ glideCard(); renderCard(); armWatchdog(); } }
-    if(!card.classList.contains('show')) showCard();
+    if(!card.classList.contains('show')||cardLeaving) showCard();
   }
   else if(card.classList.contains('show')){ if(hideLogged++<5) jslog(`mousemove left the hot area -> collapse at ${e.clientX},${e.clientY}`); scheduleHide(); }
 });
@@ -2176,7 +2230,7 @@ pill.addEventListener('mousedown',e=>{ if(e.button!==0||folded)return; press={x:
 document.addEventListener('mousemove',e=>{
   if(!press||dragging||!press.alt)return;
   if(Math.abs(e.clientY-press.y)>4||Math.abs(e.clientX-press.x)>4){
-    dragging=true; clearTimeout(hideTimer); hideCard();
+    dragging=true; clearTimeout(hideTimer); hideCard(true);
     const handle=beginHandleCarry(false);
     invoke('begin_carry',{shape:{...carryShape(),handle}}).catch(err=>{notice('begin_carry failed: '+err);dragging=false;endHandleCarry();});
   }
@@ -2476,7 +2530,7 @@ function endHandleCarry(){
 grip.parentElement.addEventListener('mousedown',e=>{
   if(e.button!==0||hovered!=='grip'||!near(gripAt,e.clientX,e.clientY)||dragging) return;
   e.stopPropagation(); e.preventDefault();
-  dragging=true; clearTimeout(hideTimer); hideCard();
+  dragging=true; clearTimeout(hideTimer); hideCard(true);
   document.body.style.cursor='grabbing';
   const handle=beginHandleCarry(true);
   invoke('begin_carry',{shape:{...carryShape(),handle}}).catch(err=>{ notice('begin_carry failed: '+err); dragging=false; endHandleCarry(); });
