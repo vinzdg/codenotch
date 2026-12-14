@@ -464,7 +464,9 @@ private struct PaceMarker: View {
     /// `LimitWindow.paceMarkerFraction`.
     let position: Double
     let trackWidth: CGFloat
-    private var width: CGFloat { Design.px(2) }
+    @Environment(\.displayScale) private var displayScale
+    /// The width `PaceTick` draws, so the tick is centred on its own size.
+    private var width: CGFloat { Design.devicePixels(Design.px(2), scale: displayScale) }
 
     var body: some View {
         // Whole points, so it overhangs the bar evenly above and below: 2pt
