@@ -234,6 +234,13 @@ final class Preferences: ObservableObject {
         didSet { defaults.set(antigravityHeadlineModel.rawValue, forKey: Keys.antigravityHeadlineModel) }
     }
 
+    /// Whether the Antigravity hover card also lists the model group the
+    /// reader did not choose. Someone who only uses Gemini has no use for an
+    /// untouched Claude and GPT allowance taking half the card.
+    @Published var showAntigravityOtherModels: Bool {
+        didSet { defaults.set(showAntigravityOtherModels, forKey: Keys.showAntigravityOtherModels) }
+    }
+
     /// Where along that edge the notch sits, nudged from the centred default
     /// by ⌥-dragging the pill. One value per edge — moving it on the right
     /// should not silently relocate it on the top too — so this is read and
@@ -880,6 +887,7 @@ final class Preferences: ObservableObject {
         static let fullestLimitHeadline = "fullestLimitHeadline"
         static let antigravityHeadlineLimit = "antigravityHeadlineLimit"
         static let antigravityHeadlineModel = "antigravityHeadlineModel"
+        static let showAntigravityOtherModels = "showAntigravityOtherModels"
         static let deepSeekPricingEnabled = "deepSeekPricingEnabled"
         static let deepSeekPricingSchedule = "deepSeekPricingSchedule"
         static let deepSeekSource = "deepSeekSource"
@@ -997,6 +1005,14 @@ final class Preferences: ObservableObject {
               let model = AntigravityHeadlineModel(rawValue: value)
         else { return .gemini }
         return model
+    }
+
+    /// Read off the main actor for the same reason as
+    /// `storedShowCodexExtraLimits`. Absent means on, the card as it was.
+    nonisolated static func storedShowAntigravityOtherModels(
+        defaults: UserDefaults = .standard
+    ) -> Bool {
+        defaults.object(forKey: Keys.showAntigravityOtherModels) as? Bool ?? true
     }
 
     /// Whether extra Codex windows (Spark, code review) are shown, read off
@@ -1321,6 +1337,7 @@ final class Preferences: ObservableObject {
             .flatMap(AntigravityHeadlineLimit.init(rawValue:)) ?? .automatic
         self.antigravityHeadlineModel = defaults.string(forKey: Keys.antigravityHeadlineModel)
             .flatMap(AntigravityHeadlineModel.init(rawValue:)) ?? .gemini
+        self.showAntigravityOtherModels = Self.storedShowAntigravityOtherModels(defaults: defaults)
         // Follow the Mac unless the user explicitly chooses a Codenotch colour.
         // Off by default: an extra arc in a 44pt circle is a change to how
         // every reading looks, and nobody asked for it on their behalf.

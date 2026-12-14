@@ -386,8 +386,20 @@ actor AntigravityProvider: UsageProvider {
     ) -> (windows: [LimitWindow], headlineID: String, weeklyID: String?) {
         let preferred = Preferences.storedAntigravityHeadlineModel()
         let reported = windows.contains { $0.id.hasPrefix(preferred.rawValue) }
-        let shown = reported ? windows : windows + [Self.unavailableWindow(for: preferred)]
+        let all = reported ? windows : windows + [Self.unavailableWindow(for: preferred)]
+        let shown = Self.visibleWindows(all, family: preferred,
+                                        showOthers: Preferences.storedShowAntigravityOtherModels())
         return (shown, resolveHeadlineID(for: shown), resolveWeeklyID(for: shown))
+    }
+
+    /// The windows the card lists: every family, or only the chosen one and
+    /// its unavailable reading. The ring reads the chosen family either way,
+    /// so hiding the others changes the card and nothing else.
+    nonisolated static func visibleWindows(_ windows: [LimitWindow],
+                                           family: AntigravityHeadlineModel,
+                                           showOthers: Bool) -> [LimitWindow] {
+        guard !showOthers else { return windows }
+        return windows.filter { $0.id.hasPrefix(family.rawValue) || $0.id == unavailableWindowID }
     }
 
     /// Ask Antigravity's language server, if it is running.

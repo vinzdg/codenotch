@@ -2348,6 +2348,12 @@ private struct AccountRow: View {
                 .onChange(of: preferences.antigravityHeadlineModel) { _ in
                     refresh(provider.id)
                 }
+
+                Toggle(L10n.t("Show the other models"), isOn: $preferences.showAntigravityOtherModels)
+                    .help(L10n.t("Off lists only the model data chosen above in the hover card."))
+                    .onChange(of: preferences.showAntigravityOtherModels) { _ in
+                        refresh(provider.id)
+                    }
             }
 
             // Google publishes no limit for a bare API key, so the ring fills
