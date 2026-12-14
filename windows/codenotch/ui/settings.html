@@ -107,6 +107,13 @@
   .acct.avail .acct-detail::before{left:-21px;top:calc(50% - 3px)}
   /* No status line under it: the dot sits on the icon's lower corner instead */
   .acct.avail .acct-line:only-child::before{left:25px;top:26px}
+  /* An account's own rows (more accounts, Add…) stay in one block with it: no rule between them,
+     indented, and a thin branch from the row above says whose they are */
+  .group > .acct.nested{border-top:0;padding-left:34px}
+  .acct.nested{position:relative}
+  .acct.nested::before{content:"";position:absolute;left:19px;top:0;bottom:0;border-left:1px solid var(--text2);opacity:.4}
+  .acct.nested.last::before{bottom:auto;height:21px}
+  .acct.nested::after{content:"";position:absolute;left:19px;top:21px;width:10px;border-top:1px solid var(--text2);opacity:.4}
   .acct-detail{margin:4px 0 0 26px;font-size:12px;color:var(--text2)}
   .acct-sub{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:8px 0 0 26px;font-size:13px}
   .acct-end{display:flex;align-items:center;gap:10px;flex:none}
@@ -130,6 +137,8 @@
   .seg button:disabled{opacity:.45}
   .btn{border:0;background:var(--btn);font-size:13px;padding:5px 12px;border-radius:6px;flex:none}
   .btn:hover{background:var(--btn-hover)}
+  .btn.danger{background:#c42b1c;color:#fff}
+  .btn.danger:hover{background:#b0261a}
   /* As wide as the Colour transition control above (--slider-w is measured from it), so they line up */
   .item.slider > .value{margin-left:auto;flex:none;min-width:4ch;text-align:right;font-variant-numeric:tabular-nums}
   .item.slider > input.range{-webkit-appearance:none;appearance:none;flex:1 1 160px;min-width:0;max-width:var(--slider-w,180px);width:100%;height:16px;margin:0;background:transparent}
@@ -1335,6 +1344,21 @@ const AVAILABLE_COPY = {
   uk:'Знайдено на цьому ПК: увімкніть, щоб з’явилося кільце',
   es:'Detectado en este PC: actívalo para darle un anillo'
 };
+const ACCOUNT_ROW_KEYS = ['Remove', 'Delete?', 'Removes this account from Codenotch and deletes its Claude Code folder, sign-in included.',
+  'Add an Antigravity account', 'Each account signs in with Antigravity CLI and gets its own ring. Switching one off stops reading it and keeps its sign-in.'];
+const ACCOUNT_ROW_COPY = {
+  'pt-BR':['Remover','Excluir?','Remove esta conta do Codenotch e apaga a pasta dela do Claude Code, incluindo o login.','Adicionar uma conta Antigravity','Cada conta entra pelo Antigravity CLI e ganha seu próprio anel. Desligar uma para de lê-la e mantém o login.'],
+  ru:['Удалить','Удалить?','Убирает аккаунт из Codenotch и удаляет его папку Claude Code вместе со входом.','Добавить аккаунт Antigravity','Каждый аккаунт входит через Antigravity CLI и получает своё кольцо. Выключенный аккаунт не читается, но вход сохраняется.'],
+  zh:['移除','删除？','从 Codenotch 移除此账号，并删除其 Claude Code 文件夹（包括登录信息）。','添加 Antigravity 账号','每个账号通过 Antigravity CLI 登录，并拥有自己的圆环。关闭某个账号会停止读取，但保留其登录。'],
+  'zh-Hant':['移除','刪除？','從 Codenotch 移除此帳號，並刪除其 Claude Code 資料夾（包括登入資訊）。','新增 Antigravity 帳號','每個帳號透過 Antigravity CLI 登入，並有自己的圓環。關閉某個帳號會停止讀取，但保留其登入。'],
+  ja:['削除','削除しますか？','このアカウントを Codenotch から外し、サインインを含む Claude Code のフォルダを削除します。','Antigravity アカウントを追加','各アカウントは Antigravity CLI でサインインし、それぞれのリングを持ちます。オフにすると読み取りを止め、サインインは保持します。'],
+  ko:['제거','삭제할까요?','이 계정을 Codenotch에서 빼고 로그인 정보를 포함한 Claude Code 폴더를 삭제해요.','Antigravity 계정 추가','각 계정은 Antigravity CLI로 로그인하며 링도 따로 표시돼요. 끄면 읽지 않지만 로그인은 유지돼요.'],
+  uk:['Вилучити','Видалити?','Прибирає акаунт із Codenotch і видаляє його теку Claude Code разом із входом.','Додати акаунт Antigravity','Кожен акаунт входить через Antigravity CLI й отримує власне кільце. Вимкнений акаунт не читається, але вхід зберігається.'],
+  es:['Quitar','¿Eliminar?','Quita esta cuenta de Codenotch y borra su carpeta de Claude Code, sesión incluida.','Añadir una cuenta de Antigravity','Cada cuenta inicia sesión con Antigravity CLI y tiene su propio anillo. Al desactivar una se deja de leer y se conserva su sesión.']
+};
+for(const [lang, values] of Object.entries(ACCOUNT_ROW_COPY)){
+  ACCOUNT_ROW_KEYS.forEach((key, index) => { STATIC_TEXT[lang][key] = values[index]; });
+}
 for(const [lang, value] of Object.entries(AVAILABLE_COPY)) STATIC_TEXT[lang]['Found on this PC: switch it on to give it a ring'] = value;
 for(const [lang, values] of Object.entries(AA_COPY)){
   AA_KEYS.forEach((key, index) => { STATIC_TEXT[lang][key] = values[index]; });
@@ -1677,12 +1701,42 @@ function claudeBlock(a, isOn, locked){
     + '<div class="acct-line"><span class="acct-name">' + glyphHtml({ id:'claude', label:a.name }) + '<span>' + esc(a.name) + '</span></span>'
     + '<span class="acct-end">'
     + (signIn ? '<button class="btn" data-claude-sign-in="' + esc(a.id) + '"' + (claudeAuth.busy ? ' disabled' : '') + '>' + esc(ui('Sign in', 'Sign in')) + '</button>' : '')
+    + (a.id !== 'default' && !claudeSigningIn(a) ? claudeRemoveHtml(a) : '')
     + '<button class="switch' + (isOn ? ' on' : '') + (locked ? ' locked' : '') + '" role="switch" aria-checked="' + isOn + '"'
-    + ' data-claude="' + esc(a.id) + '" aria-label="' + esc(a.name) + '"></button></span></div>';
+    + ' data-claude=""' + esc(a.id) + '" aria-label="' + esc(a.name) + '"></button></span></div>';
   const detail = claudeDetail(a, isOn);
   if(detail) h += '<div class="acct-detail">' + esc(detail) + '</div>';
   if(a.id === 'default') h += hooksHtml();
   return h + '</div>';
+}
+// Removing deletes the account's folder, so it takes a second click on the same button
+const REMOVE_CLAUDE_WHY = 'Removes this account from Codenotch and deletes its Claude Code folder, sign-in included.';
+let claudeConfirm = null, claudeConfirmTimer = 0;
+function claudeRemoveHtml(a){
+  const asking = claudeConfirm === a.id;
+  return '<button class="btn' + (asking ? ' danger' : '') + '" data-claude-remove="' + esc(a.id) + '" title="' + esc(ui(REMOVE_CLAUDE_WHY, REMOVE_CLAUDE_WHY)) + '"'
+    + (claudeAuth.busy ? ' disabled' : '') + '>' + esc(asking ? ui('Delete?', 'Delete?') : ui('Remove', 'Remove')) + '</button>';
+}
+function removeClaude(id){
+  const a = claudeAccounts.find(x => x.id === id);
+  if(!a) return;
+  clearTimeout(claudeConfirmTimer);
+  if(claudeConfirm !== id){
+    claudeConfirm = id;
+    claudeConfirmTimer = setTimeout(() => { claudeConfirm = null; renderAccounts(); }, 4000);
+    renderAccounts();
+    return;
+  }
+  claudeConfirm = null;
+  const claudeOn = notchOn().some(sl => sl.provider === 'claude');
+  // The last account switched on going away takes Claude off the notch, as switching it off does
+  if(claudeOn && a.enabled && !claudeAccounts.some(x => x.id !== id && x.enabled)){
+    if(notchOn().length <= 1){ toast(ui('At least one provider stays on the notch', 'At least one provider stays on the notch')); renderAccounts(); return; }
+    toggleNotch('claude');
+  }
+  invoke('remove_claude_account', { id })
+    .then(() => { toast(); return refreshClaude(); })
+    .catch(e => { strip('remove_claude_account failed: ' + errText(e)); refreshClaude(); });
 }
 function addClaudeBlock(){
   return '<div class="acct"><div class="acct-line"><span class="acct-name"><span class="glyph letter">+</span><span>' + esc(ui(ADD_CLAUDE, ADD_CLAUDE)) + '</span></span>'
@@ -1863,18 +1917,20 @@ function renderAccounts(){
   const connected = rows.filter(r => r.on), off = rows.filter(r => !r.on);
   if(claudeAccounts.length){
     const group = connected.some(r => r.claude) ? connected : off;
-    group.splice(group.map(r => !!r.claude).lastIndexOf(true) + 1, 0, { key:'add:claude', html:addClaudeBlock });
+    group.splice(group.map(r => !!r.claude).lastIndexOf(true) + 1, 0, { key:'add:claude', claude:true, html:addClaudeBlock });
   }
   if(agAccounts.length){
     const group = connected.some(r => r.ag) ? connected : off;
-    group.splice(group.map(r => !!r.ag).lastIndexOf(true) + 1, 0, { key:'add:ag', html:addAgBlock });
+    group.splice(group.map(r => !!r.ag).lastIndexOf(true) + 1, 0, { key:'add:ag', ag:true, html:addAgBlock });
   }
+  nestFamilies(connected);
+  nestFamilies(off);
   const locked = connected.filter(r => r.on).length === 1;
   const before = measureAccounts();
-  document.getElementById('acc-on').innerHTML = connected.map(r => keyed(r.html(!!r.on && locked), r.key)).join('')
+  document.getElementById('acc-on').innerHTML = connected.map(r => keyed(nested(r, r.html(!!r.on && locked)), r.key)).join('')
     + '<div class="item cap" data-key="cap:on">' + esc(ui(ONE_STAYS, ONE_STAYS)) + '</div>';
   document.getElementById('acc-off-wrap').hidden = !off.length;
-  document.getElementById('acc-off').innerHTML = off.map(r => keyed(r.avail ? available(r.html(false)) : r.html(false), r.key)).join('')
+  document.getElementById('acc-off').innerHTML = off.map(r => keyed(nested(r, r.avail ? available(r.html(false)) : r.html(false)), r.key)).join('')
     + '<div class="item cap" data-key="cap:off">' + esc(ui(NO_RING, NO_RING)) + '</div>';
   animateAccounts(before);
 }
@@ -1887,6 +1943,19 @@ function renderAccounts(){
    animation, so the slide subtracts it to stay exact. */
 const ACC_MOVE = { duration:360, easing:'cubic-bezier(.2,.8,.2,1)' };
 function accPane(){ return document.getElementById('pane-accounts'); }
+// Rows of one family (Claude's accounts and its Add…, Antigravity's likewise) that follow one
+// another hang off the first: one block, joined by a branch line, so Add… reads as Claude's
+function family(r){ return r.claude ? 'claude' : r.ag ? 'ag' : ''; }
+function nestFamilies(rows){
+  rows.forEach((r, i) => {
+    const f = family(r);
+    r.nest = !!f && i > 0 && family(rows[i - 1]) === f;
+    r.last = r.nest && (i === rows.length - 1 || family(rows[i + 1]) !== f);
+  });
+}
+function nested(r, html){
+  return r.nest ? html.replace(/^(<div[^>]*?)class="acct/, '$1class="acct nested' + (r.last ? ' last' : '')) : html;
+}
 // A switched-off row for something this PC has: marked so the green dot shows it can be switched on
 const AVAILABLE = 'Found on this PC: switch it on to give it a ring';
 function available(html){
@@ -1972,6 +2041,8 @@ accountsPane.addEventListener('click', e => {
   if(np){ toggleNotch(np.dataset.np); return; }
   const account = e.target.closest('[data-claude]');
   if(account){ toggleClaude(account.dataset.claude); return; }
+  const claudeRem = e.target.closest('[data-claude-remove]');
+  if(claudeRem){ removeClaude(claudeRem.dataset.claudeRemove); return; }
   const signIn = e.target.closest('[data-claude-sign-in]');
   if(signIn){ signIn.disabled = true; claudeSignIn(signIn.dataset.claudeSignIn); return; }
   const add = e.target.closest('[data-claude-add]');

@@ -2328,6 +2328,7 @@ fn main() {
             claude_accounts::add_claude_account,
             claude_accounts::set_claude_account_enabled,
             claude_accounts::connect_claude_account,
+            claude_accounts::remove_claude_account,
             antigravity_accounts::get_antigravity_accounts,
             antigravity_accounts::get_antigravity_auth,
             antigravity_accounts::add_antigravity_account,
