@@ -109,33 +109,49 @@ struct AntigravityUsageCLI: Sendable {
         process.standardOutput = stdout
         process.standardError = FileHandle.nullDevice
 
+        // Read as it arrives rather than to end-of-file: a helper `agy` starts
+        // can inherit the pipe and hold it open after `agy` itself has gone,
+        // and a read to EOF then outlived any timeout. The wait is on `agy`
+        // exiting, then a short grace for the last of its output.
+        final class Collected: @unchecked Sendable {
+            private let lock = NSLock()
+            private var data = Data()
+            private var timedOut = false
+            let ended = DispatchSemaphore(value: 0)
+            func append(_ chunk: Data) { lock.lock(); data.append(chunk); lock.unlock() }
+            var value: Data { lock.lock(); defer { lock.unlock() }; return data }
+            func markTimedOut() { lock.lock(); timedOut = true; lock.unlock() }
+            var didTimeout: Bool { lock.lock(); defer { lock.unlock() }; return timedOut }
+        }
+        let collected = Collected()
+        let reader = stdout.fileHandleForReading
+        reader.readabilityHandler = { handle in
+            let chunk = handle.availableData
+            if chunk.isEmpty {
+                handle.readabilityHandler = nil
+                collected.ended.signal()
+            } else {
+                collected.append(chunk)
+            }
+        }
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
+
         try process.run()
 
-        final class TimeoutFlag: @unchecked Sendable {
-            private let lock = NSLock()
-            private var value = false
-            var didTimeout: Bool {
-                lock.lock(); defer { lock.unlock() }
-                return value
-            }
-            func mark() {
-                lock.lock(); value = true; lock.unlock()
+        if exited.wait(timeout: .now() + Self.timeout) == .timedOut {
+            collected.markTimedOut()
+            process.terminate()
+            if exited.wait(timeout: .now() + 2) == .timedOut {
+                kill(process.processIdentifier, SIGKILL)
+                _ = exited.wait(timeout: .now() + 2)
             }
         }
-
-        let timeoutFlag = TimeoutFlag()
-        let watchdog = DispatchWorkItem {
-            if process.isRunning {
-                timeoutFlag.mark()
-                process.terminate()
-            }
-        }
-        DispatchQueue.global(qos: .utility)
-            .asyncAfter(deadline: .now() + Self.timeout, execute: watchdog)
-        defer { watchdog.cancel() }
-
-        let data = stdout.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
+        // The output's end, or half a second: whichever comes first.
+        _ = collected.ended.wait(timeout: .now() + 0.5)
+        reader.readabilityHandler = nil
+        let data = collected.value
+        let timeoutFlag = (didTimeout: collected.didTimeout, ())
 
         if timeoutFlag.didTimeout {
             Log.usage.debug("agy -p /usage timed out after \(Self.timeout)s")

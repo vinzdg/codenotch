@@ -115,12 +115,15 @@ actor AntigravityProvider: UsageProvider {
             )
         }
 
-        if profile.slug == nil && (cli != nil || UserDefaults.standard.bool(forKey: "AntigravityEverBridged")) {
+        // The CLI only once it has answered: present but signed out, it is no
+        // session at all, and "Active" would be a claim nothing backs.
+        let cliAnswered = cli != nil && UserDefaults.standard.bool(forKey: Self.cliAnsweredKey)
+        if profile.slug == nil && (cliAnswered || UserDefaults.standard.bool(forKey: "AntigravityEverBridged")) {
             return ProviderAccount(
                 label: L10n.t("Local Session"),
                 plan: L10n.t("Active"),
-                source: cli != nil ? "Antigravity CLI" : "Antigravity IDE",
-                manageURL: cli != nil ? URL(string: "https://antigravity.google") : nil
+                source: cliAnswered ? "Antigravity CLI" : "Antigravity IDE",
+                manageURL: cliAnswered ? URL(string: "https://antigravity.google") : nil
             )
         }
 
@@ -494,6 +497,9 @@ actor AntigravityProvider: UsageProvider {
         return nil
     }
 
+    /// Set once `agy /usage` has returned a reading on this Mac — see `account()`.
+    static let cliAnsweredKey = "AntigravityCLIAnswered"
+
     private func fetchFromOfficialCLI(freshness: UsageFreshness) async -> [LimitWindow]? {
         guard let cli else { return nil }
         let currentNow = now()
@@ -528,6 +534,7 @@ actor AntigravityProvider: UsageProvider {
             }
             lastCLIReading = (windows, currentNow)
             lastCLIFailure = nil
+            UserDefaults.standard.set(true, forKey: Self.cliAnsweredKey)
             Log.usage.debug("\(self.id, privacy: .public): read \(windows.count) window(s) from agy /usage")
             return windows
         } catch {
