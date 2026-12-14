@@ -78,6 +78,24 @@ enum AntigravityBridge {
                 return endpoint
             }
         }
+
+        // Then ACP hosts (`antigravity acp`, `agy acp`), which serve the same
+        // RPC on loopback without a token. Hosts such as T3 Code spawn one per
+        // active session, so ports are collected across every matching process
+        // instead of stopping at a first one that has not bound yet (#585).
+        var ports: [Int] = []
+        var seen: Set<Int> = []
+        for line in lines where isACP(line) {
+            guard let endpoint = endpoint(for: line, token: nil, ports: listeningPorts) else {
+                continue
+            }
+            for port in endpoint.ports where seen.insert(port).inserted {
+                ports.append(port)
+            }
+        }
+        if !ports.isEmpty {
+            return Endpoint(ports: ports, csrfToken: nil)
+        }
         return nil
     }
 
@@ -86,24 +104,33 @@ enum AntigravityBridge {
         line.split(separator: " ").contains("--hub") || line.contains("--hub-port")
     }
 
-    /// The CLI runs as plain `agy`, so match the executable's name rather than
-    /// looking for it anywhere in the line — "agy" is three letters and turns
-    /// up inside real words and real paths.
-    static func isCLI(_ line: Substring) -> Bool {
+    private static func executableAndSubcommand(_ line: Substring) -> (executable: String, subcommand: Substring?)? {
         let fields = line.trimmingCharacters(in: .whitespaces).split(separator: " ")
-        guard fields.count >= 2 else { return false }
-        return URL(fileURLWithPath: String(fields[1])).lastPathComponent == "agy"
+        guard fields.count >= 2 else { return nil }
+        let executable = URL(fileURLWithPath: String(fields[1])).lastPathComponent
+        let subcommand = fields.count >= 3 ? fields[2] : nil
+        return (executable, subcommand)
     }
 
-    /// ACP runs as `agy_acp_server.par`, `localharness_external`, or `antigravity acp`.
+    /// The CLI runs as plain `agy` or `antigravity`, so match the executable's
+    /// name rather than looking for it anywhere in the line — "agy" is three
+    /// letters and turns up inside real words and paths, and the macOS app
+    /// bundle runs as capitalised `Antigravity`.
+    static func isCLI(_ line: Substring) -> Bool {
+        guard let parts = executableAndSubcommand(line) else { return false }
+        return (parts.executable == "agy" || parts.executable == "antigravity")
+            && parts.subcommand != "acp"
+    }
+
+    /// ACP runs as `agy_acp_server.par`, `localharness_external`, or
+    /// `antigravity acp` / `agy acp`.
     static func isACP(_ line: Substring) -> Bool {
         if line.contains("agy_acp_server") || line.contains("localharness_external") {
             return true
         }
-        let fields = line.trimmingCharacters(in: .whitespaces).split(separator: " ")
-        guard fields.count >= 3 else { return false }
-        return URL(fileURLWithPath: String(fields[1])).lastPathComponent == "antigravity"
-            && fields[2] == "acp"
+        guard let parts = executableAndSubcommand(line) else { return false }
+        return (parts.executable == "antigravity" || parts.executable == "agy")
+            && parts.subcommand == "acp"
     }
 
     /// Whether an Antigravity ACP server process is currently running.

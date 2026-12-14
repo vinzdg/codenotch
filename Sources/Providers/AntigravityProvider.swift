@@ -26,9 +26,6 @@ actor AntigravityProvider: UsageProvider {
     /// which answers 403 to this token — so it is not a fallback, it is a
     /// different audience.
     private let endpoint = URL(string: "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist")!
-    /// The real usage figure — served by Cloud Code PA.
-    private let quotaEndpoint = URL(string: "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary")!
-    private let prodQuotaEndpoint = URL(string: "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary")!
     private let session: URLSession
     /// A second session, trusting loopback only, for the local language server.
     private let localSession: URLSession
@@ -103,7 +100,9 @@ actor AntigravityProvider: UsageProvider {
     }
 
     nonisolated func account() -> ProviderAccount? {
-        if AntigravityCredentials.isSignedIn(for: profile), let held = AntigravityCredentials.held(for: profile) {
+        if AntigravityCredentials.isSignedIn(for: profile),
+           let held = AntigravityCredentials.held(for: profile)
+            ?? AntigravityCredentials.readFileBacked(for: profile) {
             let email = held.email
             let plan = held.authMethod == "consumer" ? L10n.t("Personal") : held.authMethod
             let source = held.sourceName ?? profile.sourceName
@@ -651,6 +650,25 @@ actor AntigravityProvider: UsageProvider {
         return merged
     }
 
+    /// `antigravity acp` defaults `--cloud_code_endpoint` to `daily-cloudcode-pa`,
+    /// where Antigravity usage is actually metered. Asking `cloudcode-pa` first
+    /// gets HTTP 200 with an untouched 100%-remaining bucket (`5h 0m` / `7d 0h`)
+    /// and hides real usage whenever the local ACP process is not running.
+    nonisolated static let quotaEndpoints: [URL] = [
+        URL(string: "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary")!,
+        URL(string: "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary")!,
+    ]
+
+    /// `antigravity acp` writes its OAuth token into the shared `gemini` /
+    /// `antigravity` Keychain item (same slot as the IDE), and Cloud Code PA
+    /// omits the Gemini quota group when queried with the `hub` User-Agent.
+    /// Ask with the ACP User-Agent first so Gemini + 3p groups are both
+    /// returned, falling back to `hub` if an account rejects it.
+    nonisolated static let quotaUserAgents: [String] = [
+        "antigravity/acp/1.4.1 (aidev_client; os_type=darwin; arch=arm64; proxy_client=antigravity/sdk)",
+        "antigravity/hub/2.8.0 (aidev_client; os_type=darwin; arch=arm64; cl=963137146)",
+    ]
+
     /// Ask for the account's quota, returning nil when it is not allowed to.
     ///
     /// `daily-cloudcode-pa` holds the active Gemini 4 quota buckets, but omits
@@ -659,11 +677,11 @@ actor AntigravityProvider: UsageProvider {
     /// only reflects legacy Gemini Flash/Pro buckets (0% for Gemini 4 sessions),
     /// so it stays last as a fallback.
     func quota(token: String, project: String? = nil, isACP: Bool = false) async throws -> [LimitWindow]? {
-        let acpUA = "antigravity/acp/1.4.1 (aidev_client; os_type=darwin; arch=arm64; proxy_client=antigravity/sdk)"
-        let hubUA = "antigravity/hub/2.8.0 (aidev_client; os_type=darwin; arch=arm64; cl=963137146)"
+        let (daily, prod) = (Self.quotaEndpoints[0], Self.quotaEndpoints[1])
+        let (acpUA, hubUA) = (Self.quotaUserAgents[0], Self.quotaUserAgents[1])
         let attempts: [(url: URL, ua: String)] = isACP
-            ? [(quotaEndpoint, acpUA), (prodQuotaEndpoint, acpUA)]
-            : [(quotaEndpoint, hubUA), (quotaEndpoint, acpUA), (prodQuotaEndpoint, hubUA)]
+            ? [(daily, acpUA), (prod, acpUA)]
+            : [(daily, hubUA), (daily, acpUA), (prod, hubUA)]
         let preferred = Preferences.storedAntigravityHeadlineModel().rawValue
         var collected: [LimitWindow] = []
         for attempt in attempts {
