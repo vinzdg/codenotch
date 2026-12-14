@@ -91,8 +91,11 @@ struct ClaudeLiveActivity: Equatable {
         case "Task", "Agent": return "Agent: \(short(text("description"), 34))"
         case "TodoWrite": return "Updating the plan"
         default:
-            // MCP tools arrive as mcp__server__tool_name.
-            let name = tool.split(separator: "_").last.map(String.init) ?? tool
+            // MCP tools arrive as mcp__server__tool_name. Server and tool
+            // names hold single underscores too, so split on the double one,
+            // and keep any later "__" as part of the tool's own name.
+            let parts = tool.components(separatedBy: "__")
+            let name = parts.count > 2 && parts[0] == "mcp" ? parts.dropFirst(2).joined(separator: "__") : tool
             return "Using \(name)"
         }
     }

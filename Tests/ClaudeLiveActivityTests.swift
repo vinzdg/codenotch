@@ -32,6 +32,20 @@ final class ClaudeLiveActivityTests: XCTestCase {
         XCTAssertEqual(live.startedAt, ISO8601DateFormatter().date(from: "2026-11-27T03:00:00Z"))
     }
 
+    func testAnMCPToolIsNamedByItsWholeToolName() {
+        // Server and tool names both carry single underscores; only the
+        // double one separates them.
+        XCTAssertEqual(ClaudeLiveActivity.describe(tool: "mcp__github__create_issue", input: [:]),
+                       "Using create_issue")
+        XCTAssertEqual(ClaudeLiveActivity.describe(tool: "mcp__Claude_Browser__navigate", input: [:]),
+                       "Using navigate")
+        XCTAssertEqual(ClaudeLiveActivity.describe(tool: "mcp__claude_ai_Slack__slack_send_message", input: [:]),
+                       "Using slack_send_message")
+        XCTAssertEqual(ClaudeLiveActivity.describe(tool: "mcp__notes__notes__add_page", input: [:]),
+                       "Using notes__add_page", "after the server, the rest is the tool's own name")
+        XCTAssertEqual(ClaudeLiveActivity.describe(tool: "ToolSearch", input: [:]), "Using ToolSearch")
+    }
+
     func testAToolResultBackMeansItIsThinkingAgain() throws {
         let result: [String: Any] = ["type": "user", "message": ["content": [
             ["type": "tool_result", "tool_use_id": "t1", "content": "ok"]]]]
