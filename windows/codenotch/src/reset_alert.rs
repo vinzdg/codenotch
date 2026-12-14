@@ -10,10 +10,6 @@ use std::collections::VecDeque;
 use std::sync::{mpsc, Condvar, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
-#[cfg(windows)]
-use windows::Win32::System::Diagnostics::Debug::MessageBeep;
-#[cfg(windows)]
-use windows::Win32::UI::WindowsAndMessaging::MB_ICONASTERISK;
 
 const LABEL: &str = "reset-alert";
 const CARD_W: f64 = 280.0;
@@ -281,9 +277,13 @@ fn show_on_main(app: &AppHandle, event: ResetEvent, token: u64) -> Result<(), St
         let _ = app.emit_to("notch", "reset_card", Some(Shown { provider, token }));
     }
 
-    let sound_on = app.state::<AppState>().cfg.lock().unwrap().reset_notification_sound;
-    if sound_on {
-        play_notification_sound();
+    let sound = {
+        let st = app.state::<AppState>();
+        let cfg = st.cfg.lock().unwrap();
+        cfg.reset_notification_sound.then(|| (cfg.reset_sound.clone(), cfg.reset_sound_volume))
+    };
+    if let Some((sound, volume)) = sound {
+        crate::sounds::play(&sound, volume);
     }
     Ok(())
 }
@@ -372,14 +372,6 @@ pub fn follow_notch(app: &AppHandle) {
         }
     });
 }
-
-#[cfg(windows)]
-fn play_notification_sound() {
-    let _ = unsafe { MessageBeep(MB_ICONASTERISK) };
-}
-
-#[cfg(not(windows))]
-fn play_notification_sound() {}
 
 fn word_renewed(lang: &str) -> &'static str {
     match lang {

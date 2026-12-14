@@ -185,6 +185,12 @@ pub struct Config {
     /// false = the reset card above appears silently, with no notification sound.
     #[serde(default = "yes")]
     pub reset_notification_sound: bool,
+    /// Which sound: "windows" (the system beep) or one of Codenotch's own, "1" to "7" (sounds.rs).
+    #[serde(default = "default_reset_sound")]
+    pub reset_sound: String,
+    /// The volume of Codenotch's own sounds, 25 to 100 (%); the Windows beep follows the system.
+    #[serde(default = "default_reset_volume")]
+    pub reset_sound_volume: u8,
     /// Settings > Accounts marks a switched-off app found on this PC with a green dot.
     #[serde(default = "yes")]
     pub installed_dot: bool,
@@ -347,6 +353,14 @@ pub fn color_transition_or_step(value: &str) -> String {
         _ => default_color_transition(),
     }
 }
+fn default_reset_sound() -> String {
+    crate::sounds::DEFAULT.to_string()
+}
+
+fn default_reset_volume() -> u8 {
+    80
+}
+
 fn yes() -> bool {
     true
 }
@@ -470,6 +484,8 @@ impl Default for Config {
             tray_visible: true,
             reset_notifications: true,
             reset_notification_sound: true,
+            reset_sound: default_reset_sound(),
+            reset_sound_volume: default_reset_volume(),
             installed_dot: true,
             adaptive_pill: false,
             fold_for_full_screen: true,

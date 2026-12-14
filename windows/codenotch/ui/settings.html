@@ -299,6 +299,10 @@
           <div class="item"><span>Reset notifications</span><button class="switch" id="sw-reset-alert" role="switch" aria-checked="false" aria-label="Reset notifications"></button></div>
           <div class="item cap">Show a card when Claude, Codex, Cursor or another active provider renews a window after at least 10% use. The card also appears while the notch is hidden.</div>
           <div class="item"><span>Notification sound</span><button class="switch" id="sw-reset-sound" role="switch" aria-checked="false" aria-label="Notification sound"></button></div>
+          <div class="item" id="row-reset-pick" hidden><label for="reset-sound">Sound</label><select id="reset-sound">
+            <option value="windows">Windows</option><option value="1">Sound 1</option><option value="2">Sound 2</option><option value="3">Sound 3</option>
+            <option value="4">Sound 4</option><option value="5">Sound 5</option><option value="6">Sound 6</option><option value="7">Sound 7</option></select></div>
+          <div class="item slider" id="row-reset-volume" hidden><span>Volume</span><span class="value" id="val-reset-volume" data-dynamic>80%</span><input type="range" class="range" id="range-reset-volume" min="25" max="100" step="5" aria-label="Volume"></div>
           <div class="item"><span>Preview the reset card</span><button class="btn" id="btn-reset-preview">Preview card</button></div>
         </div>
         <div class="group">
@@ -1360,6 +1364,20 @@ const ACCOUNT_ROW_COPY = {
 for(const [lang, values] of Object.entries(ACCOUNT_ROW_COPY)){
   ACCOUNT_ROW_KEYS.forEach((key, index) => { STATIC_TEXT[lang][key] = values[index]; });
 }
+const SOUND_KEYS = ['Sound', 'Volume', 'Sound 1', 'Sound 2', 'Sound 3', 'Sound 4', 'Sound 5', 'Sound 6', 'Sound 7'];
+const SOUND_COPY = {
+  'pt-BR':['Som','Volume','Som 1','Som 2','Som 3','Som 4','Som 5','Som 6','Som 7'],
+  ru:['Звук','Громкость','Звук 1','Звук 2','Звук 3','Звук 4','Звук 5','Звук 6','Звук 7'],
+  zh:['声音','音量','声音 1','声音 2','声音 3','声音 4','声音 5','声音 6','声音 7'],
+  'zh-Hant':['聲音','音量','聲音 1','聲音 2','聲音 3','聲音 4','聲音 5','聲音 6','聲音 7'],
+  ja:['サウンド','音量','サウンド 1','サウンド 2','サウンド 3','サウンド 4','サウンド 5','サウンド 6','サウンド 7'],
+  ko:['소리','음량','소리 1','소리 2','소리 3','소리 4','소리 5','소리 6','소리 7'],
+  uk:['Звук','Гучність','Звук 1','Звук 2','Звук 3','Звук 4','Звук 5','Звук 6','Звук 7'],
+  es:['Sonido','Volumen','Sonido 1','Sonido 2','Sonido 3','Sonido 4','Sonido 5','Sonido 6','Sonido 7']
+};
+for(const [lang, values] of Object.entries(SOUND_COPY)){
+  SOUND_KEYS.forEach((key, index) => { STATIC_TEXT[lang][key] = values[index]; });
+}
 const DOT_SETTING_KEYS = ['Dot on installed apps', 'In Accounts, a green dot marks an app that is on this PC but switched off, so you know it can be switched on.'];
 const DOT_SETTING_COPY = {
   'pt-BR':['Ponto em apps instalados','Em Contas, um ponto verde marca um app que está neste PC mas desligado, para você saber que pode ativá-lo.'],
@@ -1602,7 +1620,35 @@ const foldFullScreen = remote('get_fold_for_full_screen', 'set_fold_for_full_scr
 document.getElementById('sw-fullscreen').addEventListener('click', () => foldFullScreen.toggle());
 const resetAlert = remote('get_reset_notifications', 'set_reset_notifications', 'Reset notifications', () => drawSwitch(document.getElementById('sw-reset-alert'), resetAlert));
 document.getElementById('sw-reset-alert').addEventListener('click', () => resetAlert.toggle());
-const resetSound = remote('get_reset_notification_sound', 'set_reset_notification_sound', 'Notification sound', () => drawSwitch(document.getElementById('sw-reset-sound'), resetSound));
+const resetSound = remote('get_reset_notification_sound', 'set_reset_notification_sound', 'Notification sound', () => { drawSwitch(document.getElementById('sw-reset-sound'), resetSound); renderResetSound(); });
+/* Which sound, and how loud: shown under Notification sound only while it is on, and the volume only
+   for Codenotch's own sounds (the Windows beep follows the system's volume). Each change plays it. */
+let resetPick = { sound:'windows', volume:80 };
+function renderResetSound(){
+  const on = !!resetSound.value, custom = resetPick.sound !== 'windows';
+  document.getElementById('row-reset-pick').hidden = !on;
+  document.getElementById('row-reset-volume').hidden = !(on && custom);
+  document.getElementById('reset-sound').value = resetPick.sound;
+  const range = document.getElementById('range-reset-volume');
+  if(document.activeElement !== range) range.value = resetPick.volume;
+  document.getElementById('val-reset-volume').textContent = range.value + '%';
+  paintFill(range);
+}
+function readResetPick(v){ if(v && typeof v.sound === 'string') resetPick = { sound:v.sound, volume:Number(v.volume) || 80 }; renderResetSound(); }
+function refreshResetPick(){ return call('get_reset_sound', undefined, null).then(readResetPick); }
+document.getElementById('reset-sound').addEventListener('change', e => {
+  invoke('set_reset_sound', { sound:e.target.value }).then(v => { readResetPick(v); toast(); })
+    .catch(err => { strip('set_reset_sound failed: ' + errText(err)); refreshResetPick(); });
+});
+document.getElementById('range-reset-volume').addEventListener('input', e => {
+  document.getElementById('val-reset-volume').textContent = e.target.value + '%';
+  paintFill(e.target);
+});
+// Saved, and heard, when the thumb is let go rather than on every step of the drag
+document.getElementById('range-reset-volume').addEventListener('change', e => {
+  invoke('set_reset_sound_volume', { volume:Number(e.target.value) }).then(v => { readResetPick(v); toast(); })
+    .catch(err => { strip('set_reset_sound_volume failed: ' + errText(err)); refreshResetPick(); });
+});
 document.getElementById('sw-reset-sound').addEventListener('click', () => resetSound.toggle());
 const installedDot = remote('get_installed_dot', 'set_installed_dot', 'Dot on installed apps', () => { drawSwitch(document.getElementById('sw-installed-dot'), installedDot); renderAccounts(); });
 document.getElementById('sw-installed-dot').addEventListener('click', () => installedDot.toggle());
@@ -2692,6 +2738,7 @@ function boot(){
     foldFullScreen.refresh(),
     resetAlert.refresh(),
     resetSound.refresh(),
+    refreshResetPick(),
     installedDot.refresh(),
     adaptivePill.refresh(),
     weeklyDashed.refresh(),

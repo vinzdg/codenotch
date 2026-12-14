@@ -26,6 +26,7 @@ mod taskbar_render;
 mod codex;
 mod reset_watch;
 mod reset_alert;
+mod sounds;
 mod cursor;
 mod deepseek_harness;
 mod grok;
@@ -1878,6 +1879,45 @@ fn set_reset_notifications(app: AppHandle, on: bool) -> bool {
     on
 }
 
+#[derive(serde::Serialize)]
+struct ResetSound {
+    sound: String,
+    volume: u8,
+}
+
+#[tauri::command]
+fn get_reset_sound(app: AppHandle) -> ResetSound {
+    let st = app.state::<AppState>();
+    let cfg = st.cfg.lock().unwrap();
+    ResetSound { sound: sounds::normalize(&cfg.reset_sound), volume: sounds::clamp_volume(cfg.reset_sound_volume) }
+}
+
+/// Saves the choice and plays it, so the list can be tried by ear.
+#[tauri::command]
+fn set_reset_sound(app: AppHandle, sound: String) -> ResetSound {
+    let st = app.state::<AppState>();
+    let mut cfg = st.cfg.lock().unwrap();
+    cfg.reset_sound = sounds::normalize(&sound);
+    config::save(&cfg);
+    let chosen = ResetSound { sound: cfg.reset_sound.clone(), volume: sounds::clamp_volume(cfg.reset_sound_volume) };
+    drop(cfg);
+    sounds::play(&chosen.sound, chosen.volume);
+    chosen
+}
+
+/// Saves the volume, kept within 25 to 100 %, and plays the chosen sound at it.
+#[tauri::command]
+fn set_reset_sound_volume(app: AppHandle, volume: u8) -> ResetSound {
+    let st = app.state::<AppState>();
+    let mut cfg = st.cfg.lock().unwrap();
+    cfg.reset_sound_volume = sounds::clamp_volume(volume);
+    config::save(&cfg);
+    let chosen = ResetSound { sound: sounds::normalize(&cfg.reset_sound), volume: cfg.reset_sound_volume };
+    drop(cfg);
+    sounds::play(&chosen.sound, chosen.volume);
+    chosen
+}
+
 #[tauri::command]
 fn get_installed_dot(app: AppHandle) -> bool {
     app.state::<AppState>().cfg.lock().unwrap().installed_dot
@@ -2381,6 +2421,9 @@ fn main() {
             reset_alert::reset_card_anchor,
             get_installed_dot,
             set_installed_dot,
+            get_reset_sound,
+            set_reset_sound,
+            set_reset_sound_volume,
             get_cursor,
             get_grok,
             get_copilot,
