@@ -1834,8 +1834,9 @@ function renderCard(){
   const p=providers().find(x=>x.id===hoverId)||providers()[0];
   const snap=p.snap;
   const headIcon=glyphHtml(p,true);
-  // Several Claude accounts share the provider's title, and the line under it says whose card it is
-  let html=`<div class="c-head">${headIcon}<span class="c-title">${esc(ui().title(p.account?'Claude':p.name))}</span></div>`;
+  // Several accounts of one provider share its title, and the line under it says whose card it is
+  const title=p.account?({claude:'Claude',gemini:'Antigravity'}[p.base]||p.name):p.name;
+  let html=`<div class="c-head">${headIcon}<span class="c-title">${esc(ui().title(title))}</span></div>`;
   if(p.account) html+=`<div class="c-sub c-account">${esc(p.account)}</div>`;
   if(staleOf(snap)&&snap.fetched_at) html+=`<div class="c-sub">${ui().updated(ago(snap.fetched_at))}</div>`;
   if(snap.status==='needsAuth'){
