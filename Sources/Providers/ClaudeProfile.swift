@@ -78,9 +78,27 @@ struct ClaudeProfile: Equatable, Hashable {
         let unique = extras
             .sorted { $0.configDirectory.lastPathComponent < $1.configDirectory.lastPathComponent }
             .filter { seen.insert($0.slug!).inserted }
+        // Escouade gives each account its own `CLAUDE_CONFIG_DIR` under
+        // `~/.escouade/claude/<name>`. Same checks; the `escouade-` slug keeps
+        // them from colliding with a `~/.claude-<name>`, and they come last so
+        // the rings already on screen keep their places.
+        let escouadeRoot = home.appendingPathComponent(escouadeDirectory)
+        let escouade = ((try? fileManager.contentsOfDirectory(atPath: escouadeRoot.path)) ?? [])
+            .sorted()
+            .compactMap { name -> ClaudeProfile? in
+                let directory = escouadeRoot.appendingPathComponent(name)
+                guard !name.hasPrefix("."),
+                      isProfileDirectory(directory, fileManager: fileManager) else { return nil }
+                let candidate = ClaudeProfile(slug: "escouade-\(name)", configDirectory: directory)
+                return hasCredential(candidate) ? candidate : nil
+            }
         return [ClaudeProfile.default(home: home)]
             + unique.sorted { $0.slug! < $1.slug! }
+            + escouade
     }
+
+    /// Where Escouade keeps one Claude Code config directory per account.
+    static let escouadeDirectory = ".escouade/claude"
 
     /// Whether Claude Code has ever filed a token for this profile's directory.
     ///

@@ -146,6 +146,35 @@ final class ClaudeProfileTests: XCTestCase {
         XCTAssertEqual(found[2].configDirectory.lastPathComponent, ".claude_ops")
     }
 
+    /// Escouade keeps one `CLAUDE_CONFIG_DIR` per account under
+    /// `~/.escouade/claude/<name>`. Those are accounts too, behind the same
+    /// marker and token checks, after the `~/.claude-*` ones so no ring moves.
+    func testEscouadeAccountsAreFound() throws {
+        let home = try home([
+            ".claude": ["settings.json"],
+            ".claude-work": ["settings.json"],
+            ".escouade/claude/pro": ["sessions"],
+            ".escouade/claude/perso": [".claude.json"],
+            ".escouade/claude/empty": [],
+            ".escouade/claude/mem": ["sessions"]
+        ])
+        let found = ClaudeProfile.discover(home: home,
+                                           hasCredential: { $0.configDirectory.lastPathComponent != "mem" })
+        XCTAssertEqual(found.map(\.id),
+                       ["claude", "claude-work", "claude-escouade-perso", "claude-escouade-pro"])
+        XCTAssertEqual(found[3].configDirectory.path,
+                       home.appendingPathComponent(".escouade/claude/pro").path)
+        XCTAssertEqual(found[3].accountFileURL.path,
+                       home.appendingPathComponent(".escouade/claude/pro/.claude.json").path)
+        XCTAssertEqual(found[3].displayName, "Claude (escouade-pro)")
+    }
+
+    /// No Escouade, no change.
+    func testAMissingEscouadeDirectoryChangesNothing() throws {
+        let home = try home([".claude": ["settings.json"], ".escouade": []])
+        XCTAssertEqual(ClaudeProfile.discover(home: home, hasCredential: signedIn).map(\.id), ["claude"])
+    }
+
     /// An empty directory is not a profile: a permanent "sign in" ring for an
     /// account that does not exist is worse than no ring.
     func testDirectoriesClaudeCodeHasNeverUsedAreIgnored() throws {
