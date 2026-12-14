@@ -45,6 +45,17 @@ actor AntigravityProvider: UsageProvider {
     private var completionPausedUntil: Date = .distantPast
     private var everBridged = false
 
+    /// Official `agy` CLI (`agy -p /usage --output-format json`), tried first on
+    /// the default profile so quota reads stay inside Google's unmodified runtime
+    /// without touching Keychain OAuth tokens or calling `cloudcode-pa` directly.
+    nonisolated private let cli: AntigravityUsageCLI?
+    private let cliRefreshInterval: TimeInterval
+    private let liveCLIRefreshInterval: TimeInterval
+    private let minManualRefreshInterval: TimeInterval
+    private let now: @Sendable () -> Date
+    private var lastCLIReading: (windows: [LimitWindow], at: Date)?
+    private var lastCLIFailure: Date?
+
     /// How the language server is asked, when a test needs to say. Production
     /// leaves this nil and goes through `localQuota()`, which spawns `ps` and
     /// `lsof` to find a port that only exists while Antigravity is running —
@@ -54,11 +65,21 @@ actor AntigravityProvider: UsageProvider {
 
     init(profile: AntigravityProfile = .default(),
          session: URLSession = .shared,
+         cli: AntigravityUsageCLI? = AntigravityUsageCLI.locate(),
+         cliRefreshInterval: TimeInterval = 5 * 60,
+         liveCLIRefreshInterval: TimeInterval = 2 * 60,
+         minManualRefreshInterval: TimeInterval = 30,
+         now: @escaping @Sendable () -> Date = { Date() },
          localQuota: (@Sendable () async -> [LimitWindow]?)? = nil) {
         self.profile = profile
         self.id = profile.id
         self.displayName = profile.displayName
         self.session = session
+        self.cli = cli
+        self.cliRefreshInterval = cliRefreshInterval
+        self.liveCLIRefreshInterval = liveCLIRefreshInterval
+        self.minManualRefreshInterval = minManualRefreshInterval
+        self.now = now
         self.localQuotaOverride = localQuota
         self.localSession = URLSession(configuration: .ephemeral,
                                        delegate: LocalhostTrust(),
@@ -73,6 +94,12 @@ actor AntigravityProvider: UsageProvider {
     nonisolated func forgetCachedCredential() {
         AntigravityCredentials.forgetCached(for: profile)
         AntigravityCredentials.askAgain(for: profile)
+        Task { await self.resetCLICache() }
+    }
+
+    private func resetCLICache() {
+        lastCLIReading = nil
+        lastCLIFailure = nil
     }
 
     nonisolated func account() -> ProviderAccount? {
@@ -88,12 +115,12 @@ actor AntigravityProvider: UsageProvider {
             )
         }
 
-        if profile.slug == nil && UserDefaults.standard.bool(forKey: "AntigravityEverBridged") {
+        if profile.slug == nil && (cli != nil || UserDefaults.standard.bool(forKey: "AntigravityEverBridged")) {
             return ProviderAccount(
                 label: L10n.t("Local Session"),
                 plan: L10n.t("Active"),
-                source: "Antigravity IDE",
-                manageURL: nil
+                source: cli != nil ? "Antigravity CLI" : "Antigravity IDE",
+                manageURL: cli != nil ? URL(string: "https://antigravity.google") : nil
             )
         }
 
@@ -101,7 +128,22 @@ actor AntigravityProvider: UsageProvider {
     }
 
     func fetchSnapshot() async throws -> ProviderSnapshot {
-        // Antigravity's own language server first, before anything is asked of
+        try await fetchSnapshot(freshness: .standard)
+    }
+
+    func fetchSnapshot(freshness: UsageFreshness) async throws -> ProviderSnapshot {
+        // Official `agy` CLI first on the default profile when installed:
+        // zero token cost, returns both Gemini and third-party quota groups in
+        // structured JSON, and requires no Keychain prompt or direct OAuth call.
+        if profile.slug == nil && localQuotaOverride == nil {
+            if let cliWindows = await fetchFromOfficialCLI(freshness: freshness), !cliWindows.isEmpty {
+                everBridged = true
+                UserDefaults.standard.set(true, forKey: "AntigravityEverBridged")
+                return officialSnapshot(cliWindows)
+            }
+        }
+
+        // Antigravity's own language server next, before anything is asked of
         // the keychain. It already holds the credential and the client identity
         // Google insists on, and answers with the same figure Antigravity's own
         // panel shows — so where it is running, the token is not needed at all.
@@ -450,6 +492,59 @@ actor AntigravityProvider: UsageProvider {
         }
         Log.usage.debug("Antigravity: started server never bound a port")
         return nil
+    }
+
+    private func fetchFromOfficialCLI(freshness: UsageFreshness) async -> [LimitWindow]? {
+        guard let cli else { return nil }
+        let currentNow = now()
+
+        let reuseInterval: TimeInterval
+        switch freshness {
+        case .standard:
+            reuseInterval = cliRefreshInterval
+        case .live:
+            reuseInterval = min(liveCLIRefreshInterval, cliRefreshInterval)
+        case .fromSource:
+            reuseInterval = min(minManualRefreshInterval, cliRefreshInterval)
+        }
+
+        if let last = lastCLIReading,
+           currentNow.timeIntervalSince(last.at) < reuseInterval,
+           !Self.hasExpiredWindow(last.windows, at: currentNow) {
+            return last.windows
+        }
+
+        if freshness != .fromSource,
+           let lastCLIFailure,
+           currentNow.timeIntervalSince(lastCLIFailure) < cliRefreshInterval {
+            return nil
+        }
+
+        do {
+            let windows = try await cli.read(now: currentNow)
+            guard !windows.isEmpty else {
+                lastCLIFailure = currentNow
+                return freshness == .fromSource ? lastCLIReading?.windows : nil
+            }
+            lastCLIReading = (windows, currentNow)
+            lastCLIFailure = nil
+            Log.usage.debug("\(self.id, privacy: .public): read \(windows.count) window(s) from agy /usage")
+            return windows
+        } catch {
+            lastCLIFailure = currentNow
+            Log.usage.debug("\(self.id, privacy: .public): agy /usage failed: \(String(describing: error), privacy: .public)")
+            if freshness == .fromSource, let last = lastCLIReading {
+                return last.windows
+            }
+            return nil
+        }
+    }
+
+    private static func hasExpiredWindow(_ windows: [LimitWindow], at now: Date) -> Bool {
+        windows.contains { window in
+            guard let resetsAt = window.resetsAt else { return false }
+            return resetsAt <= now
+        }
     }
 
     /// A reading from any official source, with the chosen family answered
