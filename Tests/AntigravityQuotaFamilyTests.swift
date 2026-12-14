@@ -115,4 +115,35 @@ final class AntigravityQuotaFamilyTests: XCTestCase {
             XCTAssertEqual(provider.resolveWeeklyID(for: windows), "gemini-weekly")
         }
     }
+
+    // MARK: - The other family can be left off the card
+
+    func testOtherFamiliesStayByDefault() {
+        let windows = geminiWindows + thirdPartyWindows
+        XCTAssertEqual(
+            AntigravityProvider.visibleWindows(windows, family: .gemini, showOthers: true).map(\.id),
+            windows.map(\.id))
+        XCTAssertTrue(Preferences.storedShowAntigravityOtherModels(
+            defaults: UserDefaults(suiteName: "AntigravityQuotaFamilyTests.absent")!),
+            "an unset preference must keep the card as it was")
+    }
+
+    func testHidingOthersKeepsOnlyTheChosenFamily() {
+        let windows = geminiWindows + thirdPartyWindows
+        XCTAssertEqual(
+            AntigravityProvider.visibleWindows(windows, family: .gemini, showOthers: false).map(\.id),
+            ["gemini-5h", "gemini-weekly"])
+        XCTAssertEqual(
+            AntigravityProvider.visibleWindows(windows, family: .thirdParty, showOthers: false).map(\.id),
+            ["3p-5h", "3p-weekly"])
+    }
+
+    /// Hiding the others must not hide the honest "No reading" for the chosen
+    /// family, or a missing family would leave an empty card.
+    func testHidingOthersKeepsTheUnavailableReading() {
+        let windows = thirdPartyWindows + [AntigravityProvider.unavailableWindow(for: .gemini)]
+        XCTAssertEqual(
+            AntigravityProvider.visibleWindows(windows, family: .gemini, showOthers: false).map(\.id),
+            [AntigravityProvider.unavailableWindowID])
+    }
 }

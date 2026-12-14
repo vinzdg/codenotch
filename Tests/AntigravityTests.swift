@@ -71,6 +71,57 @@ final class AntigravityCredentialsTests: XCTestCase {
         XCTAssertEqual(creds.email, "user@example.com")
         XCTAssertFalse(creds.isExpired)
     }
+
+    func testItDecodesRawOAuthTokenFileWithEmail() throws {
+        let raw = Data("""
+        {"auth_method":"consumer","id_token_email":"dev@example.com",\
+        "token":{"access_token":"ya29.acp-token","token_type":"Bearer",\
+        "refresh_token":"1//r","expiry":"2126-11-21T19:59:41.123456-05:00","expires_in":3599}}
+        """.utf8)
+        let creds = try XCTUnwrap(AntigravityCredentials.decode(raw))
+        XCTAssertEqual(creds.accessToken, "ya29.acp-token")
+        XCTAssertEqual(creds.authMethod, "consumer")
+        XCTAssertEqual(creds.email, "dev@example.com")
+        XCTAssertFalse(creds.isExpired)
+    }
+
+    func testItReadsT3CodeACPFileCredentialsAndPrefersNewest() throws {
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AntigravityCredentialsTests.\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: home) }
+
+        let oldURL = home.appendingPathComponent(".gemini/antigravity-acp/antigravity-oauth-token")
+        let newURL = home.appendingPathComponent(".t3/userdata/providers/antigravity/abc123/antigravity-acp/antigravity-oauth-token")
+        try FileManager.default.createDirectory(at: oldURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: newURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+        let oldJSON = """
+        {"auth_method":"consumer","id_token_email":"old@example.com",\
+        "token":{"access_token":"ya29.old","expiry":"2126-11-21T19:59:41Z"}}
+        """
+        let newJSON = """
+        {"auth_method":"consumer","id_token_email":"t3@example.com",\
+        "token":{"access_token":"ya29.t3","expiry":"2126-11-21T19:59:41Z"}}
+        """
+        try Data(oldJSON.utf8).write(to: oldURL)
+        try Data(newJSON.utf8).write(to: newURL)
+        let olderDate = Date(timeIntervalSince1970: 1_700_000_000)
+        let newerDate = Date(timeIntervalSince1970: 1_800_000_000)
+        try FileManager.default.setAttributes([.modificationDate: olderDate], ofItemAtPath: oldURL.path)
+        try FileManager.default.setAttributes([.modificationDate: newerDate], ofItemAtPath: newURL.path)
+
+        XCTAssertTrue(AntigravityCredentials.isSignedIn(home: home))
+        let creds = try XCTUnwrap(AntigravityCredentials.readACPFileCredentials(home: home))
+        XCTAssertEqual(creds.accessToken, "ya29.t3")
+        XCTAssertEqual(creds.email, "t3@example.com")
+        XCTAssertEqual(creds.sourceName, "Antigravity ACP")
+
+        let fileBacked = try XCTUnwrap(AntigravityCredentials.readFileBacked(home: home))
+        XCTAssertEqual(fileBacked.accessToken, "ya29.t3")
+        XCTAssertEqual(AntigravityCredentials.modificationDate(for: .acp, home: home)?.timeIntervalSince1970 ?? 0,
+                       newerDate.timeIntervalSince1970, accuracy: 1)
+    }
 }
 
 final class AntigravityTierTests: XCTestCase {
@@ -232,6 +283,17 @@ final class AntigravityActivityTests: XCTestCase {
         )
 
         XCTAssertTrue(AntigravityActivity.transcriptRoots(home: home).isEmpty)
+    }
+
+    func testT3CodeACPBrainDirectoryIsIncludedInTranscriptRoots() throws {
+        let home = try makeRoot()
+        let t3Brain = home.appendingPathComponent(
+            ".t3/userdata/providers/antigravity/abc123/antigravity-acp/brain"
+        )
+        try FileManager.default.createDirectory(at: t3Brain, withIntermediateDirectories: true)
+
+        XCTAssertEqual(AntigravityActivity.transcriptRoots(home: home).map(\.path), [t3Brain.path])
+        XCTAssertEqual(AntigravityFlavor.acp.brainDirectories(home: home).map(\.path), [t3Brain.path])
     }
 
     // MARK: - What the row is called
@@ -555,6 +617,25 @@ final class AntigravityQuotaTests: XCTestCase {
         let body = Data(#"{"buckets":[{"name":"d","used":1,"limit":4}]}"#.utf8)
         XCTAssertEqual(AntigravityProvider.windows(in: body).count, 1)
     }
+
+    /// `cloudcode-pa` answers 200 with untouched 100%-remaining windows for
+    /// accounts metered on `daily-cloudcode-pa` (the default `--cloud_code_endpoint`
+    /// of `antigravity acp`), so `daily-` must be asked first.
+    func testDirectQuotaAsksDailyCloudCodeBeforeProd() {
+        XCTAssertEqual(
+            AntigravityProvider.quotaEndpoints.map(\.host),
+            ["daily-cloudcode-pa.googleapis.com", "cloudcode-pa.googleapis.com"]
+        )
+    }
+
+    /// `daily-cloudcode-pa` omits the Gemini group when queried with the `hub`
+    /// User-Agent, even for tokens read from the shared `gemini` / `antigravity`
+    /// Keychain item now written by `antigravity acp`, so ACP must be tried first.
+    func testDirectQuotaAsksACPUserAgentBeforeHub() {
+        XCTAssertEqual(AntigravityProvider.quotaUserAgents.count, 2)
+        XCTAssertTrue(AntigravityProvider.quotaUserAgents[0].hasPrefix("antigravity/acp/"))
+        XCTAssertTrue(AntigravityProvider.quotaUserAgents[1].hasPrefix("antigravity/hub/"))
+    }
 }
 
 /// What an unlicensed account actually gets: a count of its own, rather than a
@@ -710,6 +791,141 @@ final class AntigravityBridgeTests: XCTestCase {
         XCTAssertNil(endpoint.csrfToken)
     }
 
+    /// `agy --hub`, which the Antigravity IDE app starts, refuses a request
+    /// without its token (#597). The IDE passes it as `--csrf_token=<token>`.
+    func testTheHubCLISendsTheTokenItWasStartedWith() throws {
+        let table = """
+        14246 /Users/someone/.gemini/bin/agy --hub --hub-port=51112 \
+        --app_data_dir=antigravity --csrf_token=98a1fba9-0c6d --add-dir=/tmp
+        """
+        var askedFor: [Int] = []
+        let endpoint = try XCTUnwrap(
+            AntigravityBridge.discover(processTable: table, listeningPorts: { pid in
+                askedFor.append(pid)
+                return [51131, 51112]
+            })
+        )
+
+        XCTAssertEqual(endpoint.csrfToken, "98a1fba9-0c6d")
+        XCTAssertEqual(endpoint.ports, [51131, 51112])
+        XCTAssertEqual(askedFor, [14246])
+    }
+
+    /// A one-shot `agy` listens on nothing. Listed first, it used to end the
+    /// search, and the hub after it was never asked.
+    func testAnAgyThatIsNotListeningDoesNotHideTheHub() throws {
+        let table = """
+        500 /Users/someone/.local/bin/agy --print /usage
+        14246 /Users/someone/.gemini/bin/agy --hub --hub-port=51112 --csrf_token=t0k
+        """
+        let endpoint = try XCTUnwrap(
+            AntigravityBridge.discover(processTable: table, listeningPorts: { pid in
+                pid == 14246 ? [51131] : []
+            })
+        )
+
+        XCTAssertEqual(endpoint.csrfToken, "t0k")
+        XCTAssertEqual(endpoint.ports, [51131])
+    }
+
+    /// `agy --hub` carries a token as well, and a path on its line can say
+    /// `language_server`. Whichever comes first in the table, the IDE keeps
+    /// its place, in either form of its flag, and the hub is not taken for
+    /// the IDE.
+    func testTheIDEWinsOverAHubWithATokenInEitherOrder() throws {
+        let hub = "14246 /Users/someone/.gemini/bin/agy --hub --add-dir=/tmp/language_server --csrf_token=hub"
+        for ide in [
+            "29283 /Applications/Antigravity.app/Contents/Resources/bin/language_server --csrf_token ide",
+            "29283 /Applications/Antigravity.app/Contents/Resources/bin/language_server --csrf_token=ide",
+        ] {
+            for table in ["\(ide)\n\(hub)", "\(hub)\n\(ide)"] {
+                let endpoint = try XCTUnwrap(
+                    AntigravityBridge.discover(processTable: table, listeningPorts: { _ in [1] })
+                )
+                XCTAssertEqual(endpoint.csrfToken, "ide", table)
+            }
+            XCTAssertTrue(AntigravityBridge.isIDE(Substring(ide)))
+        }
+        XCTAssertFalse(AntigravityBridge.isIDE(Substring(hub)))
+    }
+
+    /// `agy` is the CLI even when its path or arguments contain `Antigravity.app`.
+    func testAHubIsNotTakenForTheIDEByItsPathOrArguments() {
+        for hub in [
+            "500 /Applications/Antigravity.app/Contents/Resources/bin/agy --hub --csrf_token=t",
+            "501 /Users/someone/.gemini/bin/agy --hub --add-dir=/Users/someone/Antigravity.app",
+        ] {
+            XCTAssertFalse(AntigravityBridge.isIDE(Substring(hub)), hub)
+            XCTAssertEqual(AntigravityBridge.isRunning(flavor: .ide, processTable: hub), false, hub)
+            XCTAssertEqual(AntigravityBridge.isRunning(flavor: .cli, processTable: hub), true, hub)
+        }
+    }
+
+    func testAFlagIsReadInEitherForm() {
+        XCTAssertEqual(AntigravityBridge.value(of: "--x", in: "a --x 1 b"), "1")
+        XCTAssertEqual(AntigravityBridge.value(of: "--x", in: "a --x=2 b"), "2")
+        XCTAssertNil(AntigravityBridge.value(of: "--x", in: "a --xy=3 b"))
+        XCTAssertNil(AntigravityBridge.value(of: "--x", in: "a --x="))
+        XCTAssertNil(AntigravityBridge.value(of: "--x", in: "a --x"))
+        XCTAssertEqual(AntigravityBridge.value(of: "--x", in: "a --x=abc== b"), "abc==")
+        // The first non-empty value wins, in either form.
+        XCTAssertEqual(AntigravityBridge.value(of: "--x", in: "a --x=2 --x"), "2")
+        XCTAssertEqual(AntigravityBridge.value(of: "--x", in: "a --x=1 --x 2"), "1")
+        XCTAssertEqual(AntigravityBridge.value(of: "--x", in: "a --x 1 --x=2"), "1")
+        XCTAssertEqual(AntigravityBridge.value(of: "--x", in: "a --x= --x=2"), "2")
+    }
+
+    func testAntigravityACPProcessIsFoundWithoutToken() throws {
+        let table = """
+        1 /sbin/launchd
+        9143 /Users/someone/.t3/tools/antigravity-acp/darwin-arm64/versions/abc/antigravity acp --gemini-dir /Users/someone/.t3/userdata/providers/antigravity/hash --app-data-dir antigravity-acp
+        """
+        let endpoint = try XCTUnwrap(
+            AntigravityBridge.discover(processTable: table, listeningPorts: { pid in
+                XCTAssertEqual(pid, 9143)
+                return [64328, 64329]
+            })
+        )
+
+        XCTAssertNil(endpoint.csrfToken)
+        XCTAssertEqual(endpoint.ports, [64328, 64329])
+    }
+
+    func testAntigravityBinaryCLIIsFoundAndAppBundleIsNot() throws {
+        let cliTable = "800 /Users/someone/.local/bin/antigravity"
+        let endpoint = try XCTUnwrap(
+            AntigravityBridge.discover(processTable: cliTable, listeningPorts: { _ in [51234] })
+        )
+        XCTAssertNil(endpoint.csrfToken)
+        XCTAssertEqual(endpoint.ports, [51234])
+
+        let appTable = "900 /Applications/Antigravity.app/Contents/MacOS/Antigravity"
+        XCTAssertNil(AntigravityBridge.discover(processTable: appTable, listeningPorts: { _ in [51234] }))
+    }
+
+    /// Hosts such as T3 Code keep more than one `antigravity acp` process open;
+    /// a first process with no bound ports yet must not hide a live sibling.
+    func testMultipleACPProcessesCollectPortsAcrossSiblings() throws {
+        let table = """
+        354 /Users/someone/.t3/tools/antigravity-acp/darwin-arm64/versions/abc/antigravity acp --gemini-dir /a --app-data-dir antigravity-acp
+        9143 /Users/someone/.t3/tools/antigravity-acp/darwin-arm64/versions/abc/antigravity acp --gemini-dir /a --app-data-dir antigravity-acp
+        9200 /Users/someone/.t3/tools/antigravity-acp/darwin-arm64/versions/abc/antigravity acp --gemini-dir /a --app-data-dir antigravity-acp
+        """
+        let endpoint = try XCTUnwrap(
+            AntigravityBridge.discover(processTable: table, listeningPorts: { pid in
+                switch pid {
+                case 354: return []
+                case 9143: return [63131, 63132]
+                case 9200: return [64328, 63131]
+                default: return []
+                }
+            })
+        )
+
+        XCTAssertNil(endpoint.csrfToken)
+        XCTAssertEqual(endpoint.ports, [63131, 63132, 64328])
+    }
+
     /// The IDE keeps its place: it is the one that needs the token, and sending
     /// none to it is the one way to be refused.
     func testTheIDEWinsWhenBothAreRunning() throws {
@@ -734,6 +950,31 @@ final class AntigravityBridgeTests: XCTestCase {
                 "\(command) was taken for the Antigravity CLI"
             )
         }
+    }
+
+    func testAgyHubBridgeIsNotTreatedAsQuotaCLI() {
+        let table = """
+        7148 /Users/user/.gemini/bin/agy --hub --hub-port=54478 --app_data_dir=antigravity
+        91826 /Applications/Antigravity.app/Contents/Resources/bin/language_server --standalone --https_server_port 0 --app_data_dir antigravity --read_host_bridge_token_from_stdin
+        """
+        XCTAssertNil(
+            AntigravityBridge.discover(processTable: table, listeningPorts: { _ in [54478] })
+        )
+    }
+
+    func testDiscoverSkipsAgyHubAndFindsStandaloneCLI() throws {
+        let table = """
+        7148 /Users/user/.gemini/bin/agy --hub --hub-port=54478 --app_data_dir=antigravity
+        34221 /Users/user/.local/bin/agy
+        """
+        let endpoint = try XCTUnwrap(
+            AntigravityBridge.discover(processTable: table, listeningPorts: { pid in
+                XCTAssertEqual(pid, 34221)
+                return [54166, 54167]
+            })
+        )
+        XCTAssertNil(endpoint.csrfToken)
+        XCTAssertEqual(endpoint.ports, [54166, 54167])
     }
 
     func testItParsesPortsFromLSOF() {
@@ -1246,9 +1487,196 @@ final class AntigravityActivityMonitorTests: XCTestCase {
         XCTAssertEqual(sessions.first?.detail, "Permission")
     }
 
+    private static func lines(_ records: [String]) -> Data {
+        Data(records.joined(separator: "\n").utf8)
+    }
+
+    /// A sub-agent hands back with a `finish` tool call, which used to read as work in progress.
+    func testFinishEndsTheTurn() {
+        let tail = Self.lines([
+            "{\"type\": \"USER_INPUT\"}",
+            "{\"type\": \"PLANNER_RESPONSE\", \"tool_calls\": [{\"name\": \"finish\"}]}",
+            "{\"type\": \"GENERIC\"}",
+        ])
+        XCTAssertEqual(AntigravityActivityMonitor.parseState(inTail: tail).state, .idle)
+    }
+
+    /// A tool result after an ordinary tool call means the model has yet to answer.
+    func testAToolResultAfterAToolCallIsStillWorking() {
+        let tail = Self.lines([
+            "{\"type\": \"USER_INPUT\"}",
+            "{\"type\": \"PLANNER_RESPONSE\", \"tool_calls\": [{\"name\": \"run_command\"}]}",
+            "{\"type\": \"GENERIC\"}",
+        ])
+        XCTAssertEqual(AntigravityActivityMonitor.parseState(inTail: tail).state, .busy)
+    }
+
+    /// A background task reported back, so the model answers next.
+    func testASystemMessageAfterAnAnswerIsStillWorking() {
+        let tail = Self.lines([
+            "{\"type\": \"USER_INPUT\"}",
+            "{\"type\": \"PLANNER_RESPONSE\"}",
+            "{\"type\": \"SYSTEM_MESSAGE\"}",
+        ])
+        XCTAssertEqual(AntigravityActivityMonitor.parseState(inTail: tail).state, .busy)
+    }
+
+    /// Once the question has a record after it, it was answered and the turn goes on.
+    func testAnAnsweredQuestionIsWorkingAgain() {
+        let tail = Self.lines([
+            "{\"type\": \"USER_INPUT\"}",
+            "{\"type\": \"PLANNER_RESPONSE\", \"tool_calls\": [{\"name\": \"ask_question\"}]}",
+            "{\"type\": \"GENERIC\"}",
+        ])
+        XCTAssertEqual(AntigravityActivityMonitor.parseState(inTail: tail).state, .busy)
+    }
+
+    /// A finished sub-agent turn must not linger as busy within the stale window.
+    func testAFinishedTranscriptDoesNotOutliveTheSuccessFlash() throws {
+        let content = [
+            "{\"type\": \"USER_INPUT\"}",
+            "{\"type\": \"PLANNER_RESPONSE\", \"tool_calls\": [{\"name\": \"finish\"}]}",
+            "{\"type\": \"GENERIC\"}",
+        ].joined(separator: "\n")
+        try transcript("done", modified: Date().addingTimeInterval(-20), content: content)
+        XCTAssertTrue(AntigravityActivityMonitor.read(root: root, staleAfter: 45).isEmpty)
+    }
+
+    /// Ported from #598: Windsurf's language server is not Antigravity's, the
+    /// newer app name is, and a one-shot `agy -p` is no CLI in use.
+    func testWindsurfAndOneShotProbesAreNotAntigravitySessions() {
+        let windsurf: Substring = "812 /Users/a/.vscode/extensions/codeium.codeium-1.2/dist/language_server_macos_arm --csrf_token abc"
+        XCTAssertFalse(AntigravityBridge.isIDE(windsurf))
+        XCTAssertNil(AntigravityBridge.discover(processTable: String(windsurf), listeningPorts: { _ in [5000] }))
+        XCTAssertTrue(AntigravityBridge.isIDE("90 /Applications/Antigravity IDE.app/Contents/MacOS/Electron"))
+        XCTAssertFalse(AntigravityBridge.isCLI("91 /opt/homebrew/bin/agy -p /usage --output-format json"))
+        XCTAssertFalse(AntigravityBridge.isCLI("92 /opt/homebrew/bin/agy --print /usage"))
+        XCTAssertTrue(AntigravityBridge.isCLI("93 /opt/homebrew/bin/agy"))
+    }
+
     func testNoTranscriptsIsQuietRatherThanAnError() {
         let absent = root.appendingPathComponent("nowhere")
         XCTAssertTrue(AntigravityActivityMonitor.read(root: absent, staleAfter: 45).isEmpty)
+    }
+
+    func testAnAPIKeyStoreIsLeftToTheGeminiAPIRing() throws {
+        let brain = root.appendingPathComponent("store/brain")
+        let dir = brain.appendingPathComponent("c1/.system_generated/logs")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try "{\"type\": \"USER_INPUT\"}".write(to: dir.appendingPathComponent("transcript.jsonl"),
+                                               atomically: true, encoding: .utf8)
+        let settings = root.appendingPathComponent("store/settings.json")
+        try "{\"modelProvider\":\"gemini\"}".write(to: settings, atomically: true, encoding: .utf8)
+
+        XCTAssertTrue(AntigravityActivityMonitor.read(roots: [brain], staleAfter: 45).isEmpty)
+
+        try FileManager.default.removeItem(at: settings)
+        let sessions = AntigravityActivityMonitor.read(roots: [brain], staleAfter: 45)
+        XCTAssertEqual(sessions.count, 1)
+        XCTAssertEqual(sessions.first?.state, .busy)
+    }
+
+    // MARK: Live steps from the CLI's conversation database
+
+    private static let userInput = "{\"type\": \"USER_INPUT\"}"
+    private static let answer = "{\"type\": \"PLANNER_RESPONSE\"}"
+    private static let runCommand = "{\"type\": \"PLANNER_RESPONSE\", \"tool_calls\": [{\"name\": \"run_command\"}]}"
+
+    private var brain: URL { root.appendingPathComponent("store/brain") }
+
+    /// A CLI conversation laid out as `agy` writes it: the transcript under
+    /// `store/brain/<id>` and, when `steps` is given, `store/conversations/<id>.db`.
+    /// Closed before the reader opens it, as a quit `agy` leaves it.
+    private func conversation(_ id: String, modified: Date, records: [String], steps: [Int]?) throws {
+        let dir = brain.appendingPathComponent("\(id)/.system_generated/logs")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent("transcript.jsonl")
+        try records.joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: file.path)
+
+        guard let steps else { return }
+        let conversations = root.appendingPathComponent("store/conversations")
+        try FileManager.default.createDirectory(at: conversations, withIntermediateDirectories: true)
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(conversations.appendingPathComponent("\(id).db").path, &db), SQLITE_OK)
+        sqlite3_exec(db, "PRAGMA journal_mode=WAL;", nil, nil, nil)
+        sqlite3_exec(db, "CREATE TABLE steps (idx INTEGER, status INTEGER);", nil, nil, nil)
+        for (idx, status) in steps.enumerated() {
+            sqlite3_exec(db, "INSERT INTO steps VALUES (\(idx), \(status));", nil, nil, nil)
+        }
+        sqlite3_close(db)
+    }
+
+    /// A command moved to the background leaves a transcript that reads as finished.
+    func testARunningToolStepKeepsAFinishedTranscriptBusy() throws {
+        try conversation("c1", modified: Date().addingTimeInterval(-120),
+                         records: [Self.userInput, Self.answer], steps: [3, 2])
+        let sessions = AntigravityActivityMonitor.read(root: brain, staleAfter: 45)
+        XCTAssertEqual(sessions.count, 1)
+        XCTAssertEqual(sessions.first?.state, .busy)
+    }
+
+    /// A long model answer reaches the transcript only when complete, so it is silence there.
+    func testAGeneratingModelIsBusyThroughTranscriptSilence() throws {
+        try conversation("c1", modified: Date().addingTimeInterval(-120),
+                         records: [Self.userInput], steps: [3, 8])
+        XCTAssertEqual(AntigravityActivityMonitor.read(root: brain, staleAfter: 45).first?.state, .busy)
+    }
+
+    /// A step waiting for approval is not in the transcript at all.
+    func testAStepAwaitingApprovalIsWaitingForPermission() throws {
+        try conversation("c1", modified: Date().addingTimeInterval(-120),
+                         records: [Self.userInput, Self.runCommand], steps: [3, 3, 9])
+        let sessions = AntigravityActivityMonitor.read(root: brain, staleAfter: 45)
+        XCTAssertEqual(sessions.first?.state, .waiting)
+        XCTAssertEqual(sessions.first?.detail, "Permission")
+    }
+
+    /// Status 2 is a tool running, not a permission prompt as it was once read.
+    func testStatusTwoIsNotWaiting() throws {
+        try conversation("c1", modified: Date(), records: [Self.userInput], steps: [3, 2])
+        XCTAssertEqual(AntigravityActivityMonitor.read(root: brain, staleAfter: 45).first?.state, .busy)
+    }
+
+    /// With nothing in flight, a quiet transcript expires as it always did.
+    func testOnlyFinishedStepsLetAQuietTranscriptExpire() throws {
+        try conversation("c1", modified: Date().addingTimeInterval(-120),
+                         records: [Self.userInput], steps: [3, 3])
+        XCTAssertTrue(AntigravityActivityMonitor.read(root: brain, staleAfter: 45).isEmpty)
+    }
+
+    /// A hard-killed `agy` leaves its row at 2 for good; the live-step window is the crash guard.
+    func testALiveStepIsNotBelievedPastTheWindow() throws {
+        try conversation("c1", modified: Date().addingTimeInterval(-700),
+                         records: [Self.userInput], steps: [3, 2])
+        XCTAssertTrue(AntigravityActivityMonitor.read(root: brain, staleAfter: 45).isEmpty)
+    }
+
+    /// A parallel session still working must not hide behind a newer finished one.
+    func testAnOlderConversationWithALiveStepWins() throws {
+        try conversation("done", modified: Date().addingTimeInterval(-20),
+                         records: [Self.userInput, Self.answer], steps: [3, 3])
+        try conversation("running", modified: Date().addingTimeInterval(-90),
+                         records: [Self.userInput], steps: [3, 2])
+        let sessions = AntigravityActivityMonitor.read(root: brain, staleAfter: 45)
+        XCTAssertEqual(sessions.count, 1)
+        XCTAssertEqual(sessions.first?.state, .busy)
+        XCTAssertEqual(sessions.first?.id, "antigravity.running")
+    }
+
+    /// An older conversation's tail is not consulted, so recency alone does not revive it.
+    func testAnOlderConversationWithoutALiveStepIsIgnored() throws {
+        try conversation("done", modified: Date().addingTimeInterval(-20),
+                         records: [Self.userInput, Self.answer], steps: [3, 3])
+        try conversation("quiet", modified: Date().addingTimeInterval(-30),
+                         records: [Self.userInput], steps: [3, 3])
+        XCTAssertTrue(AntigravityActivityMonitor.read(root: brain, staleAfter: 45).isEmpty)
+    }
+
+    /// The editor writes no database, and its stores must keep working on the transcript alone.
+    func testATranscriptWithoutADatabaseStillReadsAsWorking() throws {
+        try conversation("c1", modified: Date(), records: [Self.userInput], steps: nil)
+        XCTAssertEqual(AntigravityActivityMonitor.read(root: brain, staleAfter: 45).first?.state, .busy)
     }
 }
 
@@ -2071,6 +2499,17 @@ final class AntigravityFlavorSelectionTests: XCTestCase {
         XCTAssertTrue(running.contains(.acp))
     }
 
+    func testRunningFlavorsDistinguishesAntigravityACPFromCLI() {
+        let acpTable = "9143 /Users/someone/.t3/tools/antigravity-acp/darwin-arm64/versions/abc/antigravity acp --gemini-dir /a"
+        XCTAssertEqual(AntigravityFlavor.runningFlavors(processTable: acpTable), [.acp])
+
+        let agyACPTable = "9144 /usr/local/bin/agy acp"
+        XCTAssertEqual(AntigravityFlavor.runningFlavors(processTable: agyACPTable), [.acp])
+
+        let cliTable = "9145 /usr/local/bin/antigravity"
+        XCTAssertEqual(AntigravityFlavor.runningFlavors(processTable: cliTable), [.cli])
+    }
+
     func testFlavorDisplayNames() {
         XCTAssertEqual(AntigravityFlavor.ide.displayName, "Antigravity IDE")
         XCTAssertEqual(AntigravityFlavor.cli.displayName, "Antigravity CLI")
@@ -2253,7 +2692,291 @@ final class AntigravityOmpUsageTests: XCTestCase {
           102   900 /Applications/Antigravity.app/language_server_macos_arm --standalone --app_data_dir codenotch-bridge --csrf_token b
           103     1 /Applications/Antigravity.app/language_server_macos_arm --app_data_dir antigravity --csrf_token c
           104     1 /bin/zsh -c echo --app_data_dir codenotch-bridge
+          105     1 /usr/bin/python3 /opt/tools/language_server_monitor.py --app_data_dir=codenotch-bridge
         """
         XCTAssertEqual(AntigravityBridge.orphanPIDs(in: table), [101])
+    }
+
+    func testIsACPDetectsAntigravityACPSubcommand() {
+        XCTAssertTrue(AntigravityBridge.isACP(
+            "  33412 /Users/me/.t3/tools/antigravity-acp/darwin-arm64/antigravity acp --gemini-dir /tmp/x"
+        ))
+        XCTAssertFalse(AntigravityBridge.isACP(
+            "  33413 /Users/me/.local/bin/antigravity --version"
+        ))
+        XCTAssertFalse(AntigravityBridge.isACP(
+            "  33414 /bin/zsh -c antigravity acp"
+        ))
+    }
+
+    /// When `daily-cloudcode-pa` omits the chosen family for the legacy hub UA,
+    /// `quota` retries `daily-cloudcode-pa` with the ACP UA before falling back
+    /// to `cloudcode-pa` (whose legacy pool reports 0% for Gemini 4 usage).
+    func testQuotaRetriesDailyWithACPUserAgentWhenHubOmitsPreferredFamily() async throws {
+        let key = "antigravityHeadlineModel"
+        let saved = UserDefaults.standard.string(forKey: key)
+        UserDefaults.standard.set(AntigravityHeadlineModel.gemini.rawValue, forKey: key)
+        defer {
+            if let saved {
+                UserDefaults.standard.set(saved, forKey: key)
+            } else {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+        }
+
+        QuotaEndpointStub.reset()
+        let provider = AntigravityProvider(session: QuotaEndpointStub.session())
+        let windows = try await provider.quota(token: "tok", isACP: false) ?? []
+        let byID = Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) })
+
+        XCTAssertEqual(QuotaEndpointStub.requests.map(\.host), [
+            "daily-cloudcode-pa.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com"
+        ])
+        XCTAssertTrue(QuotaEndpointStub.requests[0].ua.hasPrefix("antigravity/hub/"))
+        XCTAssertTrue(QuotaEndpointStub.requests[1].ua.hasPrefix("antigravity/acp/"))
+        XCTAssertEqual(try XCTUnwrap(byID["gemini-5h"]?.usedFraction), 0.23, accuracy: 1e-6)
+        XCTAssertEqual(try XCTUnwrap(byID["gemini-weekly"]?.usedFraction), 0.06, accuracy: 1e-6)
+        XCTAssertNotNil(byID["3p-5h"])
+        XCTAssertNotNil(byID["3p-weekly"])
+    }
+}
+
+private final class QuotaEndpointStub: URLProtocol {
+    struct RecordedRequest: Equatable {
+        let host: String
+        let ua: String
+    }
+    private static let lock = NSLock()
+    private static var seen: [RecordedRequest] = []
+
+    static func reset() {
+        lock.lock(); seen = []; lock.unlock()
+    }
+
+    static var requests: [RecordedRequest] {
+        lock.lock(); defer { lock.unlock() }
+        return seen
+    }
+
+    static func session() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [QuotaEndpointStub.self]
+        return URLSession(configuration: config)
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let host = request.url?.host ?? ""
+        let ua = request.value(forHTTPHeaderField: "User-Agent") ?? ""
+        Self.lock.lock(); Self.seen.append(RecordedRequest(host: host, ua: ua)); Self.lock.unlock()
+        let body: String
+        if host == "daily-cloudcode-pa.googleapis.com" && ua.hasPrefix("antigravity/hub/") {
+            body = """
+            {"groups":[{"displayName":"Claude and GPT models","buckets":[
+              {"bucketId":"3p-5h","displayName":"Five Hour Limit Remaining","window":"5h","remainingFraction":1},
+              {"bucketId":"3p-weekly","displayName":"Weekly Limit Remaining","window":"weekly","remainingFraction":1}
+            ]}]}
+            """
+        } else {
+            body = """
+            {"groups":[
+              {"displayName":"Gemini Models","buckets":[
+                {"bucketId":"gemini-5h","displayName":"Five Hour Limit Remaining","window":"5h","remainingFraction":0.77},
+                {"bucketId":"gemini-weekly","displayName":"Weekly Limit Remaining","window":"weekly","remainingFraction":0.94}
+              ]},
+              {"displayName":"Claude and GPT models","buckets":[
+                {"bucketId":"3p-5h","displayName":"Five Hour Limit Remaining","window":"5h","remainingFraction":1},
+                {"bucketId":"3p-weekly","displayName":"Weekly Limit Remaining","window":"weekly","remainingFraction":1}
+              ]}
+            ]}
+            """
+        }
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200,
+                                       httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
+final class AntigravityUsageCLITests: XCTestCase {
+    func testOfficialCLIJSONEnvelopeIsParsedAndEpochZeroResetIsOmitted() throws {
+        let payload = Data("""
+        {
+          "conversation_id": "",
+          "status": "SUCCESS",
+          "response": "Gemini Models\\tWeekly Limit Remaining\\t16%\\t2026-12-12T21:51:37Z\\n",
+          "usage": {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
+          "command": {
+            "name": "usage",
+            "data": {
+              "groups": [
+                {
+                  "name": "Gemini Models",
+                  "buckets": [
+                    {
+                      "id": "gemini-weekly",
+                      "name": "Weekly Limit Remaining",
+                      "window": "weekly",
+                      "remaining_fraction": 0.1570938,
+                      "reset_time": "2026-12-12T21:51:37Z"
+                    },
+                    {
+                      "id": "gemini-5h",
+                      "name": "Five Hour Limit Remaining",
+                      "window": "5h",
+                      "remaining_fraction": 0.9424364,
+                      "reset_time": "2026-12-12T20:22:24Z"
+                    }
+                  ]
+                },
+                {
+                  "name": "Claude and GPT models",
+                  "buckets": [
+                    {
+                      "id": "3p-weekly",
+                      "name": "Weekly Limit Remaining",
+                      "window": "weekly",
+                      "remaining_fraction": 0.3512676,
+                      "reset_time": "2026-12-17T02:34:52Z"
+                    },
+                    {
+                      "id": "3p-5h",
+                      "name": "Five Hour Limit Remaining",
+                      "window": "5h",
+                      "remaining_fraction": 1,
+                      "reset_time": "1970-01-01T00:00:00Z"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+        """.utf8)
+
+        let windows = try AntigravityUsageCLI.parse(payload)
+        XCTAssertEqual(windows.map(\.id), ["gemini-5h", "gemini-weekly", "3p-5h", "3p-weekly"])
+        XCTAssertEqual(try XCTUnwrap(windows[0].usedFraction), 1 - 0.9424364, accuracy: 1e-6)
+        XCTAssertEqual(windows[0].group, "Gemini Models")
+        XCTAssertEqual(windows[0].label, "5-hour Limit")
+        XCTAssertEqual(windows[0].duration, 5 * 3600)
+        XCTAssertNotNil(windows[0].resetsAt)
+
+        XCTAssertEqual(try XCTUnwrap(windows[1].usedFraction), 1 - 0.1570938, accuracy: 1e-6)
+        XCTAssertEqual(windows[1].label, "Weekly Limit")
+        XCTAssertEqual(windows[1].duration, 7 * 86400)
+
+        XCTAssertEqual(try XCTUnwrap(windows[2].usedFraction), 0, accuracy: 1e-6)
+        XCTAssertNil(windows[2].resetsAt, "1970 epoch placeholder must be treated as no reset time")
+
+        XCTAssertEqual(try XCTUnwrap(windows[3].usedFraction), 1 - 0.3512676, accuracy: 1e-6)
+        XCTAssertNotNil(windows[3].resetsAt)
+    }
+
+    func testOfficialCLIFallsBackToTSVResponseWhenStructuredDataIsAbsent() throws {
+        let payload = Data("""
+        {
+          "status": "SUCCESS",
+          "response": "Gemini Models\\tWeekly Limit Remaining\\t16%\\t2026-12-12T21:51:37Z\\nGemini Models\\tFive Hour Limit Remaining\\t94%\\t2026-12-12T20:22:24Z\\nClaude and GPT models\\tFive Hour Limit Remaining\\t100%\\t1970-01-01T00:00:00Z\\n"
+        }
+        """.utf8)
+
+        let windows = try AntigravityUsageCLI.parse(payload)
+        XCTAssertEqual(windows.map(\.id), ["gemini-5h", "gemini-weekly", "3p-5h"])
+        XCTAssertEqual(try XCTUnwrap(windows[0].usedFraction), 0.06, accuracy: 1e-6)
+        XCTAssertEqual(try XCTUnwrap(windows[1].usedFraction), 0.84, accuracy: 1e-6)
+        XCTAssertEqual(try XCTUnwrap(windows[2].usedFraction), 0.0, accuracy: 1e-6)
+        XCTAssertNil(windows[2].resetsAt)
+    }
+
+    func testOfficialCLIRejectsErrorStatus() {
+        let payload = Data(#"{"status":"ERROR","response":"Not signed in"}"#.utf8)
+        XCTAssertThrowsError(try AntigravityUsageCLI.parse(payload))
+    }
+
+    func testOfficialCLILocateFindsHomebrewBinaryInIsolatedRoot() throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("agy-locate-\(UUID().uuidString)")
+        let home = root.appendingPathComponent("home")
+        let brewBin = root.appendingPathComponent("opt/homebrew/bin")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: brewBin, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let binary = brewBin.appendingPathComponent("agy")
+        try "#!/bin/sh\n".write(to: binary, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
+
+        let located = AntigravityUsageCLI.locate(home: home, root: root, environment: [:])
+        XCTAssertEqual(located?.binary.path, binary.path)
+    }
+
+    func testProviderPrefersOfficialCLIWithCachingWithoutCallingGoogle() async throws {
+        final class State: @unchecked Sendable {
+            private let lock = NSLock()
+            var calls = 0
+            var currentNow = ISO8601DateFormatter().date(from: "2026-12-12T10:00:00Z")!
+            var shouldFail = false
+            func nextCall() throws -> Data {
+                lock.lock(); defer { lock.unlock() }
+                calls += 1
+                if shouldFail { throw UsageProviderError.timedOut }
+                return Data("""
+                {"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+                  {"name":"Gemini Models","buckets":[
+                    {"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.8,"reset_time":"2026-12-12T15:00:00Z"},
+                    {"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.5,"reset_time":"2026-12-17T00:00:00Z"}
+                  ]}
+                ]}}}
+                """.utf8)
+            }
+            func advance(_ seconds: TimeInterval) {
+                lock.lock(); currentNow = currentNow.addingTimeInterval(seconds); lock.unlock()
+            }
+            func now() -> Date { lock.lock(); defer { lock.unlock() }; return currentNow }
+            func setFail(_ value: Bool) { lock.lock(); shouldFail = value; lock.unlock() }
+            func count() -> Int { lock.lock(); defer { lock.unlock() }; return calls }
+        }
+
+        let state = State()
+        let cli = AntigravityUsageCLI(binary: URL(fileURLWithPath: "/opt/homebrew/bin/agy")) {
+            try state.nextCall()
+        }
+        GoogleStub.reset()
+        let provider = AntigravityProvider(
+            session: GoogleStub.session(),
+            cli: cli,
+            cliRefreshInterval: 300,
+            liveCLIRefreshInterval: 120,
+            minManualRefreshInterval: 30,
+            now: { state.now() }
+        )
+
+        let first = try await provider.fetchSnapshot(freshness: .standard)
+        XCTAssertEqual(first.fidelity, .official)
+        XCTAssertEqual(state.count(), 1)
+        XCTAssertEqual(GoogleStub.requestCount, 0)
+
+        state.advance(60)
+        _ = try await provider.fetchSnapshot(freshness: .standard)
+        _ = try await provider.fetchSnapshot(freshness: .live)
+        XCTAssertEqual(state.count(), 1)
+
+        state.advance(70)
+        _ = try await provider.fetchSnapshot(freshness: .live)
+        XCTAssertEqual(state.count(), 2)
+
+        state.advance(35)
+        state.setFail(true)
+        let kept = try await provider.fetchSnapshot(freshness: .fromSource)
+        XCTAssertEqual(state.count(), 3)
+        XCTAssertEqual(kept.fidelity, .official)
+        XCTAssertEqual(GoogleStub.requestCount, 0)
     }
 }

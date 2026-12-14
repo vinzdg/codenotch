@@ -37,12 +37,18 @@ enum ProviderGlyph: String, Codable, Equatable {
     case kiro
     case amp
     case apify
+    case venice
     case minimax
     case ollama
     case ollamaLocal = "ollama-local"
     case lmstudio
     case omlx
     case llamaCpp = "llamacpp"
+    /// The Tasks ring: drawn from an SF Symbol, not a traced outline. Three
+    /// marks, because the ring is a checklist at rest and a timer in focus.
+    case tasks
+    case focus
+    case focusPaused = "focus-paused"
     /// The QianwenAI platform's own console mark, which is a different emblem
     /// from the local Qwen model brand in `.qwen` — a ring wearing this one is
     /// the platform account, not a model.
@@ -55,6 +61,13 @@ enum ProviderGlyph: String, Codable, Equatable {
     /// `glyph-mimo` asset (the way `.minimax` carries its own emblem). The
     /// `.outline` is only a fallback; the asset wins at draw time.
     case mimo
+    /// Qwen.ai's current mark — the blue geometric emblem carried by
+    /// `glyph-qwenai`, supplied by the user on 2026-11-26. It is a different
+    /// account from both the local Qwen model brand (`.qwen`) and the
+    /// QianwenAI platform (`.qianwenAI`).
+    case qwenAI = "qwenai"
+    /// Factory's mark, for Droid's Standard usage.
+    case droid
     /// The Manual provider's tally: a count kept by hand, drawn here rather
     /// than borrowed. It used to wear `.third`, which is Perplexity's mark —
     /// read in Settings as Perplexity, a provider Manual has nothing to do with.
@@ -113,7 +126,22 @@ enum ProviderGlyph: String, Codable, Equatable {
         // The "M" fills its box the way Kimi's "K" does, so it takes the same
         // evening-out.
         case .mimo: return 0.95
-        case .devin, .qwen, .gemma, .meta, .deepseek, .mistral, .manual: return 1.0
+        // The asset's viewBox is cropped to the mark, so it takes the same
+        // evening-out as the other asset-backed glyphs.
+        case .qwenAI: return 0.97
+        // The asset's viewBox is a square cropped to the ink, like Apify's.
+        case .droid: return 0.97
+        case .devin, .qwen, .gemma, .meta, .deepseek, .mistral, .venice, .manual, .tasks, .focus, .focusPaused: return 1.0
+        }
+    }
+
+    /// Glyphs drawn from SF Symbols rather than an outline of their own.
+    var symbolName: String? {
+        switch self {
+        case .tasks: return "checklist"
+        case .focus: return "play.fill"
+        case .focusPaused: return "pause.fill"
+        default: return nil
         }
     }
 
@@ -131,6 +159,8 @@ enum ProviderGlyph: String, Codable, Equatable {
         case .third: return Color(hex: 0x20808D)
         case .antigravity, .geminiSpark, .gemma: return Color(hex: 0x4285F4)
         case .qwen, .qianwenAI: return Color(hex: 0x615CED)
+        // The blue of Qwen.ai's current mark (#082DFF).
+        case .qwenAI: return Color(hex: 0x082DFF)
         case .meta: return Color(hex: 0x0866FF)
         case .deepseek: return Color(hex: 0x4D6BFE)
         case .mistral: return Color(hex: 0xFF7000)
@@ -156,7 +186,9 @@ enum ProviderGlyph: String, Codable, Equatable {
         // glyph-kimi in the asset catalogue are drawn instead.
         case .glm:    return GlyphOutline.glm
         case .devin, .qwen, .gemma, .meta, .deepseek, .mistral, .lmstudio,
-             .omlx, .qianwenAI, .qoder, .amp, .apify, .llamaCpp, .grokbot, .higgsfield, .krea: return []
+             .omlx, .qianwenAI, .qwenAI, .qoder, .amp, .apify, .llamaCpp, .grokbot,
+             .higgsfield, .krea, .droid, .venice,
+             .tasks, .focus, .focusPaused: return []
         case .grok:   return GlyphOutline.grok
         case .opencode: return GlyphOutline.opencode
         case .commandcode: return GlyphOutline.commandcode
@@ -210,6 +242,11 @@ struct ProviderGlyphView: View {
                 Image(nsImage: image)
                     .resizable()
                     .scaledToFit()
+            } else if let symbol = glyph.symbolName {
+                Image(systemName: symbol)
+                    .resizable()
+                    .scaledToFit()
+                    .padding(size * 0.12)
             } else if let image = NSImage(named: glyph.assetName) {
                 Image(nsImage: image)
                     .renderingMode(.template)

@@ -40,10 +40,11 @@ final class PiResponseMonitorTests: XCTestCase {
 
     func testCompletedCodexAndGrokResponsesMapToTheirUsageProviders() throws {
         try append(message(id: "codex", provider: "openai-codex") + "\n"
-            + message(id: "grok", provider: "xai") + "\n")
+            + message(id: "grok", provider: "xai") + "\n"
+            + message(id: "kimi", provider: "kimi-coding") + "\n")
 
         let result = PiSessionTailReader(startedAt: .distantPast).consume(session)
-        XCTAssertEqual(result.completedUsageProviderIDs, Set(["codex", "grok"]))
+        XCTAssertEqual(result.completedUsageProviderIDs, Set(["codex", "grok", "kimi"]))
     }
 
     func testSeveralCompletedResponsesForOneProviderCoalesce() throws {
@@ -155,6 +156,32 @@ final class PiResponseMonitorTests: XCTestCase {
         XCTAssertEqual(published["codex"], 0)
     }
 
+    /// A lane that exited mid-tool shares its directory with the lead still
+    /// running there, and neither is argv[0] `pi`.
+    @MainActor
+    func testRegisteredSessionIsSettledByItsAgentNotItsDirectory() throws {
+        try append(#"{"type":"session","id":"s","cwd":"/work/app"}"# + "\n"
+            + modelChange(provider: "anthropic", model: "claude-opus-5") + "\n" + user() + "\n"
+            + message(id: "tool", provider: "anthropic", model: "claude-opus-5", stop: "toolUse") + "\n")
+        var state = PiSessionLiveness.State.alive
+        var live: Set<String> = []
+        var published: [String: Int] = [:]
+        let monitor = PiResponseMonitor(directory: directory, startedAt: .distantPast,
+                                        livePiDirectories: { live },
+                                        liveness: { _ in state },
+                                        onResponse: { _ in },
+                                        onActivity: { published[$0] = $1.count })
+
+        monitor.consume([session.path])
+        monitor.sweep()
+        XCTAssertEqual(published["claude"], 1, "its agent runs, though no `pi` does")
+
+        state = .ended
+        live = ["/work/app"]
+        monitor.sweep()
+        XCTAssertEqual(published["claude"], 0, "the Pi in that directory is someone else")
+    }
+
     func testBuiltInModelFamiliesMapToTheirCards() {
         let mappings = [
             ("radius", "claude-opus-5", "claude"),
@@ -164,6 +191,8 @@ final class PiResponseMonitorTests: XCTestCase {
             ("radius", "gpt-5.6-sol", "codex"),
             ("xai", "grok-4.7", "grok"),
             ("radius", "kimi-k3", "kimi"),
+            ("radius", "kimi-k", "kimi"),
+            ("radius", "k3.1-pro", "kimi"),
             ("minimax", "MiniMax-M2", "minimax"),
             ("ollama", "qwen3", "ollama-local"),
             ("github-copilot", "gpt-5", "copilot"),

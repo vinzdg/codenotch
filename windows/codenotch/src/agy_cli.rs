@@ -208,6 +208,13 @@ fn parse_quota(text: &str) -> Result<Vec<LimitWindow>, String> {
         .lines()
         .filter(|line| line.contains("Limit Remaining") || (line.to_lowercase().contains("carbon") && line.contains("Limit")))
     {
+        // agy 1.5.23 prints an unavailable lane as `disabled`, with no percentage and no
+        // reset. That lane has no reading; skip it instead of voiding the whole report.
+        if !line.contains('%')
+            && line.split_whitespace().any(|t| t.eq_ignore_ascii_case("disabled"))
+        {
+            continue;
+        }
         let (left, reset) = line.rsplit_once('%').ok_or("Invalid CLI quota row")?;
         let (label, remaining_str) = left
             .trim()
@@ -222,11 +229,14 @@ fn parse_quota(text: &str) -> Result<Vec<LimitWindow>, String> {
         let resets_at = if reset.trim().is_empty() {
             None
         } else {
-            let ms = parse_reset_time(reset)?;
-            if ms < 0 {
-                return Err("Invalid quota reset time".into());
+            // agy 1.5.16 prints an untouched lane (100% left, no window started) with the Unix
+            // epoch, `1970-01-01T00:00:00Z`, as its reset: that lane has no reset yet. On a lane
+            // in use the epoch is still a bad reading.
+            match parse_reset_time(reset)? {
+                0 if remaining == 100.0 => None,
+                r if r > 0 => Some(r as u64),
+                _ => return Err("Invalid quota reset time".into()),
             }
-            (ms > 0).then_some(ms as u64)
         };
         let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
         if label.to_lowercase().contains("carbon") {
@@ -822,6 +832,45 @@ mod tests {
         ] {
             assert!(parse_quota(bad).is_err());
         }
+    }
+
+    #[test]
+    fn test_parse_quota_cli_1_5_16_untouched_lanes_reset_at_epoch() {
+        // agy 1.5.16, verbatim: lanes never used print the Unix epoch as their reset
+        let text = "Gemini Models\tWeekly Limit Remaining\t97%\t2026-12-01T05:21:05Z\nGemini Models\tFive Hour Limit Remaining\t94%\t2026-11-24T19:31:45Z\nClaude and GPT models\tWeekly Limit Remaining\t100%\t1970-01-01T00:00:00Z\nClaude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z\n";
+        let windows = parse_quota(text).expect("an untouched lane must not void the reading");
+        assert_eq!(windows.len(), 4);
+        assert_eq!(windows[0].id, "Gemini Models Five Hour Limit");
+        assert!((windows[0].used - 0.06).abs() < 1e-5);
+        assert!(windows[0].resets_at.is_some());
+        assert!((windows[1].used - 0.03).abs() < 1e-5);
+        assert!(windows[1].resets_at.is_some());
+        assert_eq!(windows[2].resets_at, None);
+        assert_eq!(windows[3].resets_at, None);
+        assert_eq!(windows[3].used, 0.0);
+
+        // The epoch is only "not started" on a full lane; on one in use it is still a bad reading
+        let used = text.replacen("Claude and GPT models\tWeekly Limit Remaining\t100%", "Claude and GPT models\tWeekly Limit Remaining\t80%", 1);
+        assert_eq!(parse_quota(&used).unwrap_err(), "Invalid quota reset time");
+    }
+
+    #[test]
+    fn test_parse_quota_cli_1_5_23_disabled_lane() {
+        // agy 1.5.23, verbatim: an unavailable lane prints `disabled` with no % and no reset
+        let text = "Gemini Models\tWeekly Limit Remaining\t49%\t2026-12-08T15:15:59Z\nGemini Models\tFive Hour Limit Remaining\t95%\t2026-12-04T00:12:57Z\nClaude and GPT models\tWeekly Limit Remaining\t0%\t2026-12-04T10:53:09Z\nClaude and GPT models\tFive Hour Limit Remaining\tdisabled\t\n";
+        let windows = parse_quota(text).expect("a disabled lane must not void the reading");
+        assert_eq!(windows.len(), 3);
+        assert_eq!(windows[0].id, "Gemini Models Five Hour Limit");
+        assert!((windows[0].used - 0.05).abs() < 1e-5);
+        assert_eq!(windows[1].id, "Gemini Models Weekly Limit");
+        assert!((windows[1].used - 0.51).abs() < 1e-5);
+        assert_eq!(windows[2].id, "Claude and GPT models Weekly Limit");
+        assert_eq!(windows[2].used, 1.0);
+        assert!(windows.iter().all(|w| w.resets_at.is_some()));
+
+        // A row without % that does not say `disabled` is still a bad reading
+        let bad = text.replace("disabled", "garbage");
+        assert_eq!(parse_quota(&bad).unwrap_err(), "Invalid CLI quota row");
     }
 
     #[test]

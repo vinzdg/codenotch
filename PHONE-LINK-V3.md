@@ -180,6 +180,74 @@ needs it before any key exists.
 Pairing request plaintext: `{"deviceId","name","platform"}`.
 Pairing response plaintext: `{"paired":true,"server","version","api":3,"deviceId"}`.
 
+## Snapshot body
+
+The plaintext of a snapshot or refresh response is the snapshot JSON in
+`docs/phone-link-protocol.md` §5, unchanged. On top of it the Mac may send the
+optional fields below, so a phone can draw the same cards the notch does.
+
+- Existing keys and their values do not change. A new field is **left out**
+  when the Mac has nothing to say, never sent as `null`, so a client that
+  ignores keys it does not know reads the snapshot as before. They need no new
+  `api` version: `/health` still says `3`.
+- Clients ignore keys they do not know, and treat an enum value they do not
+  know as the default.
+- Text fields (`headlineReading`, `summary`, `paceSummary`, `period`, row
+  names) are display copy, already in the Mac's language.
+- Dates are ISO-8601 UTC with `Z`, like the rest of the snapshot.
+
+Top level:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `ringSettings` | object | How this Mac draws its rings (below). |
+
+`ringSettings`: `showsRemaining` (rings and figures read what is left),
+`showsReading` (the figure under the ring), `showsWeeklyReading`, `weeklyRing`
+(`off`, `inside`, `outside`), `weeklyRingDashed`, `shutRingsWhenSpent`,
+`watchLimit` and `criticalLimit` (used fractions where the colour turns),
+`colorTransitionStyle` (`hardStep`, `ramp`), `accentColor` (`0xRRGGBB` as a
+number, the system accent already resolved), `busyIndicatorStyle` (`arc`,
+`breath`), `surfaceStyle` (`glass`, `darkGlass`, `solid`, `dock`),
+`resetTimeFormat` (`automatic`, `remaining`). Enum values are the Mac's
+persisted raw values.
+
+`providers[]`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `glyph` | string | The provider's mark, a `ProviderGlyph` raw value (`claude`, `openai`, …). |
+| `customIcon` | base64 PNG | A custom endpoint's own icon, at most 64 px. |
+| `fiveHourId` | string | The five-hour limit, by `windows[].id`. |
+| `weeklyId` | string | The window the weekly ring draws. Absent when it is already the headline. |
+| `compactWeeklyId` | string | The provider's declared second allowance, as the vendor reports it, even when it is the headline: for summaries that pair it with the five-hour limit. Usually the week, not always (Grok's is its credits). |
+| `weeklyExhausted` | `true` | `block` is a spent weekly or longer allowance rather than a pause the vendor reported. |
+| `headlineReading` | string | The figure the notch prints under the ring, e.g. `"38%"`. |
+| `headlinePace`, `weeklyPace` | number 0–1 | Where the pace tick sits on the headline and weekly rings. Only while the Mac shows usage pace. `weeklyPace` is for the provider's second window as drawn, so it is there even when `weeklyId` is left out because that window leads; the notch draws it only while `ringSettings.weeklyRing` is not `off`. |
+| `resetCredits` | object | `{availableCount, nextExpiry, checkedAt}`, only while at least one reset is available. The dates may be absent. |
+| `tokenHistory` | object | `{days: [{date: "yyyy-MM-dd", tokens}], lifetime, peak, longestTurnSeconds, currentStreakDays, longestStreakDays, today}`. `days` is the last 30 local days, oldest first, zero-filled; every other key may be absent. |
+| `projects` | object | `{period, currency, rows: [{name, percent, cost}]}`, the card's "what used it" list. `percent` is the figure the card prints for the row, in percent; `cost`, when priced, is in `currency` (ISO 4217). |
+
+`windows[]`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `group` | string | The heading the window sits under, e.g. one model's allowance. |
+| `detail` | string | A provider-specific value for count-only rows. |
+| `usedText` | string | Display text for `used` where the count is the wrong unit, e.g. `"$14.28"`. |
+| `prefersUsedText` | `true` | Show `usedText` in place of the percentage. |
+| `bandOverride` | string | The provider has already decided the colour: `ample`, `watch`, `critical`, `exhausted`. |
+| `summary` | string | The card's line for the window, e.g. `"38% Used · 62% left"`. |
+| `paceSummary` | string | e.g. `"4% deficit"`. Only while the Mac shows usage pace. |
+| `paceIsDeficit` | bool | Spending faster than the window elapses. |
+| `paceMarker` | number 0–1 | Where the pace tick sits on the window's bar. |
+
+`sessions[]`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `providerId` | string | The provider whose ring the session spins, by `providers[].id`. It can name a provider that `providers[]` leaves out (disconnected, or a local runtime). |
+
 ## Pairing window
 
 The pairing endpoint must be reachable only while a human is looking at the QR.

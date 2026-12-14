@@ -58,29 +58,53 @@ struct ClaudeProfile: Equatable, Hashable {
     /// needs authorization, so this costs no extra prompt per candidate.
     static func discover(home: URL = homeDirectory,
                          fileManager: FileManager = .default,
+                         configuredSlugs: Set<String> = [],
                          hasCredential: (ClaudeProfile) -> Bool = Self.hasKeychainCredential)
     -> [ClaudeProfile] {
-        let names = (try? fileManager.contentsOfDirectory(atPath: home.path)) ?? []
-        let extras = names.compactMap { name -> ClaudeProfile? in
-            guard let slug = slug(fromDirectoryName: name) else { return nil }
+        // Sorted, so of `.claude-ops` and `.claude_ops` — which share a slug,
+        // and the slug is the ring's id — the hyphen, the original spelling,
+        // comes first and keeps it.
+        let names = ((try? fileManager.contentsOfDirectory(atPath: home.path)) ?? []).sorted()
+        var bySlug: [String: ClaudeProfile] = [:]
+        for name in names {
+            guard let slug = slug(fromDirectoryName: name), bySlug[slug] == nil else { continue }
             let directory = home.appendingPathComponent(name)
-            guard isProfileDirectory(directory, fileManager: fileManager) else { return nil }
+            guard isProfileDirectory(directory, fileManager: fileManager) else { continue }
             let candidate = ClaudeProfile(slug: slug, configDirectory: directory)
             guard hasCredential(candidate) else {
                 Log.usage.debug("ignoring \(candidate.displayPath, privacy: .public): looks like a profile but has no token under \(candidate.keychainService, privacy: .public)")
-                return nil
+                continue
             }
-            return candidate
+            bySlug[slug] = candidate
         }
-        // `.claude-ops` and `.claude_ops` would share a slug, and the slug is
-        // the ring's id. The hyphen, the original spelling, keeps it.
-        var seen = Set<String>()
-        let unique = extras
-            .sorted { $0.configDirectory.lastPathComponent < $1.configDirectory.lastPathComponent }
-            .filter { seen.insert($0.slug!).inserted }
+        // Profiles added in Settings, listed before Claude Code has signed into
+        // them, so Sign in… has a row to start from.
+        for raw in configuredSlugs {
+            guard let slug = ProfileFamily.claude.normalizeSlug(raw), bySlug[slug] == nil else { continue }
+            let directory = home.appendingPathComponent("\(directoryPrefix)-\(slug)")
+            bySlug[slug] = ClaudeProfile(slug: slug, configDirectory: directory)
+        }
+        // Escouade gives each account its own `CLAUDE_CONFIG_DIR` under
+        // `~/.escouade/claude/<name>`. Same checks; the `escouade-` slug keeps
+        // them from colliding with a `~/.claude-<name>`, and they come last so
+        // the rings already on screen keep their places.
+        let escouadeRoot = home.appendingPathComponent(escouadeDirectory)
+        let escouade = ((try? fileManager.contentsOfDirectory(atPath: escouadeRoot.path)) ?? [])
+            .sorted()
+            .compactMap { name -> ClaudeProfile? in
+                let directory = escouadeRoot.appendingPathComponent(name)
+                guard !name.hasPrefix("."),
+                      isProfileDirectory(directory, fileManager: fileManager) else { return nil }
+                let candidate = ClaudeProfile(slug: "escouade-\(name)", configDirectory: directory)
+                return hasCredential(candidate) ? candidate : nil
+            }
         return [ClaudeProfile.default(home: home)]
-            + unique.sorted { $0.slug! < $1.slug! }
+            + bySlug.values.sorted { $0.slug! < $1.slug! }
+            + escouade
     }
+
+    /// Where Escouade keeps one Claude Code config directory per account.
+    static let escouadeDirectory = ".escouade/claude"
 
     /// Whether Claude Code has ever filed a token for this profile's directory.
     ///
@@ -284,6 +308,7 @@ struct ClaudeProfile: Equatable, Hashable {
             /// `claude_enterprise`, `claude_team` and so on: the kind of
             /// organization the account belongs to.
             let organizationType: String?
+            let planDisplayName: String?
         }
         let oauthAccount: Account?
     }
@@ -322,13 +347,17 @@ struct ClaudeProfile: Equatable, Hashable {
         return uuid
     }
 
-    /// The kind of organization this profile's account belongs to, as Claude
-    /// Code recorded it — `claude_enterprise` comes back as `enterprise`.
+    /// The plan this profile's account is on, as Claude Code last recorded it:
+    /// the plan's display name, else the kind of organization, with
+    /// `claude_enterprise` coming back as `enterprise`.
     ///
-    /// For a reading taken from Claude Desktop's cache, which carries no plan
-    /// of its own. That reading is matched to this profile by `organizationID`
-    /// from the same record, so the two cannot describe different accounts.
+    /// Preferred over the token's `subscriptionType`, which is written at
+    /// sign-in and never again, so an upgrade only ever reaches this record.
+    /// Also the only plan a reading from Claude Desktop's cache can have; that
+    /// reading is matched to this profile by `organizationID` from the same
+    /// record, so the two cannot describe different accounts.
     func organizationPlan() -> String? {
+        if let name = account()?.planDisplayName?.nonEmptyPlan { return name }
         guard let type = account()?.organizationType?.nonEmptyPlan else { return nil }
         let prefix = "claude_"
         return type.hasPrefix(prefix) ? String(type.dropFirst(prefix.count)).nonEmptyPlan : type

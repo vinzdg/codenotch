@@ -15,6 +15,16 @@ enum Design {
     /// A distance measured in design-frame pixels, in points.
     static func px(_ pixels: CGFloat) -> CGFloat { pixels * scale }
 
+    /// `points` rounded to whole device pixels, at least one. For a stroke
+    /// whose position moves: the renderer snaps each of its edges to the
+    /// pixel grid, so a width between two pixel counts draws as one count or
+    /// the other depending on where it lands, and a moving mark grows and
+    /// shrinks as it moves. A whole number of pixels draws the same anywhere.
+    static func devicePixels(_ points: CGFloat, scale displayScale: CGFloat) -> CGFloat {
+        guard displayScale > 0 else { return points }
+        return max((points * displayScale).rounded(), 1) / displayScale
+    }
+
     /// Cap-height fraction of an em for SF Pro. Text in the frame can only be
     /// measured by its cap height, so this converts back to a point size.
     private static let capRatio: CGFloat = 0.714

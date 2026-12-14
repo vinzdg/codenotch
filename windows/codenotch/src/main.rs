@@ -13,6 +13,7 @@ mod state;
 mod tray;
 mod traymenu;
 mod usage;
+mod claude_desktop_cache;
 mod claude_auth;
 mod claude_accounts;
 mod taskbar;
@@ -36,6 +37,7 @@ mod opencode;
 mod commandcode;
 mod qoder;
 mod mistral;
+mod workbuddy;
 mod agy_cli;
 mod glyphs;
 mod trayicon;
@@ -90,6 +92,8 @@ pub struct AppState {
     pub qoder: Mutex<usage::UsageSnapshot>,
     /// Mistral AI / Mistral Vibe monthly budget snapshot.
     pub mistral: Mutex<usage::UsageSnapshot>,
+    /// WorkBuddy session snapshot, read from ~/.workbuddy/workbuddy.db's session_usage table.
+    pub workbuddy: Mutex<usage::UsageSnapshot>,
     /// Provider glyph cache, collected at launch and again on a tray refresh
     pub glyphs: Mutex<std::collections::HashMap<String, glyphs::Glyph>>,
     /// Working state of the non-Claude providers (Cursor reports it; Codex and Antigravity are inferred from recent writes)
@@ -104,20 +108,50 @@ fn resolved_lang(raw: &str) -> String {
     }
 }
 
+/// Recovers the inner value from a poisoned mutex rather than cascading a panic across every
+/// background thread that touches shared state (#316).
+pub(crate) fn lock_or_recover<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub(crate) fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    let raw = if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "non-string panic payload".to_string()
+    };
+    raw.chars().take(300).collect()
+}
+
+/// Release builds run with `windows_subsystem = "windows"` and have no stderr, so an unhandled
+/// panic on a background thread would otherwise vanish without leaving a trace in run.log (#316).
+fn install_panic_hook() {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current().name().unwrap_or("unnamed").to_string();
+        let where_at = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "unknown location".into());
+        let msg = panic_message(info.payload());
+        applog(&format!("PANIC on thread {thread} at {where_at}: {msg}"));
+        default_hook(info);
+    }));
+}
+
 /// The notch size chosen in Settings: Small, Medium or Large, as a multiple of the designed size.
 pub fn ui_scale(app: &AppHandle) -> f64 {
     let st = app.state::<AppState>();
-    let c = st.cfg.lock().unwrap();
+    let c = lock_or_recover(&st.cfg);
     config::snap_scale(c.scale)
 }
 
 pub fn broadcast(app: &AppHandle) {
     let st = app.state::<AppState>();
-    let snap = {
-        let store = st.store.lock().unwrap();
-        let cfg = st.cfg.lock().unwrap();
-        store.snapshot(&cfg.lang, &resolved_lang(&cfg.lang), i18n::clock_24h(), false)
-    };
+    let lang = lock_or_recover(&st.cfg).lang.clone();
+    let snap = lock_or_recover(&st.store).snapshot(&lang, &resolved_lang(&lang), i18n::clock_24h(), false);
     let _ = app.emit("state", &snap);
 }
 
@@ -586,14 +620,13 @@ pub fn apply_lang(app: &AppHandle, lang: &str) {
 
 #[tauri::command]
 fn get_state(state: tauri::State<AppState>) -> state::Snapshot {
-    let store = state.store.lock().unwrap();
-    let cfg = state.cfg.lock().unwrap();
-    store.snapshot(&cfg.lang, &resolved_lang(&cfg.lang), i18n::clock_24h(), false)
+    let lang = lock_or_recover(&state.cfg).lang.clone();
+    lock_or_recover(&state.store).snapshot(&lang, &resolved_lang(&lang), i18n::clock_24h(), false)
 }
 
 #[tauri::command]
 fn get_usage(state: tauri::State<AppState>) -> usage::UsageSnapshot {
-    state.usage.lock().unwrap().clone()
+    lock_or_recover(&state.usage).clone()
 }
 
 #[tauri::command]
@@ -622,6 +655,7 @@ pub(crate) fn refresh_provider(_app: &AppHandle, provider: &str) -> bool {
         "commandcode" => commandcode::request_refresh(),
         "qoder" => qoder::request_refresh(),
         "mistral" => mistral::request_refresh(),
+        "workbuddy" => workbuddy::request_refresh(),
         _ => return false,
     }
     true
@@ -674,6 +708,11 @@ fn get_qoder(state: tauri::State<AppState>) -> usage::UsageSnapshot {
 #[tauri::command]
 fn get_mistral(state: tauri::State<AppState>) -> usage::UsageSnapshot {
     state.mistral.lock().unwrap().clone()
+}
+
+#[tauri::command]
+fn get_workbuddy(state: tauri::State<AppState>) -> usage::UsageSnapshot {
+    state.workbuddy.lock().unwrap().clone()
 }
 
 #[tauri::command]
@@ -747,6 +786,8 @@ pub(crate) fn provider_page(provider: &str) -> Option<(&'static str, &'static st
         // The account page the SDK README documents (usage/plan and token minting live here)
         "qoder" => ("https://qoder.com/account/integrations", "qoder.com"),
         "mistral" => ("https://console.mistral.ai/billing", "console.mistral.ai"),
+        // WorkBuddy's own site; the usage it meters is local to the app, not a web dashboard
+        "workbuddy" => ("https://www.workbuddy.cn", "workbuddy.cn"),
         _ => return None,
     })
 }
@@ -1021,7 +1062,7 @@ fn log_js(msg: String) {
 fn focus_session(app: AppHandle, id: String) -> bool {
     let ppid = {
         let st = app.state::<AppState>();
-        let store = st.store.lock().unwrap();
+        let store = lock_or_recover(&st.store);
         store.ppid_of(&id)
     };
     match ppid {
@@ -1034,7 +1075,7 @@ fn focus_session(app: AppHandle, id: String) -> bool {
 fn dismiss_session(app: AppHandle, id: String) {
     {
         let st = app.state::<AppState>();
-        let mut store = st.store.lock().unwrap();
+        let mut store = lock_or_recover(&st.store);
         store.dismiss(&id);
     }
     broadcast(&app);
@@ -1321,6 +1362,9 @@ fn ring_window<'a>(
         "qoder" => by_id("quota"),
         // Sorted descending by usage percentage in mistral::parse_budgets so windows[0] leads.
         "mistral" => windows.first(),
+        // WorkBuddy's ring is the context window its session is filling; the credit row has no
+        // denominator, so it must not fall through to Antigravity's lane picker and be ringed
+        "workbuddy" => by_id("context").or_else(|| windows.iter().find(|w| w.metered())),
         _ => antigravity_lane(windows, antigravity_limit, antigravity_model),
     }
 }
@@ -1372,18 +1416,19 @@ fn lane_is(w: &usage::LimitWindow, limit: &str) -> bool {
 pub(crate) fn snapshot_of(app: &AppHandle, id: &str) -> usage::UsageSnapshot {
     let st = app.state::<AppState>();
     match id {
-        "codex" => st.codex.lock().unwrap().clone(),
-        "cursor" => st.cursor.lock().unwrap().clone(),
-        "grok" => st.grok.lock().unwrap().clone(),
-        "copilot" => st.copilot.lock().unwrap().clone(),
-        "gemini" => st.antigravity.lock().unwrap().clone(),
-        "glm" => st.glm.lock().unwrap().clone(),
-        "deepseek" => st.deepseek.lock().unwrap().clone(),
-        "opencode" => st.opencode.lock().unwrap().clone(),
-        "commandcode" => st.commandcode.lock().unwrap().clone(),
-        "qoder" => st.qoder.lock().unwrap().clone(),
-        "mistral" => st.mistral.lock().unwrap().clone(),
-        _ => st.usage.lock().unwrap().clone(),
+        "codex" => lock_or_recover(&st.codex).clone(),
+        "cursor" => lock_or_recover(&st.cursor).clone(),
+        "grok" => lock_or_recover(&st.grok).clone(),
+        "copilot" => lock_or_recover(&st.copilot).clone(),
+        "gemini" => lock_or_recover(&st.antigravity).clone(),
+        "glm" => lock_or_recover(&st.glm).clone(),
+        "deepseek" => lock_or_recover(&st.deepseek).clone(),
+        "opencode" => lock_or_recover(&st.opencode).clone(),
+        "commandcode" => lock_or_recover(&st.commandcode).clone(),
+        "qoder" => lock_or_recover(&st.qoder).clone(),
+        "mistral" => lock_or_recover(&st.mistral).clone(),
+        "workbuddy" => lock_or_recover(&st.workbuddy).clone(),
+        _ => lock_or_recover(&st.usage).clone(),
     }
 }
 
@@ -2041,12 +2086,13 @@ pub fn provider_label(id: &str) -> &'static str {
         "deepseek" => "DeepSeek Harness",
         "qoder" => "Qoder",
         "mistral" => "Mistral",
+        "workbuddy" => "WorkBuddy",
         _ => "Claude",
     }
 }
 
 /// Every provider the tray menu can offer, in the order the notch shows them.
-pub const TRAY_PROVIDER_IDS: [&str; 12] = ["claude", "codex", "glm", "opencode", "commandcode", "cursor", "grok", "copilot", "gemini", "deepseek", "qoder", "mistral"];
+pub const TRAY_PROVIDER_IDS: [&str; 13] = ["claude", "codex", "glm", "opencode", "commandcode", "cursor", "grok", "copilot", "gemini", "deepseek", "qoder", "mistral", "workbuddy"];
 
 /// Keeps the tray menu current. macOS rebuilds its menu as it opens; Tauri has no such hook, so it
 /// is rebuilt whenever a reading changes, and once a minute besides — otherwise "Resets in 12 min"
@@ -2079,7 +2125,7 @@ fn start_menu_updater(app: AppHandle) {
 fn ack_scan(app: &AppHandle) -> bool {
     let need = {
         let st = app.state::<AppState>();
-        let store = st.store.lock().unwrap();
+        let store = lock_or_recover(&st.store);
         store.has_done()
     };
     if !need {
@@ -2093,7 +2139,7 @@ fn ack_scan(app: &AppHandle) -> bool {
     let fg_name = maps.name.get(&fg).cloned().unwrap_or_default();
     let fg_is_claude_desktop = fg_name.contains("claude") && !fg_name.contains("codenotch");
     let st = app.state::<AppState>();
-    let mut store = st.store.lock().unwrap();
+    let mut store = lock_or_recover(&st.store);
     store.ack_done(|s| {
         if s.ppid == 0 {
             fg_is_claude_desktop
@@ -2195,6 +2241,7 @@ fn adopt_system_proxy() {
 }
 
 fn main() {
+    install_panic_hook();
     #[cfg(windows)]
     adopt_system_proxy();
     let args: Vec<String> = std::env::args().collect();
@@ -2243,7 +2290,10 @@ fn main() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if args.iter().any(|arg| arg == "--hook-start") {
+                return;
+            }
             // Opening Codenotch again while it runs brings Settings forward, as on the Mac: with the
             // tray icon hidden it is the way back. Logged too, for a rebuild that was not picked up.
             applog(&format!("single instance: another launch was refused; the running instance is build={BUILD} — quit it from the tray first if you just rebuilt"));
@@ -2265,6 +2315,7 @@ fn main() {
             commandcode: Mutex::new(commandcode::load_persisted()),
             qoder: Mutex::new(qoder::load_persisted()),
             mistral: Mutex::new(mistral::load_persisted()),
+            workbuddy: Mutex::new(workbuddy::load_persisted()),
             glyphs: Mutex::new(Default::default()),
             activity: Mutex::new(Vec::new()),
         })
@@ -2314,6 +2365,7 @@ fn main() {
             get_commandcode,
             get_qoder,
             get_mistral,
+            get_workbuddy,
             get_glyphs,
             get_activity,
             open_data_dir,
@@ -2413,7 +2465,10 @@ fn main() {
             updater::check_on_launch(&handle);
             // Honours the saved switches: a notch hidden last time stays hidden.
             apply_visibility(&handle);
-            server::start(handle.clone(), port);
+            server::start(handle.clone(), port).map_err(|error| {
+                applog(&format!("event server: {error}"));
+                std::io::Error::other(error)
+            })?;
             watcher::start(handle.clone());
             usage::start(handle.clone());
             codex::start(handle.clone());
@@ -2427,6 +2482,7 @@ fn main() {
             commandcode::start(handle.clone());
             qoder::start(handle.clone());
             mistral::start(handle.clone());
+            workbuddy::start(handle.clone());
             activity::start(handle.clone());
             reset_watch::start(handle.clone());
             // Collecting glyphs may read icon resources out of a few executables; do it off the main thread and push when done
@@ -2456,7 +2512,7 @@ fn main() {
                 std::thread::sleep(std::time::Duration::from_secs(30));
                 let changed = {
                     let st = sweeper.state::<AppState>();
-                    let mut s = st.store.lock().unwrap();
+                    let mut s = lock_or_recover(&st.store);
                     s.sweep()
                 };
                 if changed {
@@ -2466,7 +2522,7 @@ fn main() {
             // Persist the config (codenotch-hook reads the port from it)
             {
                 let st = handle.state::<AppState>();
-                let c = st.cfg.lock().unwrap();
+                let c = lock_or_recover(&st.cfg);
                 config::save(&c);
             }
             Ok(())

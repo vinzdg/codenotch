@@ -54,6 +54,9 @@ jobs:
       - name: Test Spanish card localization
         run: node --test scripts/test-es-i18n.cjs
 
+      - name: Test a missing card string falls back to English
+        run: node --test scripts/test-ui-fallback.cjs
+
       - name: Test notch percentage text
         run: node scripts/test-notch-pct.cjs
 
@@ -65,6 +68,18 @@ jobs:
 
       - name: Test Linux notch hover and contour
         run: node --test scripts/test-linux-notch.cjs
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: windows/package-lock.json
+
+      - name: Test Settings layout at Windows display scales
+        run: |
+          npm ci
+          npx playwright install chromium
+          npm run test:settings-layout
 
       - uses: dtolnay/rust-toolchain@stable
         with:

@@ -32,6 +32,40 @@ enum ReleaseNotes {
     static var all: [ReleaseNote] {
         [
             ReleaseNote(
+                version: "1.29.0",
+                headline: L10n.t("Mistral, Qwen.ai, Venice and Factory Droid rings, more accounts added right in Settings, an optional Tasks ring, and a Claude ring that reads Claude Code's newest /usage."),
+                changes: [
+                    ReleaseNote.Change(
+                        title: L10n.t("Claude, read right again"),
+                        detail: L10n.t("Newer Claude Code prints how far into a window you are, and the ring showed a dash; it reads every window again. An upgraded plan now shows its own name, such as Ultra.")
+                    ),
+                    ReleaseNote.Change(
+                        title: L10n.t("New rings"),
+                        detail: L10n.t("Mistral, Qwen.ai, Venice and Factory Droid, a ring per Kiro account, Kimi K models, and Claude accounts kept by Escouade.")
+                    ),
+                    ReleaseNote.Change(
+                        title: L10n.t("Accounts, without the Terminal"),
+                        detail: L10n.t("Add another Claude, Codex, Antigravity or Command Code account in Settings → Accounts, rescan without restarting, and choose which one is in use with Use Only This.")
+                    ),
+                    ReleaseNote.Change(
+                        title: L10n.t("A Tasks ring, if you want one"),
+                        detail: L10n.t("Today's tasks from Things, Reminders or Todoist as a ring, with a focus timer on it. Off unless you turn it on.")
+                    ),
+                    ReleaseNote.Change(
+                        title: L10n.t("Antigravity"),
+                        detail: L10n.t("Quota from Antigravity's own agy tool first, the real figure while the IDE runs, ACP hosts such as T3 Code, and a switch to leave the other model group off the card.")
+                    ),
+                    ReleaseNote.Change(
+                        title: L10n.t("Lighter and steadier"),
+                        detail: L10n.t("Far less CPU while it watches your sessions; Cursor falls back to cursor-agent when the editor's token is refused; sign-in works for profile folders with spaces; web sign-ins release their page after each read.")
+                    ),
+                    ReleaseNote.Change(
+                        title: L10n.t("More"),
+                        detail: L10n.t("A mini sidebar in Settings; sign-in actions gathered in Settings; Codedock names MCP tools properly and keeps its clock through a skill; a crisper pace tick; and more detail sent to Phone Link.")
+                    ),
+                ]
+            ),
+            ReleaseNote(
                 version: "1.28.0",
                 headline: L10n.t("Cursor reads again on its newest builds, sign-in buttons find their tools, and a ring that can lead with the fullest limit."),
                 changes: [

@@ -146,6 +146,35 @@ final class ClaudeProfileTests: XCTestCase {
         XCTAssertEqual(found[2].configDirectory.lastPathComponent, ".claude_ops")
     }
 
+    /// Escouade keeps one `CLAUDE_CONFIG_DIR` per account under
+    /// `~/.escouade/claude/<name>`. Those are accounts too, behind the same
+    /// marker and token checks, after the `~/.claude-*` ones so no ring moves.
+    func testEscouadeAccountsAreFound() throws {
+        let home = try home([
+            ".claude": ["settings.json"],
+            ".claude-work": ["settings.json"],
+            ".escouade/claude/pro": ["sessions"],
+            ".escouade/claude/perso": [".claude.json"],
+            ".escouade/claude/empty": [],
+            ".escouade/claude/mem": ["sessions"]
+        ])
+        let found = ClaudeProfile.discover(home: home,
+                                           hasCredential: { $0.configDirectory.lastPathComponent != "mem" })
+        XCTAssertEqual(found.map(\.id),
+                       ["claude", "claude-work", "claude-escouade-perso", "claude-escouade-pro"])
+        XCTAssertEqual(found[3].configDirectory.path,
+                       home.appendingPathComponent(".escouade/claude/pro").path)
+        XCTAssertEqual(found[3].accountFileURL.path,
+                       home.appendingPathComponent(".escouade/claude/pro/.claude.json").path)
+        XCTAssertEqual(found[3].displayName, "Claude (escouade-pro)")
+    }
+
+    /// No Escouade, no change.
+    func testAMissingEscouadeDirectoryChangesNothing() throws {
+        let home = try home([".claude": ["settings.json"], ".escouade": []])
+        XCTAssertEqual(ClaudeProfile.discover(home: home, hasCredential: signedIn).map(\.id), ["claude"])
+    }
+
     /// An empty directory is not a profile: a permanent "sign in" ring for an
     /// account that does not exist is worse than no ring.
     func testDirectoriesClaudeCodeHasNeverUsedAreIgnored() throws {
@@ -364,6 +393,28 @@ final class ClaudeProfileTests: XCTestCase {
         let profile = ClaudeProfile.default(home: home)
         XCTAssertEqual(profile.organizationPlan(), "enterprise")
         XCTAssertEqual(ClaudeOAuthProvider.planName(profile.organizationPlan()), "Enterprise")
+    }
+
+    func testThePlansDisplayNameWinsOverTheOrganizationType() throws {
+        let home = try accountHome(address: "one@example.com")
+        let json = #"{"oauthAccount":{"emailAddress":"one@example.com","organizationUuid":"org-one","organizationType":"claude_max","planDisplayName":"Ultra"}}"#
+        try Data(json.utf8).write(to: home.appendingPathComponent(".claude.json"))
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_800_000_600)],
+                                              ofItemAtPath: home.appendingPathComponent(".claude.json").path)
+
+        let profile = ClaudeProfile.default(home: home)
+        XCTAssertEqual(profile.organizationPlan(), "Ultra")
+        XCTAssertEqual(ClaudeOAuthProvider.planName(profile.organizationPlan()), "Ultra")
+    }
+
+    func testAnEmptyDisplayNameFallsBackToTheOrganizationType() throws {
+        let home = try accountHome(address: "one@example.com")
+        let json = #"{"oauthAccount":{"emailAddress":"one@example.com","organizationUuid":"org-one","organizationType":"claude_max","planDisplayName":" "}}"#
+        try Data(json.utf8).write(to: home.appendingPathComponent(".claude.json"))
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_800_000_700)],
+                                              ofItemAtPath: home.appendingPathComponent(".claude.json").path)
+
+        XCTAssertEqual(ClaudeProfile.default(home: home).organizationPlan(), "max")
     }
 
     /// An older record names no organization type, and then there is simply

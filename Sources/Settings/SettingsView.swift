@@ -27,7 +27,7 @@ extension View {
 /// crossing-and-notification machinery it switches is Notifications' to
 /// explain.
 private enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
-    case accounts, phone, deepseek, ollama, lmstudio, omlx, customEndpoints, remoteHosts, appearance, codedock, notifications, costs, general
+    case accounts, phone, deepseek, ollama, lmstudio, omlx, customEndpoints, remoteHosts, appearance, codedock, notifications, costs, tasks, general
 
     /// The sections the sidebar lists; Phone only once pairing is offered.
     static var visible: [SettingsSection] {
@@ -63,6 +63,7 @@ private enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .codedock:      return "Codedock"
         case .notifications: return L10n.t("Notifications")
         case .costs:         return L10n.t("Costs")
+        case .tasks:         return L10n.t("Tasks")
         case .general:       return L10n.t("General")
         }
     }
@@ -97,6 +98,7 @@ private enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .codedock:      return L10n.t("A pill beside the Dock that talks to your Claude Code sessions.")
         case .notifications: return L10n.t("What Codenotch tells you, and when.")
         case .costs:         return L10n.t("What each project spent of each login's allowance.")
+        case .tasks:         return L10n.t("The day's tasks on a ring, and a focus timer.")
         case .general:       return L10n.t("Startup, updates and everything else.")
         }
     }
@@ -115,6 +117,7 @@ private enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .codedock:      return "dock.rectangle"
         case .notifications: return "bell.badge.fill"
         case .costs:         return "banknote.fill"
+        case .tasks:         return "checklist"
         case .general:       return "gearshape.fill"
         }
     }
@@ -136,6 +139,7 @@ private enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .codedock:      return .orange
         case .notifications: return .red
         case .costs:         return .mint
+        case .tasks:         return .purple
         case .general:       return .gray
         }
     }
@@ -203,6 +207,7 @@ private struct SettingsSidebarRow: View {
     /// A red dot — a newer version waiting, on General.
     var badge: Bool = false
     var disclosure: Binding<Bool>? = nil
+    var isMini: Bool = false
     let select: () -> Void
 
     @State private var isHovered = false
@@ -214,6 +219,14 @@ private struct SettingsSidebarRow: View {
     private static let pill = RoundedRectangle(cornerRadius: 8, style: .continuous)
 
     var body: some View {
+        if isMini {
+            miniBody
+        } else {
+            fullBody
+        }
+    }
+
+    private var fullBody: some View {
         HStack(spacing: 10) {
             HStack(spacing: 10) {
                 icon
@@ -298,6 +311,71 @@ private struct SettingsSidebarRow: View {
         .accessibilityAction { activate() }
     }
 
+    private var miniBody: some View {
+        ZStack {
+            icon
+                .frame(width: 18)
+                .foregroundStyle(.white.opacity(isSelected ? 0.95 : isHovered ? 0.85 : 0.6))
+                .offset(x: isHovered && !isSelected && !reduceMotion ? 1.0 : 0)
+
+            if badge {
+                Circle()
+                    .fill(Color(nsColor: .systemRed))
+                    .frame(width: 7, height: 7)
+                    .offset(x: 10, y: -8)
+                    .transition(.scale.combined(with: .opacity))
+            } else if let count, count > 0 {
+                Text("\(count)")
+                    .font(.system(size: 9, weight: .bold).monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.85))
+                    .padding(.horizontal, 3)
+                    .background(Capsule().fill(Color.white.opacity(0.18)))
+                    .offset(x: 10, y: -7)
+            }
+        }
+        .frame(width: 44, height: 32)
+        .background {
+            ZStack {
+                if isHovered && !isSelected {
+                    Self.pill.fill(SettingsPalette.hovered)
+                        .transition(.opacity)
+                }
+                if isSelected {
+                    Self.pill
+                        .fill(SettingsPalette.selected)
+                        .overlay {
+                            Self.pill.strokeBorder(
+                                LinearGradient(colors: [.white.opacity(0.10), .white.opacity(0.02)],
+                                               startPoint: .top, endPoint: .bottom),
+                                lineWidth: 0.5)
+                        }
+                        .matchedGeometryEffect(id: "selection", in: selectionSpace)
+                }
+            }
+        }
+        .scaleEffect(isPressed && !reduceMotion ? 0.97 : 1)
+        .animation(.spring(response: 0.22, dampingFraction: 0.6), value: isPressed)
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.14)) { isHovered = hovering }
+        }
+        .onChange(of: isSelected) { selected in
+            if selected { bounce += 1 }
+        }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in if !isPressed { isPressed = true } }
+                .onEnded { value in
+                    isPressed = false
+                    if abs(value.translation.width) < 6, abs(value.translation.height) < 6 { activate() }
+                }
+        )
+        .help(section.title)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(section.title)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { activate() }
+    }
+
     /// Selecting Accounts should not also change its disclosure state. Once
     /// Accounts is already selected, the row remains a convenient larger
     /// target for folding its provider panes; the chevron stays an independent
@@ -367,6 +445,7 @@ private struct SettingsPressStyle: ButtonStyle {
 /// with the same hover pill, and a red that only shows once the pointer is on
 /// it — the one row here that does something irreversible.
 private struct SettingsQuitRow: View {
+    var isMini: Bool = false
     let quit: () -> Void
     @State private var isHovered = false
 
@@ -374,24 +453,31 @@ private struct SettingsQuitRow: View {
 
     var body: some View {
         Button(action: quit) {
-            HStack(spacing: 10) {
+            if isMini {
                 Image(systemName: "power")
-                    .font(.system(size: 12, weight: .regular))
-                    .frame(width: 18)
-                Text(L10n.t("Quit Codenotch"))
                     .font(.system(size: 13, weight: .regular))
+                    .frame(width: 44, height: 32)
+            } else {
+                HStack(spacing: 10) {
+                    Image(systemName: "power")
+                        .font(.system(size: 12, weight: .regular))
+                        .frame(width: 18)
+                    Text(L10n.t("Quit Codenotch"))
+                        .font(.system(size: 13, weight: .regular))
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .foregroundStyle(isHovered ? Self.hoverRed : Color.white.opacity(0.55))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isHovered ? SettingsPalette.hovered : Color.clear)
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
+        .foregroundStyle(isHovered ? Self.hoverRed : Color.white.opacity(0.55))
+        .background {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(isHovered ? SettingsPalette.hovered : Color.clear)
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .buttonStyle(SettingsPressStyle())
+        .help(L10n.t("Quit Codenotch"))
         .onHover { hovering in
             withAnimation(.easeOut(duration: 0.14)) { isHovered = hovering }
         }
@@ -457,12 +543,14 @@ struct SettingsView: View {
     /// feedback of its own on macOS, so without this the only sign it is
     /// clickable is the cursor.
     @State private var authorLinkHovered = false
-    /// A gesture for this sitting, not a setting: the sidebar comes back on
-    /// the next open, the same way a window's own sidebar toggle behaves.
+    /// Whether the sidebar is in compact icon-only mode.
+    @AppStorage("settingsSidebarCollapsed") private var isSidebarCollapsed = false
     /// A short-lived acknowledgement for the recenter action. The notch may
     /// already be centred, in which case the action has no visible movement;
     /// the acknowledgement keeps the button from feeling inert.
     @State private var didRecentre = false
+    @State private var newProfileFamily: ProfileFamily = .claude
+    @State private var newProfileSlug: String = ""
 
     /// Whether this Mac draws the notch as its own cutout — the one placement
     /// where the hardware sets the size outright, and so the only one where the
@@ -497,6 +585,7 @@ struct SettingsView: View {
     var previewSessionLimitAlert: (() -> Void)? = nil
     var previewWeeklyLimitAlert: (() -> Void)? = nil
     var sendTestNotification: (() -> Void)? = nil
+    var rescanProfiles: (() -> Void)? = nil
     @Environment(\.codenotchReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -607,30 +696,69 @@ struct SettingsView: View {
         .onReceive(preferences.$remoteHosts.receive(on: RunLoop.main)) { _ in
             accounts = providers()
         }
+        .onReceive(preferences.$configuredProfiles.receive(on: RunLoop.main)) { _ in
+            accounts = providers()
+        }
+    }
+
+    private func toggleSidebar() {
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+            isSidebarCollapsed.toggle()
+        }
+        NotificationCenter.default.post(name: .settingsSidebarToggled, object: isSidebarCollapsed)
     }
 
     /// The subject list: a full-height column on a shade lighter than the
     /// pane, the app's own mark and name at its head, plain white symbols
     /// rather than coloured badges, and the selection as a soft grey pill.
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: isSidebarCollapsed ? .center : .leading, spacing: 0) {
             // The band the traffic lights sit in.
             Color.clear.frame(height: SettingsView.headerHeight)
 
-            HStack(spacing: 10) {
-                Image(nsImage: NSApp.applicationIconImage)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: 22, height: 22)
-                Text("Codenotch")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white)
+            if isSidebarCollapsed {
+                Button(action: toggleSidebar) {
+                    Image(systemName: "sidebar.left")
+                        .font(.system(size: 13, weight: .regular))
+                        .foregroundStyle(.white.opacity(0.75))
+                        .frame(width: 32, height: 28)
+                        .background {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(Color.white.opacity(0.06))
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(SettingsPressStyle())
+                .help(L10n.t("Show Sidebar"))
+                .keyboardShortcut("s", modifiers: [.control, .command])
+                .padding(.bottom, 14)
+            } else {
+                HStack(spacing: 10) {
+                    Image(nsImage: NSApp.applicationIconImage)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: 22, height: 22)
+                    Text("Codenotch")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Spacer(minLength: 0)
+                    Button(action: toggleSidebar) {
+                        Image(systemName: "sidebar.left")
+                            .font(.system(size: 12, weight: .regular))
+                            .foregroundStyle(.white.opacity(0.55))
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(SettingsPressStyle())
+                    .help(L10n.t("Hide Sidebar"))
+                    .keyboardShortcut("s", modifiers: [.control, .command])
+                }
+                .padding(.horizontal, 18)
+                .padding(.bottom, 16)
             }
-            .padding(.horizontal, 18)
-            .padding(.bottom, 16)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: isSidebarCollapsed ? .center : .leading, spacing: isSidebarCollapsed ? 6 : 2) {
                     ForEach(SettingsSection.topLevel) { section in
                         SettingsSidebarRow(
                             section: section,
@@ -640,6 +768,7 @@ struct SettingsView: View {
                             badge: section == .general && updater.pending != nil,
                             disclosure: section == .accounts ? $accountsExpanded
                                 : section == .appearance ? $appearanceExpanded : nil,
+                            isMini: isSidebarCollapsed,
                             select: { selectSection(section) }
                         )
                         if section == .appearance, appearanceExpanded {
@@ -647,7 +776,8 @@ struct SettingsView: View {
                                 SettingsSidebarRow(section: child,
                                                    isSelected: selection == child,
                                                    selectionSpace: selectionSpace,
-                                                   indent: true,
+                                                   indent: isSidebarCollapsed ? false : true,
+                                                   isMini: isSidebarCollapsed,
                                                    select: { selectSection(child) })
                             }
                         }
@@ -656,40 +786,56 @@ struct SettingsView: View {
                                 SettingsSidebarRow(section: child,
                                                    isSelected: selection == child,
                                                    selectionSpace: selectionSpace,
-                                                   indent: true,
+                                                   indent: isSidebarCollapsed ? false : true,
+                                                   isMini: isSidebarCollapsed,
                                                    select: { selectSection(child) })
                             }
                         }
                     }
                 }
-                .padding(.horizontal, 10)
+                .padding(.horizontal, isSidebarCollapsed ? (SettingsView.miniSidebarWidth - 44) / 2 : 10)
             }
             .scrollIndicators(.never)
 
             Spacer(minLength: 0)
 
-            VStack(alignment: .leading, spacing: 6) {
-                SettingsQuitRow(quit: quit)
-                HStack(spacing: 8) {
-                    Text("Codenotch \(updater.currentVersion)")
-                        .font(.system(size: 11, weight: .regular))
-                        .foregroundStyle(.white.opacity(0.32))
-                    Spacer(minLength: 0)
-                    // Only once a check has found a newer version. Sparkle
-                    // downloads it in the background either way; this is for
-                    // someone who would rather have it now than on next launch.
+            if isSidebarCollapsed {
+                VStack(spacing: 8) {
                     if let newer = updater.pending {
-                        Button(L10n.t("Update")) { updater.reoffer() }
-                            .buttonStyle(SettingsButtonStyle(kind: .prominent, compact: true))
-                            .help(L10n.t("Version \(newer) is available"))
-                            .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                        Button { updater.reoffer() } label: {
+                            Circle()
+                                .fill(Color(nsColor: .systemBlue))
+                                .frame(width: 8, height: 8)
+                                .frame(width: 32, height: 24)
+                        }
+                        .buttonStyle(SettingsPressStyle())
+                        .help(L10n.t("Version \(newer) is available"))
                     }
+                    SettingsQuitRow(isMini: true, quit: quit)
                 }
-                .animation(.easeOut(duration: 0.2), value: updater.outcome)
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, 16)
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    SettingsQuitRow(isMini: false, quit: quit)
+                    HStack(spacing: 8) {
+                        Text("Codenotch \(updater.currentVersion)")
+                            .font(.system(size: 11, weight: .regular))
+                            .foregroundStyle(.white.opacity(0.32))
+                        Spacer(minLength: 0)
+                        if let newer = updater.pending {
+                            Button(L10n.t("Update")) { updater.reoffer() }
+                                .buttonStyle(SettingsButtonStyle(kind: .prominent, compact: true))
+                                .help(L10n.t("Version \(newer) is available"))
+                                .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                        }
+                    }
+                    .animation(.easeOut(duration: 0.2), value: updater.outcome)
+                    .padding(.horizontal, 10)
+                }
                 .padding(.horizontal, 10)
+                .padding(.bottom, 16)
             }
-            .padding(.horizontal, 10)
-            .padding(.bottom, 16)
         }
         // Opening a provider's pane from elsewhere must not land on a row
         // that is folded out of sight.
@@ -698,7 +844,7 @@ struct SettingsView: View {
             if SettingsSection.providerPanes.contains(section) { accountsExpanded = true }
             if SettingsSection.appearancePanes.contains(section) { appearanceExpanded = true }
         }
-        .frame(width: SettingsView.sidebarWidth)
+        .frame(width: isSidebarCollapsed ? SettingsView.miniSidebarWidth : SettingsView.sidebarWidth)
         .frame(maxHeight: .infinity)
         .background(SettingsPalette.sidebar)
         .overlay(alignment: .trailing) {
@@ -753,6 +899,7 @@ struct SettingsView: View {
         case .accounts:      accountsPane
         case .phone:         phonePane
         case .costs:         CostSettingsPane()
+        case .tasks:         TaskSettingsPane()
         case .deepseek:      DeepSeekPricingSettingsView(preferences: preferences)
         case .ollama:
             if let usageStore {
@@ -817,7 +964,11 @@ struct SettingsView: View {
                                cursorRefresh: cursorRefresh,
                                onDrop: { cursorRefresh += 1 },
                                takePlaceOf: { move($0, onto: account.id) },
-                               didConnect: { connect(account.id) })
+                               didConnect: { connect(account.id) },
+                               siblingCount: familyCount(for: account.id),
+                               hasOtherConnectedSibling: hasOtherConnectedSibling(for: account.id),
+                               switchActiveSeat: { switchActiveSeat(to: account.id) },
+                               removeProfile: canRemoveProfile(account.id) ? { removeConfiguredProfile(account.id) } : nil)
                 }
                 if connected.isEmpty {
                     Text(L10n.t("Nothing is connected, so the notch has no rings to draw."))
@@ -852,7 +1003,11 @@ struct SettingsView: View {
                                    cursorRefresh: cursorRefresh,
                                    onDrop: {},
                                    takePlaceOf: { _ in false },
-                                   didConnect: { connect(account.id) })
+                                   didConnect: { connect(account.id) },
+                                   siblingCount: familyCount(for: account.id),
+                                   hasOtherConnectedSibling: hasOtherConnectedSibling(for: account.id),
+                                   switchActiveSeat: { switchActiveSeat(to: account.id) },
+                                   removeProfile: canRemoveProfile(account.id) ? { removeConfiguredProfile(account.id) } : nil)
                     }
                     // Says what switching one back on will do, which is the
                     // only question this group raises.
@@ -875,6 +1030,47 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Section(L10n.t("Additional Accounts")) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Picker(L10n.t("Provider"), selection: $newProfileFamily) {
+                            ForEach(ProfileFamily.allCases) { family in
+                                Text(family.title).tag(family)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .frame(width: 150)
+
+                        TextField(L10n.t("Profile name (e.g. work, personal)"), text: $newProfileSlug)
+                            .textFieldStyle(.roundedBorder)
+                            .labelsHidden()
+                            .frame(maxWidth: 240)
+                            .onSubmit { addConfiguredProfile() }
+
+                        Button(L10n.t("Add Account")) {
+                            addConfiguredProfile()
+                        }
+                        .disabled(normalizedNewSlug == nil)
+
+                        Spacer(minLength: 4)
+
+                        Button {
+                            rescanProfiles?()
+                            accounts = providers()
+                        } label: {
+                            Label(L10n.t("Rescan"), systemImage: "arrow.clockwise")
+                        }
+                        .help(L10n.t("Scan your home directory for new profile folders without restarting Codenotch."))
+                    }
+
+                    Text(addProfileHint)
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .formStyle(.grouped)
@@ -1707,8 +1903,59 @@ struct SettingsView: View {
     }
 
     private func refreshVisibleState() {
+        rescanProfiles?()
         accounts = providers()
         displays = DisplayOption.connected
+    }
+
+    private var normalizedNewSlug: String? {
+        newProfileFamily.normalizeSlug(newProfileSlug)
+    }
+
+    private var addProfileHint: String {
+        let slug = normalizedNewSlug ?? "work"
+        let path = newProfileFamily.displayPath(forSlug: slug)
+        let name = newProfileFamily.displayName(forSlug: slug)
+        return L10n.t("Creates \(path) and adds \(name) above. Click Sign in on its row to authenticate without restarting Codenotch.")
+    }
+
+    private func addConfiguredProfile() {
+        guard let added = preferences.addProfile(family: newProfileFamily, slug: newProfileSlug) else { return }
+        newProfileSlug = ""
+        rescanProfiles?()
+        accounts = providers()
+        connect(added.id)
+    }
+
+    private func familyCount(for providerID: String) -> Int {
+        guard let family = ProfileFamily.family(forProviderID: providerID) else { return 1 }
+        return accounts.filter { ProfileFamily.family(forProviderID: $0.id) == family }.count
+    }
+
+    private func hasOtherConnectedSibling(for providerID: String) -> Bool {
+        guard let family = ProfileFamily.family(forProviderID: providerID) else { return false }
+        return accounts.contains {
+            $0.id != providerID
+                && ProfileFamily.family(forProviderID: $0.id) == family
+                && preferences.isConnected($0.id)
+        }
+    }
+
+    private func switchActiveSeat(to providerID: String) {
+        preferences.switchActiveProfile(to: providerID, among: accounts.map(\.id))
+        accounts = ProviderOrder.arrange(accounts, by: preferences.providerOrder, id: \.id)
+    }
+
+    private func canRemoveProfile(_ providerID: String) -> Bool {
+        guard ProfileFamily.isExtraProfile(providerID: providerID) else { return false }
+        return preferences.configuredProfiles.contains { $0.id == providerID }
+    }
+
+    private func removeConfiguredProfile(_ providerID: String) {
+        signOut(providerID)
+        preferences.removeProfile(id: providerID)
+        rescanProfiles?()
+        accounts = providers()
     }
 
     private var displayExplanation: String {
@@ -1755,6 +2002,7 @@ struct SettingsView: View {
     static let sidebarInset: CGFloat = 4
     static let sidebarCornerRadius: CGFloat = 14
     static let sidebarWidth: CGFloat = 220
+    static let miniSidebarWidth: CGFloat = 68
 
     /// The sidebar plus a detail pane wide enough for an account row's name,
     /// buttons and switch without crowding.
@@ -1807,7 +2055,7 @@ struct SettingsView: View {
     /// this, sees four blank rings and concludes it is broken — and the
     /// distinction that catches them out is Claude *Code*, not the Claude app.
     static var setupCopy: String {
-        L10n.t("Codenotch reads usage from tools already signed in on this Mac — it never asks for your password. Install and sign in to any of Claude Code (the terminal tool, not the Claude app), Cursor (the editor or cursor-agent), Codex, Antigravity, GLM, Grok, OpenCode, Command Code, GitHub Copilot, Kimi Code, Kiro, Amp, Apify, the Kilo CLI, Muse, Higgsfield, Krea or a Gemini API key (via Gemini CLI, OpenCode or Hermes), and its ring appears in the notch.")
+        L10n.t("Codenotch reads usage from tools already signed in on this Mac — it never asks for your password. Install and sign in to any of Claude Code (the terminal tool, not the Claude app), Cursor (the editor or cursor-agent), Codex, Antigravity, GLM, Grok, OpenCode, Command Code, GitHub Copilot, Kimi Code, Kiro, Amp, Apify, the Kilo CLI, Muse, Higgsfield, Krea, Mistral or a Gemini API key (via Gemini CLI, OpenCode, Hermes or Antigravity CLI), and its ring appears in the notch.")
     }
 
     /// Said before it happens rather than after. A system dialogue asking to
@@ -2060,6 +2308,10 @@ private struct AccountRow: View {
     /// Called after this row is switched on, so the list can decide where it
     /// now belongs. The row itself cannot: it can see only itself.
     let didConnect: () -> Void
+    var siblingCount: Int = 1
+    var hasOtherConnectedSibling: Bool = false
+    var switchActiveSeat: (() -> Void)? = nil
+    var removeProfile: (() -> Void)? = nil
 
     @Environment(\.codenotchReduceTransparency) private var reduceTransparency
 
@@ -2228,6 +2480,24 @@ private struct AccountRow: View {
                         .help(destination.help)
                 }
 
+                if siblingCount > 1, hasOtherConnectedSibling, let switchActiveSeat {
+                    Button(L10n.t("Use Only This")) { switchActiveSeat() }
+                        .controlSize(.small)
+                        .help(L10n.t("Switch the active ring to \(displayName) and turn off the other accounts for this provider."))
+                }
+
+                if let removeProfile {
+                    Button {
+                        removeProfile()
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(SettingsIconButtonStyle())
+                    .help(L10n.t("Remove \(displayName) from Codenotch. Existing credentials on disk are never deleted."))
+                }
+
                 Toggle(provider.name, isOn: binding)
                     .toggleStyle(.switch)
                     .controlSize(.small)
@@ -2348,6 +2618,12 @@ private struct AccountRow: View {
                 .onChange(of: preferences.antigravityHeadlineModel) { _ in
                     refresh(provider.id)
                 }
+
+                Toggle(L10n.t("Show the other models"), isOn: $preferences.showAntigravityOtherModels)
+                    .help(L10n.t("Off lists only the model data chosen above in the hover card."))
+                    .onChange(of: preferences.showAntigravityOtherModels) { _ in
+                        refresh(provider.id)
+                    }
             }
 
             // Google publishes no limit for a bare API key, so the ring fills
@@ -2457,11 +2733,17 @@ private struct AccountRow: View {
             if provider.id == "apify" {
                 apifyTokenEntry
             }
+            if provider.id == "venice" {
+                veniceKeyEntry
+            }
             if provider.id == "higgsfield" {
                 higgsfieldKeyEntry
             }
             if provider.id == "krea" {
                 kreaKeyEntry
+            }
+            if provider.id == "mistral" {
+                mistralKeyEntry
             }
         }
     }
@@ -2588,6 +2870,41 @@ private struct AccountRow: View {
         .padding(.top, 2)
     }
 
+    /// The API key input for Venice. Stored in the keychain on Save, then a
+    /// refresh is triggered so the ring picks up the key without a relaunch.
+    @State private var veniceKey = ""
+    @State private var veniceKeySaved = false
+
+    private var veniceKeyEntry: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(L10n.t("Venice API key"))
+                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                SecureField(L10n.t("Paste your key"), text: $veniceKey)
+                    .textContentType(.password)
+                    .textFieldStyle(.roundedBorder)
+                    .labelsHidden()
+                    .frame(maxWidth: 260)
+                Button(L10n.t("Save")) {
+                    guard !veniceKey.isEmpty else { return }
+                    VeniceCredentials.storeAPIKey(veniceKey)
+                    veniceKey = ""
+                    veniceKeySaved = true
+                    _ = signIn(provider.id)
+                }
+                .disabled(veniceKey.isEmpty)
+                if veniceKeySaved {
+                    Text(L10n.t("Saved"))
+                        .foregroundStyle(.green)
+                }
+            }
+            Text(L10n.t("Create a key at venice.ai › Settings › API. Not needed with VENICE_API_KEY exported. Stored in your login keychain."))
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, 2)
+    }
+
     /// The API key input for Higgsfield. Stored in the keychain on Save, then a
     /// refresh is triggered so the ring picks up the new credential without a relaunch.
     @State private var higgsfieldKey = ""
@@ -2652,6 +2969,41 @@ private struct AccountRow: View {
                 }
             }
             Text(L10n.t("Paste an API token from Krea › Settings › API Tokens. Not needed after krea auth login, or with KREA_API_KEY exported. Stored in your login keychain."))
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, 2)
+    }
+
+    /// The API key input for Mistral. Stored in the keychain on Save, then a
+    /// refresh is triggered so the ring picks up the new credential without a relaunch.
+    @State private var mistralKey = ""
+    @State private var mistralKeySaved = false
+
+    private var mistralKeyEntry: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(L10n.t("Mistral API key"))
+                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                SecureField(L10n.t("Paste your key"), text: $mistralKey)
+                    .textContentType(.password)
+                    .textFieldStyle(.roundedBorder)
+                    .labelsHidden()
+                    .frame(maxWidth: 260)
+                Button(L10n.t("Save")) {
+                    guard !mistralKey.isEmpty else { return }
+                    MistralCredentials.storeSettingsToken(mistralKey)
+                    mistralKey = ""
+                    mistralKeySaved = true
+                    _ = signIn(provider.id)
+                }
+                .disabled(mistralKey.isEmpty)
+                if mistralKeySaved {
+                    Text(L10n.t("Saved"))
+                        .foregroundStyle(.green)
+                }
+            }
+            Text(L10n.t("Paste an API key from Mistral Console. Not needed with MISTRAL_API_KEY exported or configured in ~/.vibe/.env. Stored in your login keychain."))
                 .foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -3064,4 +3416,8 @@ struct PhoneSettingsPane: View {
             )
         }
     }
+}
+
+extension Notification.Name {
+    static let settingsSidebarToggled = Notification.Name("settingsSidebarToggled")
 }

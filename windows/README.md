@@ -69,7 +69,7 @@ custom shells, vertical taskbars and secondary taskbars are not supported.
 
 | Cell | Source | How it reads it |
 |---|---|---|
-| **Claude** | `GET https://api.anthropic.com/api/oauth/usage` with the token Claude Code keeps in `~/.claude/.credentials.json` | Session / weekly windows with a five-minute request-attempt floor per account, including manual refresh. 429 back-off honours the full Retry-After (seconds or HTTP-date), with per-account deadlines persisted across restarts; stale readings dimmed with their age. Renews that token by running the standalone `claude -p` shortly before it expires (Claude Code inside the desktop app never writes this file), and never sends an expired one. A thin arc spins inside the ring while a Claude session is working, and pulses amber when one is waiting on you (Claude Code hooks + transcript watcher, desktop app included). |
+| **Claude** | First, as on the Mac, the usage response Claude Desktop already cached (read only, matched to the account's organization, used while under 30 minutes old); otherwise `GET https://api.anthropic.com/api/oauth/usage` with the token Claude Code keeps in `~/.claude/.credentials.json` | Session / weekly windows with a five-minute request-attempt floor per account, including manual refresh. 429 back-off honours the full Retry-After (seconds or HTTP-date), with per-account deadlines persisted across restarts; stale readings dimmed with their age. Renews that token by running the standalone `claude -p` shortly before it expires (Claude Code inside the desktop app never writes this file), and never sends an expired one. A thin arc spins inside the ring while a Claude session is working, and pulses amber when one is waiting on you (Claude Code hooks + transcript watcher, desktop app included). |
 | **Codex** | The local Codex sign-in in `~/.codex/auth.json` (read only, never refreshed), falling back to the newest session snapshot | Live primary/secondary windows (5h + weekly on paid plans, a monthly window on free) while Codex is signed in; Spark and Code review appear on the hover card when Codex reports them; otherwise the last snapshot, marked stale by its own timestamp. |
 | **Cursor** | The editor's own session from `state.vscdb` → `cursor.com/api/usage-summary` | Included usage / API usage / on-demand, reset at billing-cycle end. Nothing to sign into: it borrows the editor's session, so there is only ever one account. |
 | **Grok** | The Grok CLI's own session in `~/.grok/auth.json` (read only, never refreshed) → `cli-chat-proxy.grok.com/v1/billing?format=credits`, the endpoint that CLI's own `/usage` asks | The weekly Grok Build allowance, with the account on the hover card. Only a session minted by `auth.x.ai` is used — the file can also hold a customer IdP token meant for that customer's private proxy. A fresh weekly period reads 0 %, not "unmetered". |
@@ -80,6 +80,7 @@ custom shells, vertical taskbars and secondary taskbars are not supported.
 | **OpenCode Go** | `GET https://opencode.ai/zen/go/v1/usage` | Reads the `opencode-go` key in OpenCode's `auth.json`, or `OPENCODE_APIKEY` when set. The environment key takes precedence. Shows rolling 5-hour, weekly and monthly usage. This is a separate subscription from the Z.ai GLM Coding Plan; its key must not be sent to Z.ai's monitor endpoint. |
 | **Qoder** | `getUsageInfo()` on the account plane of the official [`@qoder-ai/qoder-agent-sdk`](https://docs.qoder.com/cli/sdk/overview), through the bundled `qoder-usage.cjs` sidecar, reusing the local signed-in `qodercli` session (`qodercliAuth()`) | Plan usage ring (the account's own total where the plan bucket is empty) with the renewal date (`expiresAt`), add-on and organization rows when the account carries them, credits left in the card note. The read is a documented account query: no inference is started and no credits are spent to ask. Qoder Desktop's own DPAPI vault is never opened or decrypted. |
 | **DeepSeek Harness** | `GET https://api.deepseek.com/user/balance` using `DEEPSEEK_API_KEY` from `~/.dsh/.credentials.yaml` (or `DEEPSEEK_API_KEY` env var), combined with cumulative session transcripts in `~/.dsh/sessions` | Prepaid credit usage (`Credits`) scaled against total funded amount (`spent + remaining`), showing 100% used when credits are depleted. Supports three selectable note formats in Settings → Accounts (`remaining`, `spent`, `compact`) with full localization and native SVG icon rendering on the taskbar strip. |
+| **WorkBuddy** | The app's own SQLite store, `~/.workbuddy/workbuddy.db` → `session_usage` (`session_id`, `used`, `size`, `credit_json`), read only with an `immutable=1` fallback while the app holds the file open | The newest session's context window is the ring — the context it occupies against the window size WorkBuddy recorded for it. The credits that session has been billed (summed from `credit_json`) sit on the hover card as an amount: WorkBuddy publishes no ceiling to divide them by, so no percentage is invented for them. Nothing to sign into; it reads a file the app already writes. |
 
 Providers that are not installed simply do not get a cell.
 
@@ -303,7 +304,8 @@ configuration to the maintainer.
 Keep the private key. Losing it means no installed copy can be updated again, because every one of
 them checks against the public key it shipped with — they would all have to reinstall by hand.
 
-To build from source instead — prerequisites: Rust (MSVC toolchain), WebView2 runtime (ships with Windows 11).
+To build from source instead — prerequisites: Rust (MSVC toolchain), Visual Studio Build Tools with the
+Desktop development with C++ workload and Windows SDK, and WebView2 runtime (ships with Windows 11).
 
 ```powershell
 # from this directory (the repo root here; `windows/` inside the upstream repo)
@@ -320,6 +322,29 @@ cargo build --release --locked -p codenotch-hook --target-dir target/hook
 cd codenotch
 npx @tauri-apps/cli@2 build --config tauri.bundle.conf.json
 # → ..\target\release\bundle\nsis\Codenotch_<version>_x64-setup.exe
+```
+
+### Local event server and Settings
+
+The event server first binds the saved `port` on `127.0.0.1`. If it is occupied or reserved by
+Windows/WSL, it keeps an OS-selected free loopback port bound and atomically saves that port in
+`%APPDATA%\codenotch\config.json` before processing events. Hooks re-read the port during startup
+retries. `run.log` records the failed bind and the selected port; `doctor` does not mistake an OS
+reservation for a running instance. Provider API addresses belong to those providers and are unchanged.
+Hook retries share a two-second network deadline, and an automatic launch does not open Settings.
+
+Settings opens within the monitor's work area in logical pixels, can be resized, and scrolls its
+content independently of the header. Controls wrap when translated text or a smaller viewport needs
+more room. Account and taskbar controls use the Settings translation catalog and update immediately
+when the language changes, including status messages and accessible labels. English remains the fallback
+for untranslated strings. The browser regression test uses synthetic account data at 100%, 125%, 150% and 200%
+display scales, including Portuguese and narrow windows:
+
+```powershell
+cargo test --locked
+npm ci
+npx playwright install chromium
+npm run test:settings-layout
 ```
 
 ### Linux

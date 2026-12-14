@@ -23,6 +23,19 @@ pub struct TraySlot {
     pub provider: String,
 }
 
+/// The providers the user has switched on, out of those with something to report, in `present`'s
+/// order: the notch's own rule (`providers()` in notch.html), so the tray menu and the notch never
+/// disagree. An empty choice means every provider, and so does a choice that matches none of
+/// `present`, rather than a menu with nothing in it.
+pub fn shown_providers<'a>(present: &[&'a str], slots: &[TraySlot]) -> Vec<&'a str> {
+    let picked: Vec<&str> = present
+        .iter()
+        .copied()
+        .filter(|id| slots.iter().any(|s| s.provider == *id))
+        .collect();
+    if picked.is_empty() { present.to_vec() } else { picked }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClaudeProfileConfig {
     pub id: String,
@@ -150,6 +163,9 @@ pub struct Config {
     /// Add Mistral to a previously saved notch selection once when a credential is present.
     #[serde(default)]
     pub mistral_notch_fixed: bool,
+    /// Add WorkBuddy to a previously saved notch selection once, when its session store is present.
+    #[serde(default)]
+    pub workbuddy_notch_fixed: bool,
     /// false = the pill is kept off the screen edge entirely; the tray icon is then the only way in
     #[serde(default = "yes")]
     pub notch_visible: bool,
@@ -445,6 +461,7 @@ impl Default for Config {
             copilot_notch_fixed: true,
             qoder_notch_fixed: true,
             mistral_notch_fixed: true,
+            workbuddy_notch_fixed: true,
             notch_visible: true,
             notch_on_hover: true,
             tray_visible: true,
@@ -530,6 +547,8 @@ pub fn load() -> Config {
     migrate_qoder_notch(&mut cfg, &raw);
     // And for Mistral, only when a credential is already present.
     migrate_mistral_notch(&mut cfg, &raw);
+    // And for WorkBuddy, only when it has already run on this account.
+    migrate_workbuddy_notch(&mut cfg, &raw);
 
     // Both hidden would leave the app unreachable: no pill, no tray icon, no way to open settings.
     if !cfg.notch_visible && !cfg.tray_visible {
@@ -643,6 +662,23 @@ fn migrate_qoder_notch(cfg: &mut Config, raw: &Option<String>) {
     cfg.qoder_notch_fixed = true;
 }
 
+fn migrate_workbuddy_notch(cfg: &mut Config, raw: &Option<String>) {
+    let predates = raw
+        .as_deref()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok())
+        .is_some_and(|v| v.get("workbuddy_notch_fixed").is_none());
+    if !predates {
+        return;
+    }
+    if crate::workbuddy::present()
+        && !cfg.notch_slots.is_empty()
+        && !cfg.notch_slots.iter().any(|s| s.provider == "workbuddy")
+    {
+        cfg.notch_slots.push(TraySlot { provider: "workbuddy".into() });
+    }
+    cfg.workbuddy_notch_fixed = true;
+}
+
 fn migrate_mistral_notch(cfg: &mut Config, raw: &Option<String>) {
     let predates = raw
         .as_deref()
@@ -670,7 +706,26 @@ pub fn save_checked(cfg: &Config) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|_| "Unable to create the settings folder".to_string())?;
     }
     let txt = serde_json::to_string_pretty(cfg).map_err(|_| "Unable to serialize settings".to_string())?;
-    std::fs::write(path, txt).map_err(|_| "Unable to save settings".to_string())
+    write_atomic(&path, txt.as_bytes()).map_err(|_| "Unable to save settings".to_string())
+}
+
+/// Hooks read this file during startup and settings changes. Never expose a truncated JSON file.
+fn write_atomic(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let temporary = path.with_extension(format!("{}.{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temporary)?;
+    let result = (|| {
+        file.write_all(contents)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&temporary, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    result
 }
 
 #[cfg(test)]
@@ -678,8 +733,35 @@ mod tests {
     use super::{
         antialias_border_or_default, antialias_internal_or_default, carry_shared_position, clamp_critical_limit,
         clamp_watch_limit, color_transition_or_step, keep_open_on_upgrade, snap_scale, theme_or_system,
-        weekly_ring_or_off, without_bom, Config,
+        weekly_ring_or_off, without_bom, Config, shown_providers, TraySlot,
     };
+
+    #[test]
+    fn the_menu_lists_only_the_providers_switched_on() {
+        let slots = |ids: &[&str]| ids.iter().map(|p| TraySlot { provider: p.to_string() }).collect::<Vec<_>>();
+        // The reported case: Claude, Codex and Antigravity on; z.ai, OpenCode, Cursor and Copilot
+        // still have a snapshot (signed out, or a reading) and used to be listed regardless
+        let present = ["claude", "codex", "glm", "opencode", "cursor", "copilot", "gemini"];
+        assert_eq!(shown_providers(&present, &slots(&["claude", "codex", "gemini"])), ["claude", "codex", "gemini"]);
+        // Kept in the menu's own order, not the choice's
+        assert_eq!(shown_providers(&present, &slots(&["gemini", "claude"])), ["claude", "gemini"]);
+        // No choice means everything, and so does a choice that matches nothing present
+        assert_eq!(shown_providers(&present, &[]), present);
+        assert_eq!(shown_providers(&["claude", "codex"], &slots(&["qoder"])), ["claude", "codex"]);
+    }
+
+    #[test]
+    fn atomic_save_replaces_existing_json_and_leaves_no_temporary_file() {
+        let dir = std::env::temp_dir().join(format!("codenotch-config-{}-{:?}", std::process::id(), std::thread::current().id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        super::write_atomic(&path, br#"{"port":48666}"#).unwrap();
+        super::write_atomic(&path, br#"{"port":39666}"#).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), r#"{"port":39666}"#);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn reset_switches_default_on_and_round_trip_without_changing_other_settings() {

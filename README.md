@@ -87,7 +87,7 @@ wire-level details.
 | Provider | Source | How |
 |---|---|---|
 | **Claude Code** | official | Claude Desktop's own cached usage response, where Desktop is running and signed into the same account. Then Claude Code's own `/usage`, asked of the installed `claude`. Then the OAuth token in the login keychain, against the endpoint that command uses. |
-| **Cursor** | official | The editor's signed-in session in its local SQLite state, or the `cursor-agent` login in the keychain — no separate sign-in. |
+| **Cursor** | official | The editor's signed-in session in its local SQLite state, or the `cursor-agent` login, from the keychain or from `~/.grok/auth.json` — no separate sign-in. |
 | **Codex** | official | Using the local Codex sign-in. Shows the 5-hour and weekly limits when available, plus extra limit windows when the account has them. |
 | **DeepSeek Platform** | derived from official Platform responses | Explicit sign-in in Codenotch's own WKWebView, then the Platform account summary and API-key/model usage endpoints. Shows funded/spent balance, 30-day tokens/cost, requests and API-key count. |
 | **DeepSeek Harness** | official API balance + local session transcripts | Queries `GET https://api.deepseek.com/user/balance` with `DEEPSEEK_API_KEY` from `~/.dsh/.credentials.yaml` and sums cumulative transcripts in `~/.dsh/sessions`. Shows prepaid credit usage (`Credits`), scaling funded balance dynamically above `$2.00` USD and reporting 100% used when credits are depleted. Configurable note format (`remaining`, `spent`, `compact`) in Settings. See [DeepSeek Harness details](docs/providers/deepseek-harness.md). |
@@ -95,17 +95,20 @@ wire-level details.
 | **GLM** | official | Z.ai's Coding Plan monitor endpoint, with a key borrowed from whichever coding tool already holds one — Claude Code's `settings.json`, ZCode, or OpenCode. |
 | **MiniMax** | official where a Coding Plan key is used, derived from official Platform responses for the in-app sign-in | A Coding Plan key pasted in Settings, or explicit sign-in in Codenotch's own WKWebView. |
 | **QianwenAI** | derived from official console responses | Explicit sign-in in Codenotch's own WKWebView, then the console's own Token Plan gateway. Shows the plan's credits window for whichever period the console reports — weekly or monthly. |
+| **Qwen.ai** | derived from official web-console responses | Explicit sign-in in Codenotch's own WKWebView to chat.qwen.ai, then the console's own entitlement endpoints with its web session. Shows weekly subscription credits remaining. The `qwen code` CLI login alone cannot report a balance — it only sees quota exhaustion. |
 | **Ollama (Local)** | local runtime | Automatically detected local models, RAM/VRAM, unload time and context. Optional response capture adds thinking and generation speed. |
 | **LM Studio** | local runtime | Loaded models from LM Studio's own listing, what each one is doing (prompt, generating, queue) from its SDK socket, and speed, context use and tokens per day from its server log. No relay needed. |
 | **oMLX** | local runtime | Loaded models from oMLX's own status listing, what each one is doing (prompt, generating, queue) from its admin activity endpoint, and speed and tokens from `~/.omlx/logs/server.log`. |
 | **Grok** | official | The Grok CLI session in `~/.grok/auth.json`, against the same credits billing endpoint `/usage` uses. Once that session has expired it is renewed in memory from the file's own refresh token, the way the CLI would; the file itself is never written. |
+| **Droid** | official | The `droid` CLI's own login in `~/.factory`, decrypted with the key it keeps in the login keychain, against the `/api/billing/limits` endpoint Droid checks before warning about a limit. Shows Standard usage for the 5-hour, weekly and monthly windows, plus Droid Core and any Extra Usage balance when they are in play. The token is never renewed here: Droid renews it whenever it runs. |
 | **OpenCode** | official | The Go plan's official usage endpoint, called with the `oc_sk_` console key OpenCode stores at `auth.json` `"opencode"` when that key is present. A leftover `opencode-go` `sk-` key is not used in that case. |
 | **Command Code** | official | The GOAT plan's `/alpha` billing endpoints, with the key the Command Code app writes to `~/.commandcode/auth.json`. Further accounts are read from `~/.commandcode-<slug>` homes. |
 | **GitHub Copilot** | official | GitHub's Copilot quota endpoint, authenticated with the GitHub CLI session already on the Mac (`gh auth login`). |
-| **Kimi** | official | The Kimi Code CLI session in `~/.kimi-code/credentials/kimi-code.json`, against the same `/usages` endpoint the CLI's `/usage` asks. Shows the 5-hour rate window and the weekly or monthly quotas available on the account. |
-| **Kiro** | official | The kiro-cli session already on this Mac, against the same `/usage` that command prints. Shows monthly credits. |
+| **Kimi** | official | The Kimi Code CLI session in `~/.kimi-code/credentials/kimi-code.json`, against the same `/usages` endpoint the CLI's `/usage` asks. Shows the 5-hour rate window, weekly or monthly quotas, and Kimi K model quotas. |
+| **Kiro** | official | The kiro-cli session already on this Mac, against the same `/usage` that command prints. Shows monthly credits. Further accounts are read from `~/.kiro-<slug>` homes. |
 | **Amp** | official subscription percentages; derived free-allowance percentage | The Amp CLI login in `~/.local/share/amp/secrets.json`, against Amp's `userDisplayBalanceInfo` endpoint. Shows Agent and Orb usage, or the Free allowance and replenishment rate. See [Amp details](docs/providers/amp.md). |
 | **Apify** | official | The `apify login` session already on this Mac (`~/.apify/auth.json`, or the token the CLI keeps in the keychain), or a token pasted in Settings or exported as `APIFY_TOKEN`, against the `/v2/users/me/limits` endpoint the Console's Billing page draws from. Shows this cycle's platform spend against the account's monthly usage limit. See [Apify details](docs/providers/apify.md). |
+| **Venice** | official | A Venice API key, pasted in Settings or exported as `VENICE_API_KEY`, against the `/api/v1/api_keys/rate_limits` endpoint. Shows the prepaid balance (USD, with DIEM and bundled credits in the detail line); there is no cap to measure against, so the ring fills only when every balance is gone. |
 | **Kilo** | official | The Kilo CLI's own sign-in (`~/.local/share/kilo/auth.json`), against the same coding-plan quota and balance endpoints the CLI asks. Shows the plan's quota windows and the credit balance. |
 | **Custom endpoints** | provider-reported or manual | Configure OpenAI-compatible, Anthropic Messages, or Google Gemini model discovery. Usage can be entered manually or read from a configured JSON endpoint; successful readings are kept locally as a daily hover graph. |
 
@@ -175,9 +178,13 @@ is running, and what it wants.
 Two Claude Code logins are two rings. Anyone who keeps a work account apart with
 `CLAUDE_CONFIG_DIR=~/.claude-work claude` gets a **Claude (work)** ring beside the
 personal one, with its own limits, its own sessions and its own row in Settings.
-Any `~/.claude-<slug>` directory Claude Code has run against is found at launch;
-the default `~/.claude` always comes first, the rest in alphabetical order, so the
-rings never swap places.
+Any `~/.claude-<slug>` directory Claude Code has run against is found
+automatically, and you can also add or rescan profiles in **Settings → Accounts →
+Additional Accounts** without restarting Codenotch. The default `~/.claude` always
+comes first, the rest in alphabetical order, so the rings never swap places.
+Accounts that Escouade keeps under `~/.escouade/claude/<name>` are found the same
+way and come after those. When several profiles exist for a provider, **Use Only
+This** on any row switches the active one in place.
 
 An account you only use in the Claude desktop app has no directory of its own,
 so it has no ring yet. While one is in use, the ring that is shown is named for
@@ -191,28 +198,28 @@ CLAUDE_CONFIG_DIR=~/.claude-desktop claude
 
 Codex accounts work the same way: `~/.codex` stays the **Codex** ring, and each
 used `~/.codex-<slug>` directory adds a **Codex (slug)** ring with its own limits,
-activity and Settings row. Profiles are discovered at launch, default first,
-then alphabetically. To connect a second account, sign in through Codex CLI
-using a separate home directory:
+activity and Settings row. Profiles are discovered automatically, default first,
+then alphabetically, or can be added in **Settings → Accounts**. To connect a second
+account from the terminal, sign in through Codex CLI using a separate home directory:
 
 ```sh
 mkdir -p "$HOME/.codex-work"
 CODEX_HOME="$HOME/.codex-work" codex -c 'cli_auth_credentials_store="file"' login
 ```
 
-Choose the second account during sign-in, then restart Codenotch. Run that
-account's CLI sessions with `CODEX_HOME="$HOME/.codex-work" codex` as well.
-Repeat with another name, such as `.codex-personal`, for more accounts.
-Settings shows each account's email and profile directory; each ring can be
-reordered or switched off independently. Switching one off forgets only its
-Codenotch readings and leaves the Codex login intact.
+Choose the second account during sign-in (or click **Sign in…** on the new row in
+**Settings → Accounts**). Run that account's CLI sessions with
+`CODEX_HOME="$HOME/.codex-work" codex` as well. Repeat with another name, such as
+`.codex-personal`, for more accounts. Settings shows each account's email and
+profile directory; each ring can be reordered, switched with **Use Only This**, or
+switched off independently. Switching one off forgets only its Codenotch readings
+and leaves the Codex login intact.
 
 Codenotch reads each profile's `auth.json`; keychain-only or API-key-only
 logins cannot provide these ChatGPT account limits. It never copies, refreshes
 or writes Codex credentials. If a login expires, use that profile's Codex CLI
 to renew it. Directories outside the `~/.codex-<slug>` convention are not
-discovered automatically, and adding a profile requires restarting Codenotch,
-just as it does for Claude.
+discovered automatically.
 
 Command Code has no setting for a second configuration directory: it keeps its
 login in `$HOME/.commandcode/auth.json`. A second account therefore lives in a
@@ -225,11 +232,30 @@ mkdir -p "$HOME/.commandcode-work"
 HOME="$HOME/.commandcode-work" commandcode login
 ```
 
-Choose the second account during sign-in, then restart Codenotch. The login
-lands in `~/.commandcode-work/.commandcode/auth.json`, and that is the file
-Codenotch reads; an `auth.json` placed directly in `~/.commandcode-work` is read
-too. `COMMAND_CODE_API_KEY` names one account, so it applies to the default
-ring only. Codenotch never copies, refreshes or writes these logins.
+Choose the second account during sign-in (or add the profile in **Settings → Accounts**
+and click **Sign in…**). The login lands in `~/.commandcode-work/.commandcode/auth.json`,
+and that is the file Codenotch reads; an `auth.json` placed directly in
+`~/.commandcode-work` is read too. `COMMAND_CODE_API_KEY` names one account, so it
+applies to the default ring only. Codenotch never copies, refreshes or writes these logins.
+
+Kiro has no setting for a second account either: kiro-cli keeps its login under
+`$HOME` (`~/Library/Application Support/kiro-cli/data.sqlite3` on a Mac). A
+second account therefore lives in a second home. Your own home stays the
+**Kiro** ring, and each `~/.kiro-<slug>` directory kiro-cli is signed into adds
+a **Kiro (slug)** ring with its own credits and Settings row:
+
+```sh
+mkdir -p "$HOME/.kiro-work"
+HOME="$HOME/.kiro-work" kiro-cli login
+```
+
+Sign in with the second account and restart Codenotch, then switch the new
+**Kiro (slug)** row on in Settings (extra accounts start off, as for Command
+Code). A directory is only picked up once kiro-cli has a token in it, so a
+signed-out or unrelated `~/.kiro-*` folder gets no ring, and an account that
+signs out loses its ring until it signs in again. Codenotch asks `/usage` of the
+same `kiro-cli` with that `HOME` and never copies, refreshes or writes these
+logins.
 
 ## When a session ends
 

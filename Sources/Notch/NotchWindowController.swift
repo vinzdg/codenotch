@@ -26,8 +26,6 @@ final class NotchWindowController {
     /// **Refresh now** and always fetches; this one may decide it has fetched
     /// recently enough. See `UsageStore.refreshBecauseSomeoneIsLooking`.
     var onLook: (() -> Void)?
-    /// One "Sign in to …" item per provider that needs a browser session.
-    var signInItems: [(title: String, action: () -> Void)] = []
     /// Driven by the notch's own chrome.
 
     /// Refetch a single provider, asked for by clicking its ring.
@@ -288,6 +286,49 @@ final class NotchWindowController {
         }
         .store(in: &cancellables)
 
+        // The keyboard going elsewhere (a click in another app) ends any
+        // typing in the card, whatever the field's focus state last said.
+        NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)
+            .sink { [weak self] note in
+                MainActor.assumeIsolated {
+                    guard let self, let panel = self.panel, (note.object as? NSWindow) === panel else { return }
+                    if TodoStore.shared.editing { TodoStore.shared.editing = false }
+                }
+            }
+            .store(in: &cancellables)
+
+        // While a tasks field is being typed in the card holds still; once it
+        // is done the pointer decides again, and the keyboard goes back.
+        TodoStore.shared.$editing
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] editing in
+                MainActor.assumeIsolated {
+                    guard let self, !editing else { return }
+                    self.panel?.makeFirstResponder(nil)
+                    self.cursorMoved()
+                }
+            }
+            .store(in: &cancellables)
+
+        // The tasks card changes shape on its own: "@" opens a list of
+        // projects under the field, a tab has more rows, a focus block starts
+        // or stops. None of that goes through the snapshots, so the panel is
+        // re-measured here and the view told to draw again.
+        Publishers.Merge4(
+            TodoStore.shared.$layoutTick.map { _ in () }.eraseToAnyPublisher(),
+            TodoStore.shared.$tab.map { _ in () }.eraseToAnyPublisher(),
+            FocusStore.shared.$taskID.map { _ in () }.eraseToAnyPublisher(),
+            FocusStore.shared.$isRunning.map { _ in () }.eraseToAnyPublisher())
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.model.objectWillChange.send()
+                self.relocate()
+                self.updateInteractiveRects()
+            }
+            .store(in: &cancellables)
+
         NSWorkspace.shared.notificationCenter.publisher(
             for: NSWorkspace.activeSpaceDidChangeNotification
         )
@@ -471,6 +512,7 @@ final class NotchWindowController {
             let hosting = NotchHostingView(rootView: NotchRootView(model: model))
             panel.contextMenuProvider = { [weak self] in self?.contextMenu() }
             panel.onClick = { [weak self] point in self?.handleClick(at: point) }
+            panel.onDoubleClick = { [weak self] point in self?.handleDoubleClick(at: point) }
             panel.onDragStart = { [weak self] in self?.beginOptionDrag() }
             // The grip carries the notch without ⌥, the same way.
             panel.startsDrag = { [weak self] point in
@@ -1464,7 +1506,20 @@ final class NotchWindowController {
     /// Panel-local input also lets tests exercise the real callback without
     /// moving the system pointer or posting mouse events.
     func cursorMoved(at local: CGPoint) {
-        guard panel != nil, !isOptionDragging else { return }
+        guard let panel, !isOptionDragging else { return }
+        // Typing in the tasks card: the pointer's wanderings do not fold it.
+        // Reaching for another ring is not a wandering, though: that ends the
+        // typing and the other card comes up as it always does.
+        if TodoStore.shared.editing, panel.isKeyWindow {
+            let onOtherRing = model.isExpanded && notchRect.contains(local)
+                && cellIndex(along: placement.along(of: local)).map { index in
+                    model.snapshots.indices.contains(index) && model.snapshots[index].id != TasksProvider.providerID
+                } == true
+            guard onOtherRing else { return }
+            panel.makeFirstResponder(nil)
+            TodoStore.shared.editing = false
+        }
+        if pointerIsAway(from: panel, at: local) { return }
         var geometry = cursorGeometry
         let wasExpanded = model.isExpanded
         let overTooltip = model.hoveredIndex
@@ -1483,7 +1538,10 @@ final class NotchWindowController {
                     ignoreAlwaysOn: shouldFoldForActiveAppOrWindow)
         // Opening calls onLook, which may change content, scale or placement
         // synchronously. Never carry the folded evaluation across that call.
-        if !wasExpanded { geometry = cursorGeometry }
+        // Staying folded calls nothing and changes nothing the evaluation
+        // read, so it is kept: rebuilt on every event, a pointer passing a
+        // folded notch measured it twice.
+        if !wasExpanded && model.isExpanded { geometry = cursorGeometry }
 
         var target: Int?
         if model.isExpanded, let cell = geometry.cellIndex(at: local) {
@@ -1519,6 +1577,8 @@ final class NotchWindowController {
             || overHandle
         setCursor(overMove ? .openHand : pointing ? .pointingHand : nil)
 
+        panel.allowsKeyboard = model.isExpanded
+            && target.map { model.snapshots.indices.contains($0) && model.snapshots[$0].id == TasksProvider.providerID } == true
         if let target {
             clearHoverWork?.cancel()
             clearHoverWork = nil
@@ -1542,6 +1602,34 @@ final class NotchWindowController {
         }
 
         updateInteractiveRects(using: geometry)
+    }
+
+    /// **A pointer out past the panel of a folded notch with nothing of a
+    /// visit left to undo**, where the evaluation in `cursorMoved(at:)` could
+    /// only conclude what is already so — and so is not run.
+    ///
+    /// Everything the folded notch wakes on or takes clicks on lies inside
+    /// the panel (see `CursorGeometryTests.testFoldedHitRegionsStayInsideThePanel`),
+    /// so out past it the evaluation finds the pointer in none of them, and
+    /// each thing it would then do is checked here as done already: the band
+    /// reset, no hover, no handle, no cursor of ours, the panel letting events
+    /// through. Folded, there is no fold to schedule. Measuring the notch is
+    /// the dear part of a mouse event, and with a notch on every display,
+    /// nearly every event lands out past all of them but one.
+    private func pointerIsAway(from panel: NotchPanel, at local: CGPoint) -> Bool {
+        guard !model.isExpanded,
+              model.hoveredIndex == nil,
+              !model.isHoveringSettings, !model.isHoveringMove,
+              bandEnteredAt == nil, !bandClaimedByClick, bandCheck == nil,
+              restingOnGrip == nil,
+              shownCursor == nil,
+              panel.ignoresMouseEvents
+        else { return false }
+        // A point of slack, so a region a hair past the panel's edge in
+        // floating point is never skipped.
+        return !CGRect(origin: .zero, size: panel.frame.size)
+            .insetBy(dx: -1, dy: -1)
+            .contains(local)
     }
 
     /// Opens on contact, folds shut after a pause — unless it has been pinned
@@ -1638,6 +1726,17 @@ final class NotchWindowController {
 
     /// A click on a ring refetches that provider; a click anywhere else on the
     /// open notch pins it. The ring is the more specific target, so it wins.
+    /// Two clicks on the Tasks ring open the list in the app that owns it.
+    func handleDoubleClick(at locationInWindow: CGPoint) {
+        guard let panel, model.isExpanded else { return }
+        let local = CGPoint(x: locationInWindow.x, y: panel.frame.height - locationInWindow.y)
+        guard notchRect.contains(local),
+              let index = cellIndex(along: placement.along(of: local)),
+              model.snapshots.indices.contains(index),
+              model.snapshots[index].id == TasksProvider.providerID else { return }
+        Tasks.open()
+    }
+
     func handleClick(at locationInWindow: CGPoint) {
         guard let panel else {
             setExpanded(true)
@@ -2130,7 +2229,7 @@ final class NotchWindowController {
         hoveredIndex != nil
     }
 
-    private func contextMenu() -> NSMenu {
+    func contextMenu() -> NSMenu {
         Log.usage.debug("context menu opened")
         let menu = NSMenu()
         // AppKit otherwise decides enablement itself and overrules the line
@@ -2156,18 +2255,6 @@ final class NotchWindowController {
         refresh.isEnabled = true
         menu.addItem(refresh)
 
-        for (index, entry) in signInItems.enumerated() {
-            let item = NSMenuItem(
-                title: entry.title,
-                action: #selector(MenuActions.signIn(_:)),
-                keyEquivalent: ""
-            )
-            item.target = menuActions
-            item.tag = index
-            item.isEnabled = true
-            menu.addItem(item)
-        }
-
         // The dock style draws no settings button, so this is the way to
         // Settings from the notch itself there.
         let settings = NSMenuItem(
@@ -2179,6 +2266,14 @@ final class NotchWindowController {
         settings.isEnabled = true
         menu.addItem(settings)
         menu.addItem(.separator())
+        // Only with the Tasks ring in the notch: it is off by default, and a
+        // focus timer is nothing to anyone who has not turned it on.
+        if model.snapshots.contains(where: { $0.id == TasksProvider.providerID }) {
+            let focus = NSMenuItem(title: L10n.t("Focus…"), action: #selector(TasksMenuActions.openFocus(_:)), keyEquivalent: "")
+            focus.target = TasksMenuActions.shared
+            focus.isEnabled = true
+            menu.addItem(focus)
+        }
         menu.addItem(
             withTitle: L10n.t("Quit Codenotch"),
             action: #selector(NSApplication.terminate(_:)),
@@ -2189,7 +2284,6 @@ final class NotchWindowController {
 
     private lazy var menuActions = MenuActions(
         refresh: { [weak self] in self?.onRefresh?() },
-        signIn: { [weak self] index in self?.signInItems[safe: index]?.action() },
         togglePinned: { [weak self] in self?.togglePinned() },
         openSettings: { [weak self] in self?.onOpenSettings?() }
     )
@@ -2200,18 +2294,15 @@ final class NotchWindowController {
 /// with closures cannot be directly.
 final class MenuActions: NSObject {
     private let refresh: () -> Void
-    private let signIn: (Int) -> Void
     private let pin: () -> Void
     private let settings: () -> Void
 
     init(
         refresh: @escaping () -> Void,
-        signIn: @escaping (Int) -> Void,
         togglePinned: @escaping () -> Void,
         openSettings: @escaping () -> Void
     ) {
         self.refresh = refresh
-        self.signIn = signIn
         self.pin = togglePinned
         self.settings = openSettings
     }
@@ -2219,11 +2310,6 @@ final class MenuActions: NSObject {
     @objc func refreshNow(_ sender: Any?) { refresh() }
     @objc func togglePinned(_ sender: Any?) { pin() }
     @objc func openSettings(_ sender: Any?) { settings() }
-
-    @objc func signIn(_ sender: Any?) {
-        guard let item = sender as? NSMenuItem else { return }
-        signIn(item.tag)
-    }
 }
 
 extension Array {

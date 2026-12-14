@@ -14,8 +14,8 @@ settings:
     # Sources/Info.plist reads both from here — hardcoding them there instead
     # silently pins every build to one version, so no customer ever sees an
     # update. Bump CURRENT_PROJECT_VERSION on every release.
-    MARKETING_VERSION: "1.28.0"
-    CURRENT_PROJECT_VERSION: "30"
+    MARKETING_VERSION: "1.29.0"
+    CURRENT_PROJECT_VERSION: "31"
     # Signed with a stable identity on purpose. The app reads Claude Code's
     # OAuth token out of the login keychain, and the keychain's ACL remembers
     # *which signed binary* was allowed. Ad-hoc or unsigned builds get a new
@@ -99,6 +99,9 @@ targets:
             "100.64.0.0/10":
               NSExceptionAllowsInsecureHTTPLoads: true
         NSLocalNetworkUsageDescription: "Codenotch answers your phone on this network so it can show your usage."
+        NSAppleEventsUsageDescription: "Codenotch asks Things 3 for today's tasks, to show them on its Tasks ring."
+        NSRemindersFullAccessUsageDescription: "Codenotch shows today's reminders on its Tasks ring and lets you complete or add them."
+        NSRemindersUsageDescription: "Codenotch shows today's reminders on its Tasks ring and lets you complete or add them."
         # --- Sparkle -------------------------------------------------------
         # Beside the download itself, on hivinz.com. It used to point at a
         # GitHub Pages URL for a repo that was never created, so every check
@@ -121,6 +124,11 @@ targets:
         # installed when Update is chosen — see `Updater`.
         SUAutomaticallyUpdate: false
         SUScheduledCheckInterval: 86400
+    entitlements:
+      path: Sources/Codenotch.entitlements
+      properties:
+        com.apple.security.automation.apple-events: true
+        com.apple.security.personal-information.calendars: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.vinz.codenotch

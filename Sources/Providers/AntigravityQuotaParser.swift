@@ -26,28 +26,59 @@ enum AntigravityQuotaParser {
     }
 
     private struct Bucket: Decodable {
+        let id: String?
         let modelId: String?
         let bucketId: String?
         let name: String?
         let displayName: String?
         let remainingFraction: Double?
+        let remainingFractionSnake: Double?
         let remaining: Remaining?
         let used: Double?
         let limit: Double?
         let resetTime: String?
+        let resetTimeSnake: String?
         let window: String?
         let disabled: Bool?
 
-        var fraction: Double? { self.remainingFraction ?? self.remaining?.fraction }
+        private enum CodingKeys: String, CodingKey {
+            case id
+            case modelId
+            case bucketId
+            case name
+            case displayName
+            case remainingFraction
+            case remainingFractionSnake = "remaining_fraction"
+            case remaining
+            case used
+            case limit
+            case resetTime
+            case resetTimeSnake = "reset_time"
+            case window
+            case disabled
+        }
+
+        var fraction: Double? { self.remainingFraction ?? self.remainingFractionSnake ?? self.remaining?.fraction }
+        var resolvedResetTime: String? { self.resetTime ?? self.resetTimeSnake }
+        var resolvedBucketId: String? { self.bucketId ?? self.id }
+        var resolvedDisplayName: String? { self.displayName ?? (self.id != nil ? self.name : nil) }
     }
 
     private struct Group: Decodable {
         let displayName: String?
+        let name: String?
         let buckets: [Bucket]?
+
+        var resolvedName: String? { self.displayName ?? self.name }
     }
 
     private struct GroupBody: Decodable {
         let groups: [Group]?
+    }
+
+    private struct CommandPayload: Decodable {
+        let name: String?
+        let data: GroupBody?
     }
 
     private struct Response: Decodable {
@@ -56,6 +87,24 @@ enum AntigravityQuotaParser {
         let quotaGroups: [Group]?
         let response: GroupBody?
         let summary: GroupBody?
+        let command: CommandPayload?
+
+        private enum CodingKeys: String, CodingKey {
+            case buckets, groups, quotaGroups, response, summary, command
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            self.buckets = try? container.decodeIfPresent([Bucket].self, forKey: .buckets)
+            self.groups = try? container.decodeIfPresent([Group].self, forKey: .groups)
+            self.quotaGroups = try? container.decodeIfPresent([Group].self, forKey: .quotaGroups)
+            // `agy -p /usage --output-format json` puts a TSV summary string in
+            // `"response"` while the local language server puts a GroupBody object
+            // there, so tolerate a non-object value here.
+            self.response = try? container.decodeIfPresent(GroupBody.self, forKey: .response)
+            self.summary = try? container.decodeIfPresent(GroupBody.self, forKey: .summary)
+            self.command = try? container.decodeIfPresent(CommandPayload.self, forKey: .command)
+        }
     }
 
     private struct Candidate {
@@ -66,7 +115,8 @@ enum AntigravityQuotaParser {
 
     static func parse(_ data: Data, now: Date) -> [LimitWindow] {
         guard let response = try? JSONDecoder().decode(Response.self, from: data) else { return [] }
-        let groups = response.response?.groups
+        let groups = response.command?.data?.groups
+            ?? response.response?.groups
             ?? response.summary?.groups
             ?? response.groups
             ?? response.quotaGroups
@@ -81,8 +131,8 @@ enum AntigravityQuotaParser {
 
     private static func groupedWindows(_ groups: [Group]) -> [LimitWindow] {
         let sortedGroups = groups.enumerated().sorted { lhs, rhs in
-            let lhsRank = self.groupRank(lhs.element.displayName)
-            let rhsRank = self.groupRank(rhs.element.displayName)
+            let lhsRank = self.groupRank(lhs.element.resolvedName)
+            let rhsRank = self.groupRank(rhs.element.resolvedName)
             return lhsRank == rhsRank ? lhs.offset < rhs.offset : lhsRank < rhsRank
         }
         var windows: [LimitWindow] = []
@@ -90,6 +140,12 @@ enum AntigravityQuotaParser {
             windows.append(contentsOf: self.bucketWindows(in: indexedGroup.element))
         }
         return windows
+    }
+
+    private static func parseResetDate(_ raw: String?) -> Date? {
+        guard let date = raw.flatMap(AntigravityCredentials.parse),
+              date.timeIntervalSince1970 > 0 else { return nil }
+        return date
     }
 
     private static func bucketWindows(in group: Group) -> [LimitWindow] {
@@ -101,9 +157,9 @@ enum AntigravityQuotaParser {
         return sortedBuckets.compactMap { indexedBucket in
             let bucket = indexedBucket.element
             guard bucket.disabled != true else { return nil }
-            let groupName = group.displayName
+            let groupName = group.resolvedName
             let rawID = self.id(for: bucket, group: groupName)
-            let reset = bucket.resetTime.flatMap(AntigravityCredentials.parse)
+            let reset = self.parseResetDate(bucket.resolvedResetTime)
             if let remaining = bucket.fraction, (0...1).contains(remaining) {
                 return LimitWindow(
                     id: rawID,
@@ -136,7 +192,7 @@ enum AntigravityQuotaParser {
                 id: rawID,
                 label: self.label(for: bucket, fallback: rawID),
                 usedFraction: used / limit,
-                resetsAt: bucket.resetTime.flatMap(AntigravityCredentials.parse),
+                resetsAt: self.parseResetDate(bucket.resolvedResetTime),
                 duration: self.duration(for: bucket))
         }
     }
@@ -151,7 +207,7 @@ enum AntigravityQuotaParser {
             guard let remaining = bucket.fraction, (0...1).contains(remaining) else { continue }
             let model = self.normalized(self.id(for: bucket, group: nil))
             guard !model.isEmpty, !model.starts(with: "chat_") else { continue }
-            let resetDate = bucket.resetTime.flatMap(AntigravityCredentials.parse)
+            let resetDate = self.parseResetDate(bucket.resolvedResetTime)
             let resetIsWeekly: Bool
             if let resetDate {
                 resetIsWeekly = resetDate.timeIntervalSince(now) > 24 * 3600
@@ -223,11 +279,11 @@ enum AntigravityQuotaParser {
 
     private static func cadence(_ bucket: Bucket) -> Int {
         if let value = self.cadenceValue(bucket.window), self.isWeeklyValue(value) { return 1 }
-        if let value = self.cadenceValue(bucket.bucketId), self.isWeeklyValue(value) { return 1 }
-        if let value = self.cadenceValue(bucket.displayName), self.isWeeklyValue(value) { return 1 }
+        if let value = self.cadenceValue(bucket.resolvedBucketId), self.isWeeklyValue(value) { return 1 }
+        if let value = self.cadenceValue(bucket.resolvedDisplayName), self.isWeeklyValue(value) { return 1 }
         if let value = self.cadenceValue(bucket.window), self.isSessionValue(value) { return 0 }
-        if let value = self.cadenceValue(bucket.bucketId), self.isSessionValue(value) { return 0 }
-        if let value = self.cadenceValue(bucket.displayName), self.isSessionValue(value) { return 0 }
+        if let value = self.cadenceValue(bucket.resolvedBucketId), self.isSessionValue(value) { return 0 }
+        if let value = self.cadenceValue(bucket.resolvedDisplayName), self.isSessionValue(value) { return 0 }
         return 2
     }
 
@@ -262,7 +318,7 @@ enum AntigravityQuotaParser {
     /// so the ones it is known to send are looked up in the catalog. Any other
     /// name is shown as the server spelled it.
     private static func label(for bucket: Bucket, fallback: String) -> String {
-        var value = bucket.displayName ?? fallback
+        var value = bucket.resolvedDisplayName ?? fallback
         if value.hasSuffix(" Remaining") {
             value = String(value.dropLast(" Remaining".count))
         }
@@ -284,7 +340,7 @@ enum AntigravityQuotaParser {
     }
 
     private static func id(for bucket: Bucket, group: String?) -> String {
-        [bucket.bucketId, bucket.modelId, bucket.name, group]
+        [bucket.resolvedBucketId, bucket.modelId, bucket.name, group]
             .compactMap { value in
                 guard let value else { return nil }
                 let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)

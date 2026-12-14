@@ -146,6 +146,8 @@ Mapping from desktop types:
 - Sessions: every live agent session the notch knows about. `state` maps
   busy→`busy`, waiting→`waiting`, success→`idle`, idle→`idle`.
 - Dates: ISO-8601 UTC with `Z`, no fractional seconds.
+- Optional fields a v3 Mac may add are listed in `PHONE-LINK-V3.md`, "Snapshot
+  body".
 
 ## 6. Legacy v1 (Python agent) — phone only
 

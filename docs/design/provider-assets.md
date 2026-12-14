@@ -33,6 +33,16 @@ was centred in a 512 px transparent square and stored as a template PNG
 (no vector tracer was available). The earlier favicon-derived SVG it
 replaces is in the git history.
 
+## Qwen.ai
+
+`Sources/Assets.xcassets/glyph-qwenai.imageset/qwenai.svg` is Qwen's new
+geometric mark — three linked shapes in a 600×600 viewBox — supplied by the
+user on 2026-11-26. It replaced the older Qwen "Q" copied in as a placeholder
+when the provider was first added. The asset catalog preserves its vector
+representation and marks it as a template, so `ProviderGlyphView` tints the
+mark with the app's foreground colour; its original `#082DFF` is also the
+provider's `brandColor` for the busy wave behind the ring.
+
 ## MiniMax
 
 `Sources/Assets.xcassets/glyph-minimax.imageset/minimax.svg` is Lobe Icons'
@@ -119,6 +129,18 @@ outlines do. The gaps between the pieces are what keep it legible in one
 colour. Image set marked as a template with vector data preserved;
 `ApifyProviderTests.testTheGlyphAssetRendersAsAMarkNotASquare` checks the
 native render.
+
+## Droid (Factory)
+
+`Sources/Assets.xcassets/glyph-droid.imageset/droid.svg` is Factory's mark, the
+site favicon at [factory.ai/favicon.svg](https://factory.ai/favicon.svg),
+retrieved on 2026-11-30. The original is a light mark on a solid black
+508 px plate; the plate, clip path and colour-scheme style are dropped, the
+one path keeps its geometry with `fill="#000"` on the root, numeric
+`width="24"` / `height="24"`, and the `viewBox` is a 320 px square centred
+on the ink (`92.50 91.81 320 320`). Image set marked as a template with
+vector data preserved; `DroidUsageTests.testTheGlyphAssetRendersAsAMarkNotASquare`
+checks the native render.
 
 ## llama.cpp
 

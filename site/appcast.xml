@@ -3,12 +3,12 @@
     <channel>
         <title>Codenotch</title>
         <item>
-            <title>1.28.0</title>
-            <pubDate>Tue, 01 Dec 2026 14:09:27 +0700</pubDate>
-            <sparkle:version>30</sparkle:version>
-            <sparkle:shortVersionString>1.28.0</sparkle:shortVersionString>
+            <title>1.29.0</title>
+            <pubDate>Mon, 14 Dec 2026 09:21:36 +0700</pubDate>
+            <sparkle:version>31</sparkle:version>
+            <sparkle:shortVersionString>1.29.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-            <enclosure url="https://hivinz.com/Codenotch-1.28.0.dmg" length="14485254" type="application/octet-stream" sparkle:edSignature="4KNWSlKrFeEMK6ar8mch9S+zGVU7dPHx9GKfZ6VoH7Kj6daqgFbYaVDkoD1XgA0akhiVmU3TSb4aYxyVnPFUAA=="/>
+            <enclosure url="https://hivinz.com/Codenotch-1.29.0.dmg" length="15383361" type="application/octet-stream" sparkle:edSignature="DchhNCyL8GxdaPFMgLKOBEzgw5h5SiscVQKSb0hOAMWKX/1W64Z1hpawihL35ZWs0eJm6eHjWk3L9xxifsRTBw=="/>
         </item>
     </channel>
 </rss>

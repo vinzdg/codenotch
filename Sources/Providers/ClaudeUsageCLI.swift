@@ -291,11 +291,22 @@ struct ClaudeUsageCLI: Sendable {
     ///     Current session: 38% used · resets Sep 7 at 2:59pm (Asia/Jakarta)
     ///     Current week (all models): 4% used · resets Sep 14 at 5:59am (Asia/Jakarta)
     ///
+    /// Newer Claude Code puts how far into the window it is between the
+    /// percentage and the reset, on the windows that are running:
+    ///
+    ///     Current session: 43% used · 3h 14m of 5h · resets Dec 13 at 1:50am (Europe/Warsaw)
+    ///     Current week (all models): 17% used · day 3 of 7 · resets Dec 17 at 9am (Europe/Warsaw)
+    ///     Current week (Fable): 0% used · resets Dec 17 at 9am (Europe/Warsaw)
+    ///
+    /// Those segments are skipped. Matching only `used · resets` read the one
+    /// idle window and dropped the session and the week, and since one window
+    /// still counted as an answer, the endpoint was never asked instead.
+    ///
     /// Everything below them is prose about what drove the usage, and is
     /// ignored — it is approximate by its own admission, and none of it is a
     /// limit.
     private static let line = try! NSRegularExpression(
-        pattern: #"^(?:Current\s+)?(?:(session)|week(?:ly)?\s*\(([^)]+)\)):\s*(\d+(?:\.\d+)?)%\s*used(?:\s*[·•\-\–,|]?\s*resets(?:\s*at)?\s*(.+?))?\s*$"#,
+        pattern: #"^(?:Current\s+)?(?:(session)|week(?:ly)?\s*\(([^)]+)\)):\s*(\d+(?:\.\d+)?)%\s*used(?:\s*[·•|]\s*(?!\s*resets\b)[^·•|\r\n]+?)*(?:\s*[·•\-\–,|]?\s*resets(?:\s*at)?\s*(.+?))?\s*$"#,
         options: [.anchorsMatchLines, .caseInsensitive]
     )
 

@@ -26,9 +26,6 @@ actor AntigravityProvider: UsageProvider {
     /// which answers 403 to this token — so it is not a fallback, it is a
     /// different audience.
     private let endpoint = URL(string: "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist")!
-    /// The real usage figure — served by Cloud Code PA.
-    private let quotaEndpoint = URL(string: "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary")!
-    private let prodQuotaEndpoint = URL(string: "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary")!
     private let session: URLSession
     /// A second session, trusting loopback only, for the local language server.
     private let localSession: URLSession
@@ -45,6 +42,17 @@ actor AntigravityProvider: UsageProvider {
     private var completionPausedUntil: Date = .distantPast
     private var everBridged = false
 
+    /// Official `agy` CLI (`agy -p /usage --output-format json`), tried first on
+    /// the default profile so quota reads stay inside Google's unmodified runtime
+    /// without touching Keychain OAuth tokens or calling `cloudcode-pa` directly.
+    nonisolated private let cli: AntigravityUsageCLI?
+    private let cliRefreshInterval: TimeInterval
+    private let liveCLIRefreshInterval: TimeInterval
+    private let minManualRefreshInterval: TimeInterval
+    private let now: @Sendable () -> Date
+    private var lastCLIReading: (windows: [LimitWindow], at: Date)?
+    private var lastCLIFailure: Date?
+
     /// How the language server is asked, when a test needs to say. Production
     /// leaves this nil and goes through `localQuota()`, which spawns `ps` and
     /// `lsof` to find a port that only exists while Antigravity is running —
@@ -54,11 +62,21 @@ actor AntigravityProvider: UsageProvider {
 
     init(profile: AntigravityProfile = .default(),
          session: URLSession = .shared,
+         cli: AntigravityUsageCLI? = AntigravityUsageCLI.locate(),
+         cliRefreshInterval: TimeInterval = 5 * 60,
+         liveCLIRefreshInterval: TimeInterval = 2 * 60,
+         minManualRefreshInterval: TimeInterval = 30,
+         now: @escaping @Sendable () -> Date = { Date() },
          localQuota: (@Sendable () async -> [LimitWindow]?)? = nil) {
         self.profile = profile
         self.id = profile.id
         self.displayName = profile.displayName
         self.session = session
+        self.cli = cli
+        self.cliRefreshInterval = cliRefreshInterval
+        self.liveCLIRefreshInterval = liveCLIRefreshInterval
+        self.minManualRefreshInterval = minManualRefreshInterval
+        self.now = now
         self.localQuotaOverride = localQuota
         self.localSession = URLSession(configuration: .ephemeral,
                                        delegate: LocalhostTrust(),
@@ -73,10 +91,18 @@ actor AntigravityProvider: UsageProvider {
     nonisolated func forgetCachedCredential() {
         AntigravityCredentials.forgetCached(for: profile)
         AntigravityCredentials.askAgain(for: profile)
+        Task { await self.resetCLICache() }
+    }
+
+    private func resetCLICache() {
+        lastCLIReading = nil
+        lastCLIFailure = nil
     }
 
     nonisolated func account() -> ProviderAccount? {
-        if AntigravityCredentials.isSignedIn(for: profile), let held = AntigravityCredentials.held(for: profile) {
+        if AntigravityCredentials.isSignedIn(for: profile),
+           let held = AntigravityCredentials.held(for: profile)
+            ?? AntigravityCredentials.readFileBacked(for: profile) {
             let email = held.email
             let plan = held.authMethod == "consumer" ? L10n.t("Personal") : held.authMethod
             let source = held.sourceName ?? profile.sourceName
@@ -88,12 +114,15 @@ actor AntigravityProvider: UsageProvider {
             )
         }
 
-        if profile.slug == nil && UserDefaults.standard.bool(forKey: "AntigravityEverBridged") {
+        // The CLI only once it has answered: present but signed out, it is no
+        // session at all, and "Active" would be a claim nothing backs.
+        let cliAnswered = cli != nil && UserDefaults.standard.bool(forKey: Self.cliAnsweredKey)
+        if profile.slug == nil && (cliAnswered || UserDefaults.standard.bool(forKey: "AntigravityEverBridged")) {
             return ProviderAccount(
                 label: L10n.t("Local Session"),
                 plan: L10n.t("Active"),
-                source: "Antigravity IDE",
-                manageURL: nil
+                source: cliAnswered ? "Antigravity CLI" : "Antigravity IDE",
+                manageURL: cliAnswered ? URL(string: "https://antigravity.google") : nil
             )
         }
 
@@ -101,7 +130,22 @@ actor AntigravityProvider: UsageProvider {
     }
 
     func fetchSnapshot() async throws -> ProviderSnapshot {
-        // Antigravity's own language server first, before anything is asked of
+        try await fetchSnapshot(freshness: .standard)
+    }
+
+    func fetchSnapshot(freshness: UsageFreshness) async throws -> ProviderSnapshot {
+        // Official `agy` CLI first on the default profile when installed:
+        // zero token cost, returns both Gemini and third-party quota groups in
+        // structured JSON, and requires no Keychain prompt or direct OAuth call.
+        if profile.slug == nil && localQuotaOverride == nil {
+            if let cliWindows = await fetchFromOfficialCLI(freshness: freshness), !cliWindows.isEmpty {
+                everBridged = true
+                UserDefaults.standard.set(true, forKey: "AntigravityEverBridged")
+                return officialSnapshot(cliWindows)
+            }
+        }
+
+        // Antigravity's own language server next, before anything is asked of
         // the keychain. It already holds the credential and the client identity
         // Google insists on, and answers with the same figure Antigravity's own
         // panel shows — so where it is running, the token is not needed at all.
@@ -386,8 +430,20 @@ actor AntigravityProvider: UsageProvider {
     ) -> (windows: [LimitWindow], headlineID: String, weeklyID: String?) {
         let preferred = Preferences.storedAntigravityHeadlineModel()
         let reported = windows.contains { $0.id.hasPrefix(preferred.rawValue) }
-        let shown = reported ? windows : windows + [Self.unavailableWindow(for: preferred)]
+        let all = reported ? windows : windows + [Self.unavailableWindow(for: preferred)]
+        let shown = Self.visibleWindows(all, family: preferred,
+                                        showOthers: Preferences.storedShowAntigravityOtherModels())
         return (shown, resolveHeadlineID(for: shown), resolveWeeklyID(for: shown))
+    }
+
+    /// The windows the card lists: every family, or only the chosen one and
+    /// its unavailable reading. The ring reads the chosen family either way,
+    /// so hiding the others changes the card and nothing else.
+    nonisolated static func visibleWindows(_ windows: [LimitWindow],
+                                           family: AntigravityHeadlineModel,
+                                           showOthers: Bool) -> [LimitWindow] {
+        guard !showOthers else { return windows }
+        return windows.filter { $0.id.hasPrefix(family.rawValue) || $0.id == unavailableWindowID }
     }
 
     /// Ask Antigravity's language server, if it is running.
@@ -397,7 +453,9 @@ actor AntigravityProvider: UsageProvider {
     /// answer to fall back to.
     private func localQuota(processTable: String? = nil) async -> [LimitWindow]? {
         if let localQuotaOverride { return await localQuotaOverride() }
+        var tried: [AntigravityBridge.Endpoint] = []
         if let bridge {
+            tried.append(bridge)
             do {
                 let windows = try await AntigravityBridge.quota(from: bridge, session: localSession)
                 if !windows.isEmpty { return windows }
@@ -406,23 +464,55 @@ actor AntigravityProvider: UsageProvider {
                 self.bridge = nil
             }
         }
-        guard let fresh = await resolveEndpoint(processTable: processTable) else {
-            Log.usage.debug("Antigravity localQuota discover failed to find process")
+
+        if let discovered = AntigravityBridge.discover(processTable: processTable),
+           !tried.contains(discovered) {
+            tried.append(discovered)
+            do {
+                let windows = try await AntigravityBridge.quota(from: discovered, session: localSession)
+                if !windows.isEmpty {
+                    self.bridge = discovered
+                    return windows
+                }
+            } catch {
+                Log.usage.debug("Antigravity discovered bridge error: \(String(describing: error), privacy: .public)")
+            }
+        }
+
+        guard let (owned, newlyStarted) = await startOwnedEndpoint(),
+              !tried.contains(owned) else {
             return nil
         }
-        self.bridge = fresh
-        do {
-            return try await AntigravityBridge.quota(from: fresh, session: localSession)
-        } catch {
-            Log.usage.debug("Antigravity localQuota fresh bridge error: \(String(describing: error), privacy: .public)")
-            return nil
+
+        // A newly started language_server binds its port in ~0.1s but spends
+        // ~8s authenticating before RetrieveUserQuotaSummary succeeds.
+        let attempts = newlyStarted ? 6 : 1
+        for attempt in 0..<attempts {
+            do {
+                let windows = try await AntigravityBridge.quota(from: owned, session: localSession)
+                if !windows.isEmpty {
+                    self.bridge = owned
+                    return windows
+                }
+            } catch {
+                Log.usage.debug("Antigravity owned bridge attempt \(attempt) error: \(String(describing: error), privacy: .public)")
+            }
+            if attempt + 1 < attempts {
+                try? await Task.sleep(for: .seconds(2))
+            }
         }
+        return nil
     }
 
-    /// Where to ask: the IDE's own server while it runs, otherwise one we start.
-    private func resolveEndpoint(processTable: String? = nil) async -> AntigravityBridge.Endpoint? {
-        if let running = AntigravityBridge.discover(processTable: processTable) { return running }
-
+    /// Starts Codenotch's own standalone language server, or returns the already-running one.
+    private func startOwnedEndpoint() async -> (endpoint: AntigravityBridge.Endpoint, newlyStarted: Bool)? {
+        if AntigravityBridge.owned.pid != nil,
+           let current = AntigravityBridge.owned.current, !current.ports.isEmpty {
+            return (current, false)
+        }
+        if AntigravityBridge.owned.pid == nil, AntigravityBridge.owned.current != nil {
+            AntigravityBridge.owned.stop()
+        }
         guard let binary = AntigravityBridge.serverBinaryURL(),
               AntigravityBridge.owned.endpointOrStart(binary: binary) != nil,
               let pid = AntigravityBridge.owned.pid
@@ -432,12 +522,70 @@ actor AntigravityProvider: UsageProvider {
             let ports = AntigravityBridge.listeningPorts(ofPID: Int(pid))
             if !ports.isEmpty {
                 AntigravityBridge.owned.resolvePorts(ports)
-                return AntigravityBridge.owned.current
+                guard let current = AntigravityBridge.owned.current else { return nil }
+                return (current, true)
             }
             try? await Task.sleep(for: .milliseconds(250))
         }
         Log.usage.debug("Antigravity: started server never bound a port")
         return nil
+    }
+
+    /// Set once `agy /usage` has returned a reading on this Mac — see `account()`.
+    static let cliAnsweredKey = "AntigravityCLIAnswered"
+
+    private func fetchFromOfficialCLI(freshness: UsageFreshness) async -> [LimitWindow]? {
+        guard let cli else { return nil }
+        let currentNow = now()
+
+        let reuseInterval: TimeInterval
+        switch freshness {
+        case .standard:
+            reuseInterval = cliRefreshInterval
+        case .live:
+            reuseInterval = min(liveCLIRefreshInterval, cliRefreshInterval)
+        case .fromSource:
+            reuseInterval = min(minManualRefreshInterval, cliRefreshInterval)
+        }
+
+        if let last = lastCLIReading,
+           currentNow.timeIntervalSince(last.at) < reuseInterval,
+           !Self.hasExpiredWindow(last.windows, at: currentNow) {
+            return last.windows
+        }
+
+        if freshness != .fromSource,
+           let lastCLIFailure,
+           currentNow.timeIntervalSince(lastCLIFailure) < cliRefreshInterval {
+            return nil
+        }
+
+        do {
+            let windows = try await cli.read(now: currentNow)
+            guard !windows.isEmpty else {
+                lastCLIFailure = currentNow
+                return freshness == .fromSource ? lastCLIReading?.windows : nil
+            }
+            lastCLIReading = (windows, currentNow)
+            lastCLIFailure = nil
+            UserDefaults.standard.set(true, forKey: Self.cliAnsweredKey)
+            Log.usage.debug("\(self.id, privacy: .public): read \(windows.count) window(s) from agy /usage")
+            return windows
+        } catch {
+            lastCLIFailure = currentNow
+            Log.usage.debug("\(self.id, privacy: .public): agy /usage failed: \(String(describing: error), privacy: .public)")
+            if freshness == .fromSource, let last = lastCLIReading {
+                return last.windows
+            }
+            return nil
+        }
+    }
+
+    private static func hasExpiredWindow(_ windows: [LimitWindow], at now: Date) -> Bool {
+        windows.contains { window in
+            guard let resetsAt = window.resetsAt else { return false }
+            return resetsAt <= now
+        }
     }
 
     /// A reading from any official source, with the chosen family answered
@@ -502,18 +650,46 @@ actor AntigravityProvider: UsageProvider {
         return merged
     }
 
+    /// `antigravity acp` defaults `--cloud_code_endpoint` to `daily-cloudcode-pa`,
+    /// where Antigravity usage is actually metered. Asking `cloudcode-pa` first
+    /// gets HTTP 200 with an untouched 100%-remaining bucket (`5h 0m` / `7d 0h`)
+    /// and hides real usage whenever the local ACP process is not running.
+    nonisolated static let quotaEndpoints: [URL] = [
+        URL(string: "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary")!,
+        URL(string: "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary")!,
+    ]
+
+    /// `antigravity acp` writes its OAuth token into the shared `gemini` /
+    /// `antigravity` Keychain item (same slot as the IDE), and Cloud Code PA
+    /// omits the Gemini quota group when queried with the `hub` User-Agent.
+    /// Ask with the ACP User-Agent first so Gemini + 3p groups are both
+    /// returned, falling back to `hub` if an account rejects it.
+    nonisolated static let quotaUserAgents: [String] = [
+        "antigravity/acp/1.4.1 (aidev_client; os_type=darwin; arch=arm64; proxy_client=antigravity/sdk)",
+        "antigravity/hub/2.8.0 (aidev_client; os_type=darwin; arch=arm64; cl=963137146)",
+    ]
+
     /// Ask for the account's quota, returning nil when it is not allowed to.
-    private func quota(token: String, project: String? = nil, isACP: Bool = false) async throws -> [LimitWindow]? {
-        let candidateEndpoints = isACP ? [prodQuotaEndpoint, quotaEndpoint] : [quotaEndpoint, prodQuotaEndpoint]
-        for url in candidateEndpoints {
-            var request = URLRequest(url: url)
+    ///
+    /// `daily-cloudcode-pa` holds the active Gemini 4 quota buckets, but omits
+    /// the `Gemini Models` group when asked with the older `hub/2.8.0` user
+    /// agent while returning it (with live usage) for `acp/1.4.1`. `cloudcode-pa`
+    /// only reflects legacy Gemini Flash/Pro buckets (0% for Gemini 4 sessions),
+    /// so it stays last as a fallback.
+    func quota(token: String, project: String? = nil, isACP: Bool = false) async throws -> [LimitWindow]? {
+        let (daily, prod) = (Self.quotaEndpoints[0], Self.quotaEndpoints[1])
+        let (acpUA, hubUA) = (Self.quotaUserAgents[0], Self.quotaUserAgents[1])
+        let attempts: [(url: URL, ua: String)] = isACP
+            ? [(daily, acpUA), (prod, acpUA)]
+            : [(daily, hubUA), (daily, acpUA), (prod, hubUA)]
+        let preferred = Preferences.storedAntigravityHeadlineModel().rawValue
+        var collected: [LimitWindow] = []
+        for attempt in attempts {
+            var request = URLRequest(url: attempt.url)
             request.httpMethod = "POST"
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            let ua = isACP
-                ? "antigravity/acp/1.4.1 (aidev_client; os_type=darwin; arch=arm64; proxy_client=antigravity/sdk)"
-                : "antigravity/hub/2.8.0 (aidev_client; os_type=darwin; arch=arm64; cl=963137146)"
-            request.setValue(ua, forHTTPHeaderField: "User-Agent")
+            request.setValue(attempt.ua, forHTTPHeaderField: "User-Agent")
             request.setValue("ideType=IDE_UNSPECIFIED,platform=PLATFORM_UNSPECIFIED,pluginType=GEMINI", forHTTPHeaderField: "Client-Metadata")
             let bodyObj: [String: Any] = (project != nil && !project!.isEmpty) ? ["project": project!] : [:]
             request.httpBody = try? JSONSerialization.data(withJSONObject: bodyObj)
@@ -522,10 +698,15 @@ actor AntigravityProvider: UsageProvider {
             if let (data, response) = try? await session.data(for: request),
                (response as? HTTPURLResponse)?.statusCode == 200 {
                 let parsed = Self.windows(in: data)
-                if !parsed.isEmpty { return parsed }
+                if !parsed.isEmpty {
+                    collected = Self.union(collected, parsed)
+                    if collected.contains(where: { $0.id.hasPrefix(preferred) }) {
+                        return collected
+                    }
+                }
             }
         }
-        return nil
+        return collected.isEmpty ? nil : collected
     }
 
     /// Turns a quota summary into standard limit windows.

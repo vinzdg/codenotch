@@ -157,16 +157,35 @@ struct SlashCommand: Identifiable, Equatable {
     private static func frontMatter(_ url: URL) -> [String: String] {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return [:] }
         defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: 4096),
-              let text = String(data: data, encoding: .utf8) else { return [:] }
+        guard let data = try? handle.read(upToCount: 4096) else { return [:] }
+        // Not the failable decoder: the read can end inside a character, and
+        // that one half must not cost the file its name and description.
+        let text = String(decoding: data, as: UTF8.self)
         let lines = text.components(separatedBy: "\n")
         guard lines.first?.trimmingCharacters(in: .whitespaces) == "---" else { return [:] }
         var fields: [String: String] = [:]
+        // The key whose value is the indented lines being read.
+        var block: String?
         for line in lines.dropFirst() {
+            if let key = block {
+                let part = line.trimmingCharacters(in: .whitespaces)
+                if line.hasPrefix(" ") || part.isEmpty {
+                    // A list row has one line, so a literal block folds too.
+                    if !part.isEmpty {
+                        fields[key] = fields[key].flatMap { $0.isEmpty ? nil : "\($0) \(part)" } ?? part
+                    }
+                    continue
+                }
+                block = nil
+            }
             if line.trimmingCharacters(in: .whitespaces) == "---" { break }
             guard let colon = line.firstIndex(of: ":"), !line.hasPrefix(" ") else { continue }
             let key = line[..<colon].trimmingCharacters(in: .whitespaces)
             var value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            if value.range(of: "^[|>][0-9+-]*$", options: .regularExpression) != nil {
+                value = ""
+                block = key
+            }
             if value.count >= 2, let first = value.first, first == "\"" || first == "'", value.last == first {
                 value = String(value.dropFirst().dropLast())
             }

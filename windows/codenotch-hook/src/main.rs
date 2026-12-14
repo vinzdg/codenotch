@@ -5,7 +5,10 @@
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+const TOTAL_BUDGET: Duration = Duration::from_secs(2);
+const IO_TIMEOUT: Duration = Duration::from_millis(150);
 
 const DEFAULT_PORT: u16 = 48666;
 const MAX_STDIN: u64 = 256 * 1024;
@@ -17,12 +20,13 @@ fn main() {
     let mut body = String::new();
     let _ = std::io::stdin().take(MAX_STDIN).read_to_string(&mut body);
 
-    let port = read_port();
+    let deadline = Instant::now() + TOTAL_BUDGET;
     let token = read_token();
     let ppid = parent_pid();
 
-    // Not running: give up quietly — never affect Claude Code
-    let _ = send(port, &token, &event, ppid, &body);
+    // Not running: give up quietly — never affect Claude Code. Hooks never
+    // start the app (#577), so there is nothing to wait for and retry.
+    let _ = send(read_port(), &token, &event, ppid, &body, deadline);
 }
 
 /// Pulls auth token out of %APPDATA%\codenotch\auth_token (hand-rolled scan, no dependency)
@@ -38,24 +42,36 @@ fn read_token() -> String {
 
 /// Pulls "port": N out of %APPDATA%\codenotch\config.json (hand-rolled scan, no dependency)
 fn read_port() -> u16 {
-    let path = match std::env::var("APPDATA") {
-        Ok(a) => format!("{a}\\codenotch\\config.json"),
-        Err(_) => return DEFAULT_PORT,
-    };
+    #[cfg(windows)]
+    let path = std::env::var_os("APPDATA").map(|dir| std::path::PathBuf::from(dir).join("codenotch/config.json"));
+    #[cfg(not(windows))]
+    let path = std::env::var_os("XDG_CONFIG_HOME").filter(|dir| !dir.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|dir| std::path::PathBuf::from(dir).join(".config")))
+        .map(|dir| dir.join("codenotch/config.json"));
+    let Some(path) = path else { return DEFAULT_PORT };
     let Ok(txt) = std::fs::read_to_string(path) else {
         return DEFAULT_PORT;
     };
-    if let Some(i) = txt.find("\"port\"") {
-        let digits: String = txt[i + 6..]
-            .chars()
-            .skip_while(|c| !c.is_ascii_digit())
-            .take_while(|c| c.is_ascii_digit())
-            .collect();
-        if let Ok(p) = digits.parse() {
-            return p;
-        }
+    port_from_config(&txt).unwrap_or(DEFAULT_PORT)
+}
+
+fn port_from_config(txt: &str) -> Option<u16> {
+    let after_key = txt.split_once("\"port\"")?.1.trim_start().strip_prefix(':')?.trim_start();
+    let end = after_key.find(|c: char| !c.is_ascii_digit()).unwrap_or(after_key.len());
+    let rest = after_key[end..].trim_start();
+    if !rest.starts_with([',', '}']) {
+        return None;
     }
-    DEFAULT_PORT
+    after_key[..end].parse::<u16>().ok().filter(|port| *port != 0)
+}
+
+fn timeout(deadline: Instant) -> std::io::Result<Duration> {
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "hook deadline reached"));
+    }
+    Ok(left.min(IO_TIMEOUT))
 }
 
 fn build_request(event: &str, ppid: u32, token: &str, body: &str) -> String {
@@ -74,15 +90,23 @@ fn build_request(event: &str, ppid: u32, token: &str, body: &str) -> String {
     )
 }
 
-fn send(port: u16, token: &str, event: &str, ppid: u32, body: &str) -> std::io::Result<()> {
+fn send(port: u16, token: &str, event: &str, ppid: u32, body: &str, deadline: Instant) -> std::io::Result<()> {
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-    let mut s = TcpStream::connect_timeout(&addr, Duration::from_millis(300))?;
-    s.set_write_timeout(Some(Duration::from_millis(700)))?;
-    s.set_read_timeout(Some(Duration::from_millis(700)))?;
+    let mut s = TcpStream::connect_timeout(&addr, timeout(deadline)?)?;
+    s.set_write_timeout(Some(timeout(deadline)?))?;
     let req = build_request(event, ppid, token, body);
     s.write_all(req.as_bytes())?;
     let mut buf = [0u8; 64];
-    let _ = s.read(&mut buf); // wait for a response fragment to confirm delivery; failure does not matter
+    let mut count = 0;
+    while count < buf.len() && !buf[..count].ends_with(b"\r\n") {
+        s.set_read_timeout(Some(timeout(deadline)?))?;
+        let read = s.read(&mut buf[count..count + 1])?;
+        if read == 0 { break; }
+        count += read;
+    }
+    if !buf[..count].starts_with(b"HTTP/1.1 200 ") && !buf[..count].starts_with(b"HTTP/1.0 200 ") {
+        return Err(std::io::Error::other("event server did not acknowledge the event"));
+    }
     Ok(())
 }
 
@@ -147,5 +171,44 @@ mod tests {
         let req = build_request("running", 5678, "", "{}");
         assert!(req.contains("POST /event?e=running&ppid=5678 HTTP/1.1\r\n"));
         assert!(!req.contains("X-Codenotch-Token"));
+    }
+
+    use std::net::TcpListener;
+
+    #[test]
+    fn port_parser_accepts_persisted_json_and_rejects_invalid_values() {
+        assert_eq!(port_from_config("\u{feff}{\"port\": 39666, \"scale\": 1}"), Some(39666));
+        for json in [r#"{"port":null,"scale":123}"#, r#"{"port":-1}"#, r#"{"port":65536}"#, r#"{"port":0}"#, r#"{"port":12.5}"#, ""] {
+            assert_eq!(port_from_config(json), None, "{json}");
+        }
+    }
+
+    #[test]
+    fn expired_deadline_prevents_connecting() {
+        assert_eq!(send(1, "", "ping", 0, "{}", Instant::now()).unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+    }
+
+    #[test]
+    fn unresponsive_listener_cannot_hold_the_hook_past_its_deadline() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let started = Instant::now();
+        assert!(send(port, "", "running", 0, "{}", started + Duration::from_millis(100)).is_err());
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn server_must_acknowledge_delivery() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let peer = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+            let mut bytes = [0; 4096];
+            let _ = stream.read(&mut bytes).unwrap();
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").unwrap();
+        });
+        assert!(send(port, "", "running", 0, "{}", Instant::now() + TOTAL_BUDGET).is_ok());
+        peer.join().unwrap();
     }
 }

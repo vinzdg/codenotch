@@ -48,6 +48,9 @@ struct ProviderRing: View {
     var weeklyFraction: Double?
     /// Where the user asked for it, if at all.
     var weeklyRing: WeeklyRing = .off
+    /// A colour of the provider's own for the arc, when the reading is not a
+    /// share of a limit: a focus block runs violet whatever its progress.
+    var tint: Color? = nil
     var bandOverride: UsageBand? = nil
     /// The expected pace marker fraction (0...1) along the progress arc,
     /// derived from elapsed time in the reset window.
@@ -84,7 +87,9 @@ struct ProviderRing: View {
         return max(NotchLayout.localArcMinimumSweep, CGFloat(min(max(contextFraction, 0), 1)))
     }
     private var primaryColor: Color {
-        isStale ? Palette.textSecondary : band.color(accent: accentColor)
+        if isStale { return Palette.textSecondary }
+        if let tint { return tint }
+        return band.color(accent: accentColor)
     }
 
     /// The ring's actual stroke colour: a continuous ramp when that style is chosen, falling
@@ -190,7 +195,7 @@ struct ProviderRing: View {
                         .inset(by: NotchLayout.trackStroke / 2)
                         .trim(from: 0, to: sweep)
                         .stroke(
-                            primaryRingColor,
+                            tint ?? primaryRingColor,
                             style: StrokeStyle(lineWidth: NotchLayout.progressStroke, lineCap: .round)
                         )
                         // Refreshing spins the reading itself rather than
@@ -433,6 +438,7 @@ struct ProviderCell: View {
                 localContextFraction: snapshot.localContextFraction,
                 weeklyFraction: snapshot.hasReading ? snapshot.weeklyFraction : nil,
                 weeklyRing: weeklyRing,
+                tint: snapshot.headlineID == "focus" ? TaskColors.violet : nil,
                 bandOverride: snapshot.bandOverride,
                 paceMarkerFraction: headlinePaceMarker,
                 weeklyPaceMarkerFraction: weeklyPaceMarker
@@ -512,13 +518,25 @@ struct RingPaceMarker: View {
 /// the contrast, which is why the ink stays the card's rather than switching
 /// with the fill: black ends would vanish on a black card. Laid out at the
 /// tick's own size, so the edge does not move it.
+///
+/// Its width is drawn in whole device pixels (`Design.devicePixels`). The
+/// design's widths are fractions of a pixel — `Design.px(2)` is 1.5 on a
+/// Retina screen — and the renderer snaps a stroke's edges to the pixel
+/// grid, so the tick drew 1 or 2 pixels wide by where it stood: a bar's
+/// changed width as it moved, and how wide a ring's came out depended on
+/// where the ring sat, not on its angle. The edges are snapped before the ring's
+/// rotation and any scale after layout (the notch's size choice, the Dock
+/// chat) are applied, on the display's own grid, so the display's scale is
+/// the right one to count by there too.
 struct PaceTick: View {
     let width: CGFloat
     let length: CGFloat
     var edge: CGFloat = Self.edge
     static let edge: CGFloat = 1
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
+        let width = Design.devicePixels(width, scale: displayScale)
         RoundedRectangle(cornerRadius: width / 2, style: .continuous)
             .fill(Palette.textPrimary)
             .frame(width: width, height: length)
@@ -669,8 +687,15 @@ struct ProviderReading: View {
     /// Which end of that room it sits at — the Mac's notch's.
     var acrossAlignment: Alignment = .leading
 
+    /// A running focus ticks every second, straight from its store, rather
+    /// than waiting for the next provider poll.
+    @ObservedObject private var focus = FocusStore.shared
+
+    private var isFocusClock: Bool { snapshot.headlineID == "focus" && focus.isActive }
+
     /// A dash, not "0%": nothing read is not the same as nothing used.
     var text: String {
+        if isFocusClock { return FocusStore.clock(focus.elapsed) }
         guard snapshot.hasReading else { return "—" }
         guard let weekly = weeklyReading else { return snapshot.headlineText(showingRemaining: showsRemaining) }
         // The second number flips with the first: in remaining mode both ends
@@ -714,12 +739,33 @@ struct ProviderReading: View {
 
     @Environment(\.typographyScale) private var typographyScale
 
-    /// How wide it is drawn across the Mac's notch, in design points — what
-    /// the side carrying it is sized to.
-    var acrossWidth: CGFloat {
-        let size = (isPair ? Typography.percentPairAcrossSize : Typography.percentAcrossSize) * typographyScale
+    /// How wide it is drawn across the Mac's notch at the font size setting
+    /// `scale`, in design points — what the side carrying it is sized to.
+    ///
+    /// The setting is passed in, not read from the environment: the model
+    /// asks this outside any view, where the environment has nothing to give.
+    /// SwiftUI answered with the standard size and logged a fault, once per
+    /// layout pass, which is to say on every pointer event.
+    func acrossWidth(scale: CGFloat) -> CGFloat {
+        Self.acrossWidth(of: text, size: isPair ? Typography.percentPairAcrossSize(scale: scale)
+                                                : Typography.percentAcrossSize(scale: scale))
+    }
+
+    /// Widths already measured, by size and text. The layout asks for the
+    /// width on every pass and the number changes a few times an hour;
+    /// making the font and laying the string out each time was most of what
+    /// a pointer event cost. A few sizes times a hundred-odd readings, and
+    /// emptied should anything run away with it.
+    private static var acrossWidths: [String: CGFloat] = [:]
+
+    private static func acrossWidth(of text: String, size: CGFloat) -> CGFloat {
+        let key = "\(size) \(text)"
+        if let known = acrossWidths[key] { return known }
         let font = NSFont.monospacedDigitSystemFont(ofSize: size, weight: .semibold)
-        return ceil((text as NSString).size(withAttributes: [.font: font]).width)
+        let width = ceil((text as NSString).size(withAttributes: [.font: font]).width)
+        if acrossWidths.count >= 512 { acrossWidths.removeAll(keepingCapacity: true) }
+        acrossWidths[key] = width
+        return width
     }
 
     var body: some View {
@@ -732,8 +778,8 @@ struct ProviderReading: View {
                 // Never into the side's own curved end: smaller before that.
                 .minimumScaleFactor(0.4)
                 .frame(width: width, alignment: acrossAlignment)
-                .contentTransition(.numericText())
-                .animation(NotchMotion.reading, value: text)
+                .contentTransition(isFocusClock ? .identity : .numericText())
+                .animation(isFocusClock ? nil : NotchMotion.reading, value: text)
         } else {
             underTheRing
         }
@@ -750,7 +796,7 @@ struct ProviderReading: View {
             .fixedSize(horizontal: snapshot.localModel == nil, vertical: false)
             .frame(width: snapshot.localModel == nil ? nil : NotchLayout.ringDiameter,
                    height: NotchLayout.percentLineHeight)
-            .contentTransition(.numericText())
-            .animation(NotchMotion.reading, value: text)
+            .contentTransition(isFocusClock ? .identity : .numericText())
+            .animation(isFocusClock ? nil : NotchMotion.reading, value: text)
     }
 }

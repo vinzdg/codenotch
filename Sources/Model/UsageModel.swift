@@ -612,6 +612,7 @@ struct ProviderSnapshot: Identifiable, Equatable {
         case "deepseek":   return L10n.t("Sign in to DeepSeek Platform to read your usage", locale: locale)
         case "qoder": return L10n.t("Sign in to Qoder to read your credit usage", locale: locale)
         case "qianwenai":  return L10n.t("Sign in to QianwenAI to read your Token Plan usage", locale: locale)
+        case "qwenai":     return L10n.t("Sign in to Qwen.ai to read your subscription usage", locale: locale)
         case _ where RemoteHost.isRemoteCodex(providerID: id):
             let destination = RemoteHost.destination(forProviderID: id) ?? "that server"
             return L10n.t("Sign in to Codex on \(destination) to read this account's usage", locale: locale)
@@ -630,14 +631,19 @@ struct ProviderSnapshot: Identifiable, Equatable {
             let slug = CommandCodeProfile.slug(fromProviderID: id)!
             return L10n.t("Sign in to Command Code in ~/.commandcode-\(slug) to read your usage", locale: locale)
         case "kiro":       return L10n.t("Sign in with kiro-cli to read your usage", locale: locale)
+        case _ where KiroProfile.slug(fromProviderID: id) != nil:
+            let slug = KiroProfile.slug(fromProviderID: id)!
+            return L10n.t("Sign in to kiro-cli in ~/.kiro-\(slug) to read your usage", locale: locale)
         // Missing or refused, the remedy is the same: a working key.
         case "deepseek" where Preferences.storedDeepSeekSource() == .apiKey:
             return L10n.t("Paste a valid DeepSeek API key in Settings, or export DEEPSEEK_API_KEY", locale: locale)
         case "amp":        return L10n.t("Run amp login in Terminal to read your usage", locale: locale)
         case "apify":      return L10n.t("Run apify login in Terminal, or paste an Apify API token in Settings", locale: locale)
+        case "venice":     return L10n.t("Paste a Venice API key in Settings, or export VENICE_API_KEY", locale: locale)
         case "kilo":       return L10n.t("Sign in with the Kilo CLI to read your usage", locale: locale)
         case "higgsfield": return L10n.t("Run hf auth login in Terminal, or paste a Higgsfield API key in Settings", locale: locale)
         case "krea":       return L10n.t("Run krea auth login in Terminal, or paste a Krea API key in Settings", locale: locale)
+        case "mistral":    return L10n.t("Paste a Mistral API key in Settings, export MISTRAL_API_KEY, or configure ~/.vibe/.env", locale: locale)
         // Two Ollamas, and they are stuck for different reasons: the hosted
         // one wants a key, the local one wants the daemon running.
         case "ollama":       return L10n.t("Enter an Ollama API key in Settings, or export OLLAMA_API_KEY", locale: locale)
