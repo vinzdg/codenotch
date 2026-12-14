@@ -636,6 +636,7 @@ struct ProviderSnapshot: Identifiable, Equatable {
             return L10n.t("Paste a valid DeepSeek API key in Settings, or export DEEPSEEK_API_KEY", locale: locale)
         case "amp":        return L10n.t("Run amp login in Terminal to read your usage", locale: locale)
         case "apify":      return L10n.t("Run apify login in Terminal, or paste an Apify API token in Settings", locale: locale)
+        case "venice":     return L10n.t("Paste a Venice API key in Settings, or export VENICE_API_KEY", locale: locale)
         case "kilo":       return L10n.t("Sign in with the Kilo CLI to read your usage", locale: locale)
         case "higgsfield": return L10n.t("Run hf auth login in Terminal, or paste a Higgsfield API key in Settings", locale: locale)
         case "krea":       return L10n.t("Run krea auth login in Terminal, or paste a Krea API key in Settings", locale: locale)

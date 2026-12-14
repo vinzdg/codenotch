@@ -2463,6 +2463,9 @@ private struct AccountRow: View {
             if provider.id == "apify" {
                 apifyTokenEntry
             }
+            if provider.id == "venice" {
+                veniceKeyEntry
+            }
             if provider.id == "higgsfield" {
                 higgsfieldKeyEntry
             }
@@ -2591,6 +2594,41 @@ private struct AccountRow: View {
                 }
             }
             Text(L10n.t("Paste a token from Apify Console › Settings › API & Integrations. Not needed after apify login, or with APIFY_TOKEN exported. Stored in your login keychain."))
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, 2)
+    }
+
+    /// The API key input for Venice. Stored in the keychain on Save, then a
+    /// refresh is triggered so the ring picks up the key without a relaunch.
+    @State private var veniceKey = ""
+    @State private var veniceKeySaved = false
+
+    private var veniceKeyEntry: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(L10n.t("Venice API key"))
+                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                SecureField(L10n.t("Paste your key"), text: $veniceKey)
+                    .textContentType(.password)
+                    .textFieldStyle(.roundedBorder)
+                    .labelsHidden()
+                    .frame(maxWidth: 260)
+                Button(L10n.t("Save")) {
+                    guard !veniceKey.isEmpty else { return }
+                    VeniceCredentials.storeAPIKey(veniceKey)
+                    veniceKey = ""
+                    veniceKeySaved = true
+                    _ = signIn(provider.id)
+                }
+                .disabled(veniceKey.isEmpty)
+                if veniceKeySaved {
+                    Text(L10n.t("Saved"))
+                        .foregroundStyle(.green)
+                }
+            }
+            Text(L10n.t("Create a key at venice.ai › Settings › API. Not needed with VENICE_API_KEY exported. Stored in your login keychain."))
                 .foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }

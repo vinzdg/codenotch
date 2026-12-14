@@ -37,6 +37,7 @@ enum ProviderGlyph: String, Codable, Equatable {
     case kiro
     case amp
     case apify
+    case venice
     case minimax
     case ollama
     case ollamaLocal = "ollama-local"
@@ -125,7 +126,7 @@ enum ProviderGlyph: String, Codable, Equatable {
         case .qwenAI: return 0.97
         // The asset's viewBox is a square cropped to the ink, like Apify's.
         case .droid: return 0.97
-        case .devin, .qwen, .gemma, .meta, .deepseek, .mistral, .manual: return 1.0
+        case .devin, .qwen, .gemma, .meta, .deepseek, .mistral, .venice, .manual: return 1.0
         }
     }
 
@@ -171,7 +172,7 @@ enum ProviderGlyph: String, Codable, Equatable {
         case .glm:    return GlyphOutline.glm
         case .devin, .qwen, .gemma, .meta, .deepseek, .mistral, .lmstudio,
              .omlx, .qianwenAI, .qwenAI, .qoder, .amp, .apify, .llamaCpp, .grokbot,
-             .higgsfield, .krea, .droid: return []
+             .higgsfield, .krea, .droid, .venice: return []
         case .grok:   return GlyphOutline.grok
         case .opencode: return GlyphOutline.opencode
         case .commandcode: return GlyphOutline.commandcode

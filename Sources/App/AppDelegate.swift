@@ -243,7 +243,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 + grokProfiles.map { GrokLocalProvider(profile: $0) }
                 + commandCodeProfiles.map { CommandCodeProvider(profile: $0) }
                 + [GitHubCopilotProvider(), KimiProvider(), KiroProvider(), AmpProvider(),
-                   ApifyProvider(), KiloProvider(), HiggsfieldProvider(), KreaProvider(),
+                   ApifyProvider(), VeniceProvider(), KiloProvider(), HiggsfieldProvider(), KreaProvider(),
                    MistralProvider(), MuseLocalProvider(),
                    OllamaLocalProvider(endpoint: URL(string: preferences.ollamaEndpoint)!),
                    LMStudioLocalProvider(endpoint: URL(string: preferences.lmstudioEndpoint)!),
