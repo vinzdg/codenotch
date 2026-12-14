@@ -99,14 +99,11 @@
   /* A row changing group, while it slides: a card of its own above the rows and headings it crosses */
   .acc-moving{position:relative;z-index:2;background:var(--pane);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border-radius:10px;box-shadow:0 6px 18px rgba(0,0,0,.28)}
   .acct.off .glyph{opacity:.5}
-  /* Found on this PC but not switched on: a small green dot under its icon says it can be */
-  .acct.avail{position:relative}
-  .acct.avail .acct-detail{position:relative}
-  .acct.avail .acct-detail::before,.acct.avail .acct-line:only-child::before{content:"";position:absolute;width:6px;height:6px;border-radius:50%;
+  /* Found on this PC but not switched on: a small green dot says it can be. Always on the icon's lower right corner: placed on the name line, which centres the 16px icon,
+     so a status line under it or an indented row does not move it (and the dimmed icon does not dim it) */
+  .acct.avail .acct-line{position:relative}
+  .acct.avail .acct-line::before{content:"";position:absolute;left:13px;top:calc(50% + 5px);width:6px;height:6px;border-radius:50%;
     background:#34c759;box-shadow:0 0 0 2px rgba(52,199,89,.18)}
-  .acct.avail .acct-detail::before{left:-21px;top:calc(50% - 3px)}
-  /* No status line under it: the dot sits on the icon's lower corner instead */
-  .acct.avail .acct-line:only-child::before{left:25px;top:26px}
   /* An account's own rows (more accounts, Add…) stay in one block with it: no rule between them,
      indented, and a thin branch from the row above says whose they are */
   .group > .acct.nested{border-top:0;padding-left:34px}
