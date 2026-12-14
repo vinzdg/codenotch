@@ -159,6 +159,10 @@ struct CursorCredentials {
         // "Sign in to Cursor to see usage" while the editor was still signed in.
         guard let token = CursorSafeStorage.decodeAccessToken(stored), !token.isEmpty
         else { throw UsageProviderError.needsAuth }
+        // Some Cursor builds store an opaque (non-JWT) token, unsealed, that
+        // cursor.com's cookie auth answers with 401. Treat it as signed out
+        // here so the `cursor-agent` session, which is still a JWT, is used.
+        guard isJWT(token) else { throw UsageProviderError.needsAuth }
 
         // Prefer the editor's cached WorkOS id when present. Recent Cursor
         // builds (Auth0 / enterprise in particular) often omit
@@ -171,6 +175,16 @@ struct CursorCredentials {
         guard let account, !account.isEmpty else { throw UsageProviderError.needsAuth }
 
         return CursorCredentials(accountID: account, accessToken: token)
+    }
+
+    static func isJWT(_ token: String) -> Bool { token.split(separator: ".").count == 3 }
+
+    /// The `cursor-agent` session alone — keychain, then Grok's auth file — for
+    /// retrying after the editor's is rejected.
+    static func loadAgent() throws -> CursorCredentials {
+        try agentSession(grokAuth: grokAuthURL) {
+            try session(fromAgentToken: try CursorAgentKeychain.load(), configURL: agentConfigURL)
+        }
     }
 
     /// Same precedence as `load()`, with the agent token injected so the
