@@ -17,6 +17,8 @@ const CARD_H: f64 = 150.0;
 /// Over and under its tail, the card sits this far in from each side of its window (reset-alert.html).
 const CARD_SIDE: f64 = 17.0;
 const SHOW_FOR: Duration = Duration::from_secs(6);
+/// From showing the card's window to its sound: about when the card is actually on screen.
+const SOUND_DELAY: Duration = Duration::from_millis(700);
 /// Logical px the pill occupies at the notch window's near edge on an upright edge (`#pill` in
 /// notch.html is 70 px wide); used as an approximation of its depth when the notch lies flat too,
 /// since a flat pill's own height is not a fixed constant the way its width is.
@@ -283,7 +285,12 @@ fn show_on_main(app: &AppHandle, event: ResetEvent, token: u64) -> Result<(), St
         cfg.reset_notification_sound.then(|| (cfg.reset_sound.clone(), cfg.reset_sound_volume))
     };
     if let Some((sound, volume)) = sound {
-        crate::sounds::play(&sound, volume);
+        // The window shows before WebView2 has painted the card and its wobble has grown it in, so
+        // a sound played now (Windows' beep included) came well ahead of it. Held back, it lands with it.
+        std::thread::spawn(move || {
+            std::thread::sleep(SOUND_DELAY);
+            crate::sounds::play(&sound, volume);
+        });
     }
     Ok(())
 }
