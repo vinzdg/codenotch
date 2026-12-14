@@ -65,17 +65,25 @@ enum AntigravityBridge {
         // A plain `agy` asks for no token, but `agy --hub`, which the
         // Antigravity IDE app starts, does: sent without it, every request is
         // refused with 401 (#597). The IDE passes it as `--csrf_token=<token>`
-        // (seen with IDE 2.7.0); a hub started without that flag gets no
-        // token here. Every `agy` line is tried, not only the first: one that
-        // listens on nothing, such as a one-shot `agy --print`, would
-        // otherwise hide a hub that does.
+        // (seen with IDE 2.7.0). A hub started without that flag has no token
+        // to send — its `--hub-port` refuses us whatever we do — so it is
+        // skipped, and the owned language server is tried instead (#626).
+        // Every `agy` line is tried, not only the first: one that listens on
+        // nothing, such as a one-shot `agy --print`, would otherwise hide a
+        // hub that does.
         for line in lines where isCLI(line) {
-            if let endpoint = endpoint(for: line, token: value(of: "--csrf_token", in: String(line)),
-                                       ports: listeningPorts) {
+            let token = value(of: "--csrf_token", in: String(line))
+            if isHub(line), token == nil { continue }
+            if let endpoint = endpoint(for: line, token: token, ports: listeningPorts) {
                 return endpoint
             }
         }
         return nil
+    }
+
+    /// `agy --hub --hub-port=...` is a host-bridge process, not the standalone CLI quota server.
+    static func isHub(_ line: Substring) -> Bool {
+        line.split(separator: " ").contains("--hub") || line.contains("--hub-port")
     }
 
     /// The CLI runs as plain `agy`, so match the executable's name rather than
