@@ -96,6 +96,8 @@
   .acct-line{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:24px}
   .acct-name{display:flex;align-items:center;gap:10px;min-width:0}
   .acct.off .acct-name{color:var(--text2)}
+  /* A row changing group, while it slides: a card of its own above the rows and headings it crosses */
+  .acc-moving{position:relative;z-index:2;background:var(--pane);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border-radius:10px;box-shadow:0 6px 18px rgba(0,0,0,.28)}
   .acct.off .glyph{opacity:.5}
   .acct-detail{margin:4px 0 0 26px;font-size:12px;color:var(--text2)}
   .acct-sub{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:8px 0 0 26px;font-size:13px}
@@ -163,7 +165,7 @@
         <div class="sec">Connected</div>
         <div class="group" id="acc-on" data-dynamic></div>
         <div id="acc-off-wrap" hidden>
-          <div class="sec">Not connected</div>
+          <div class="sec" data-key="sec:off">Not connected</div>
           <div class="group" id="acc-off" data-dynamic></div>
         </div>
       </section>
@@ -1827,33 +1829,94 @@ function renderAccounts(){
     if(p.id === 'claude' && claudeAccounts.length){
       for(const a of claudeAccounts){
         const isOn = claudeOn && a.enabled;
-        rows.push({ on:isOn, claude:true, html:locked => claudeBlock(a, isOn, locked) });
+        rows.push({ key:'claude:' + a.id, on:isOn, claude:true, html:locked => claudeBlock(a, isOn, locked) });
       }
     } else if(p.id === 'gemini' && agAccounts.length){
       for(const a of agAccounts){
         const isOn = agOn && a.enabled;
-        rows.push({ on:isOn, ag:true, html:locked => agBlock(a, isOn, locked) });
+        rows.push({ key:'ag:' + a.id, on:isOn, ag:true, html:locked => agBlock(a, isOn, locked) });
       }
     } else {
       const isOn = onIds.indexOf(p.id) >= 0;
-      rows.push({ on:isOn, html:locked => accountBlock(p, isOn, locked) });
+      rows.push({ key:'p:' + p.id, on:isOn, html:locked => accountBlock(p, isOn, locked) });
     }
   }
   const connected = rows.filter(r => r.on), off = rows.filter(r => !r.on);
   if(claudeAccounts.length){
     const group = connected.some(r => r.claude) ? connected : off;
-    group.splice(group.map(r => !!r.claude).lastIndexOf(true) + 1, 0, { html:addClaudeBlock });
+    group.splice(group.map(r => !!r.claude).lastIndexOf(true) + 1, 0, { key:'add:claude', html:addClaudeBlock });
   }
   if(agAccounts.length){
     const group = connected.some(r => r.ag) ? connected : off;
-    group.splice(group.map(r => !!r.ag).lastIndexOf(true) + 1, 0, { html:addAgBlock });
+    group.splice(group.map(r => !!r.ag).lastIndexOf(true) + 1, 0, { key:'add:ag', html:addAgBlock });
   }
   const locked = connected.filter(r => r.on).length === 1;
-  document.getElementById('acc-on').innerHTML = connected.map(r => r.html(!!r.on && locked)).join('')
-    + '<div class="item cap">' + esc(ui(ONE_STAYS, ONE_STAYS)) + '</div>';
+  const before = measureAccounts();
+  document.getElementById('acc-on').innerHTML = connected.map(r => keyed(r.html(!!r.on && locked), r.key)).join('')
+    + '<div class="item cap" data-key="cap:on">' + esc(ui(ONE_STAYS, ONE_STAYS)) + '</div>';
   document.getElementById('acc-off-wrap').hidden = !off.length;
-  document.getElementById('acc-off').innerHTML = off.map(r => r.html(false)).join('')
-    + '<div class="item cap">' + esc(ui(NO_RING, NO_RING)) + '</div>';
+  document.getElementById('acc-off').innerHTML = off.map(r => keyed(r.html(false), r.key)).join('')
+    + '<div class="item cap" data-key="cap:off">' + esc(ui(NO_RING, NO_RING)) + '</div>';
+  animateAccounts(before);
+}
+
+/* ---- Accounts: rows glide to their new place ------------------------------
+   Every render rebuilds the rows, so a switched-off service would jump straight into
+   "Not connected". Each row carries a key; its old place is measured before the rebuild and
+   the new row starts there and slides home (FLIP), while the two group boxes ease to their
+   new heights. Everything under the Connected box is already carried by that box's height
+   animation, so the slide subtracts it to stay exact. */
+const ACC_MOVE = { duration:360, easing:'cubic-bezier(.2,.8,.2,1)' };
+function accPane(){ return document.getElementById('pane-accounts'); }
+function keyed(html, key){
+  return key ? html.replace(/^<div /, '<div data-key="' + esc(key) + '" ') : html;
+}
+function accountsMotionOff(){
+  return accPane().hidden || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
+function measureAccounts(){
+  if(accountsMotionOff()) return null;
+  const rows = new Map();
+  for(const el of accPane().querySelectorAll('[data-key]')){
+    const r = el.getBoundingClientRect();
+    if(r.height) rows.set(el.dataset.key, { top:r.top, on:!!el.closest('#acc-on') });
+  }
+  const height = id => { const g = document.getElementById(id); return g.offsetParent ? g.getBoundingClientRect().height : 0; };
+  return { rows, on:height('acc-on'), off:height('acc-off') };
+}
+function animateAccounts(before){
+  if(!before || !before.rows.size || accountsMotionOff()) return;
+  const groups = ['acc-on', 'acc-off'].map(id => document.getElementById(id));
+  for(const el of [...groups, ...accPane().querySelectorAll('[data-key]')]){
+    for(const a of el.getAnimations()) a.cancel();
+  }
+  const onH = groups[0].getBoundingClientRect().height;
+  const offH = groups[1].offsetParent ? groups[1].getBoundingClientRect().height : 0;
+  // How far the layout below the Connected box will move by itself as that box resizes
+  const carried = before.on - onH;
+  if(Math.abs(carried) > .5) groups[0].animate([{ height:before.on + 'px' }, { height:onH + 'px' }], ACC_MOVE);
+  if(before.off && offH && Math.abs(before.off - offH) > .5){
+    groups[1].animate([{ height:before.off + 'px' }, { height:offH + 'px' }], ACC_MOVE);
+  }
+  for(const el of accPane().querySelectorAll('[data-key]')){
+    const now = el.getBoundingClientRect();
+    if(!now.height) continue;
+    const was = before.rows.get(el.dataset.key);
+    if(!was){
+      el.animate([{ opacity:0 }, { opacity:1 }], ACC_MOVE);
+      continue;
+    }
+    const below = !!el.closest('#acc-off-wrap');
+    const dy = was.top - now.top - (below ? carried : 0);
+    if(Math.abs(dy) < .5) continue;
+    const crossed = was.on !== !!el.closest('#acc-on');
+    if(crossed){
+      // The row that changed group travels above the others, so it reads as moving down (or up)
+      el.classList.add('acc-moving');
+    }
+    const anim = el.animate([{ transform:'translateY(' + dy + 'px)', opacity:crossed ? .55 : 1 }, { transform:'none', opacity:1 }], ACC_MOVE);
+    if(crossed) anim.finished.then(() => el.classList.remove('acc-moving'), () => {});
+  }
 }
 function saveNotch(next){
   const ids = providerList().map(p => p.id);
