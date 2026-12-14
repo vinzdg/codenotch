@@ -1542,6 +1542,18 @@ final class AntigravityActivityMonitorTests: XCTestCase {
         XCTAssertTrue(AntigravityActivityMonitor.read(root: root, staleAfter: 45).isEmpty)
     }
 
+    /// Ported from #598: Windsurf's language server is not Antigravity's, the
+    /// newer app name is, and a one-shot `agy -p` is no CLI in use.
+    func testWindsurfAndOneShotProbesAreNotAntigravitySessions() {
+        let windsurf: Substring = "812 /Users/a/.vscode/extensions/codeium.codeium-1.2/dist/language_server_macos_arm --csrf_token abc"
+        XCTAssertFalse(AntigravityBridge.isIDE(windsurf))
+        XCTAssertNil(AntigravityBridge.discover(processTable: String(windsurf), listeningPorts: { _ in [5000] }))
+        XCTAssertTrue(AntigravityBridge.isIDE("90 /Applications/Antigravity IDE.app/Contents/MacOS/Electron"))
+        XCTAssertFalse(AntigravityBridge.isCLI("91 /opt/homebrew/bin/agy -p /usage --output-format json"))
+        XCTAssertFalse(AntigravityBridge.isCLI("92 /opt/homebrew/bin/agy --print /usage"))
+        XCTAssertTrue(AntigravityBridge.isCLI("93 /opt/homebrew/bin/agy"))
+    }
+
     func testNoTranscriptsIsQuietRatherThanAnError() {
         let absent = root.appendingPathComponent("nowhere")
         XCTAssertTrue(AntigravityActivityMonitor.read(root: absent, staleAfter: 45).isEmpty)

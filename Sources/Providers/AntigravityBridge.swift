@@ -52,7 +52,7 @@ enum AntigravityBridge {
         // its line can mention `language_server` in a path, so it is kept out
         // here rather than taking the IDE's place.
         if let line = lines.first(where: {
-            $0.contains("language_server") && $0.contains("--csrf_token") && !isCLI($0)
+            $0.contains("language_server") && $0.contains("--csrf_token") && !isCLI($0) && !isWindsurf($0)
         }),
            let token = value(of: "--csrf_token", in: String(line)),
            let endpoint = endpoint(for: line, token: token, ports: listeningPorts) {
@@ -120,6 +120,15 @@ enum AntigravityBridge {
         guard let parts = executableAndSubcommand(line) else { return false }
         return (parts.executable == "agy" || parts.executable == "antigravity")
             && parts.subcommand != "acp"
+            && !isOneShot(line)
+    }
+
+    /// `agy -p …` / `agy --print …` answers one question and exits — Codenotch
+    /// runs one itself to read `/usage` — so it is no CLI session in use (#598).
+    static func isOneShot(_ line: Substring) -> Bool {
+        let fields = line.split(separator: " ")
+        return fields.contains("-p") || fields.contains("--print")
+            || fields.contains(where: { $0.hasPrefix("--print=") })
     }
 
     /// ACP runs as `agy_acp_server.par`, `localharness_external`, or
@@ -143,10 +152,16 @@ enum AntigravityBridge {
     /// `agy --hub` has a token too, and its line can name either, but it is
     /// the CLI, not the IDE.
     static func isIDE(_ line: Substring) -> Bool {
-        !isCLI(line) && (
+        !isCLI(line) && !isWindsurf(line) && (
             (line.contains("language_server") && line.contains("--csrf_token")) ||
-            line.contains("Antigravity.app")
+            line.contains("Antigravity.app") || line.contains("Antigravity IDE.app")
         )
+    }
+
+    /// Windsurf's (Codeium's) own `language_server`, which carries a
+    /// `--csrf_token` too but answers for another product entirely (#598).
+    static func isWindsurf(_ line: Substring) -> Bool {
+        line.contains("codeium.com") || line.contains("codeium.codeium") || line.contains("Windsurf")
     }
 
     /// Whether an Antigravity IDE process is currently running.
