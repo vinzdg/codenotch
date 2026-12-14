@@ -28,7 +28,7 @@ struct ClaudeLiveActivity: Equatable {
         // A long turn with big records — screenshots, long files — can run
         // past the start of the tail; then what is in it is what there is:
         // the current tool still says itself; the tokens are left out.
-        let start = records.lastIndex(where: { isPrompt($0) })
+        let start = records.indices.last(where: { isPrompt(records, at: $0) })
         guard start != nil || !records.isEmpty else { return nil }
         let turn = records[((start ?? -1) + 1)...]
 
@@ -59,9 +59,17 @@ struct ClaudeLiveActivity: Equatable {
                                   startedAt: start.flatMap { date(records[$0]["timestamp"]) })
     }
 
-    private static func isPrompt(_ record: [String: Any]) -> Bool {
+    private static func isPrompt(_ records: [[String: Any]], at index: Int) -> Bool {
+        let record = records[index]
         guard record["type"] as? String == "user",
               let message = record["message"] as? [String: Any] else { return false }
+        // A skill's instructions and an image's note are written as user
+        // records too, right behind the prompt or the tool result they belong
+        // to: part of that turn. Behind a finished reply the same kind of
+        // record starts one, as a stop hook sending Claude back to work does.
+        // First in the tail, what it belongs to is cut off: no start to claim.
+        if record["isMeta"] as? Bool == true,
+           index == 0 || records[index - 1]["type"] as? String == "user" { return false }
         if message["content"] is String { return true }
         guard let blocks = message["content"] as? [[String: Any]] else { return false }
         return !blocks.contains { $0["type"] as? String == "tool_result" }
