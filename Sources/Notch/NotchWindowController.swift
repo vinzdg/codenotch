@@ -2266,10 +2266,14 @@ final class NotchWindowController {
         settings.isEnabled = true
         menu.addItem(settings)
         menu.addItem(.separator())
-        let focus = NSMenuItem(title: L10n.t("Focus…"), action: #selector(TasksMenuActions.openFocus(_:)), keyEquivalent: "")
-        focus.target = TasksMenuActions.shared
-        focus.isEnabled = true
-        menu.addItem(focus)
+        // Only with the Tasks ring in the notch: it is off by default, and a
+        // focus timer is nothing to anyone who has not turned it on.
+        if model.snapshots.contains(where: { $0.id == TasksProvider.providerID }) {
+            let focus = NSMenuItem(title: L10n.t("Focus…"), action: #selector(TasksMenuActions.openFocus(_:)), keyEquivalent: "")
+            focus.target = TasksMenuActions.shared
+            focus.isEnabled = true
+            menu.addItem(focus)
+        }
         menu.addItem(
             withTitle: L10n.t("Quit Codenotch"),
             action: #selector(NSApplication.terminate(_:)),
