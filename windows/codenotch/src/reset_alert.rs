@@ -25,6 +25,22 @@ const SHOW_FOR: Duration = Duration::from_secs(6);
 /// notch.html is 70 px wide); used as an approximation of its depth when the notch lies flat too,
 /// since a flat pill's own height is not a fixed constant the way its width is.
 const PILL_DEPTH: f64 = 70.0;
+/// The folded pill (`#rest`, 10 px deep) plus a small gap: with Show on hover the notch rests at
+/// this depth, so the card sits right against it instead of where the open pill would reach.
+const REST_DEPTH: f64 = 16.0;
+
+/// Whether the shown card hangs off the notch (rather than the taskbar strip), and what it was
+/// placed with: the notch folding or opening under it moves it with the pill.
+struct Placed {
+    edge: String,
+    density: f64,
+    width: u32,
+    height: u32,
+    visible: bool,
+}
+static PLACED: Mutex<Option<Placed>> = Mutex::new(None);
+/// Bumped by every move, so a glide still running gives way to the newer one.
+static GLIDE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[derive(Default)]
 struct QueueState {
@@ -234,37 +250,9 @@ fn show_on_main(app: &AppHandle, event: ResetEvent, token: u64) -> Result<(), St
     let (x, y) = match &popup {
         // Kept on the strip's own monitor, which need not be the one the notch is set to.
         Some(p) => (p.x, p.y),
-        None => {
-            let (x, y) = match geometry {
-                // Beside (or above/below) the pill's own measured rectangle, not the screen edge: a notch
-                // dragged along its edge, or a taskbar docked to it, can leave the pill short of flush.
-                Some((nx, ny, nw, nh)) => {
-                    let pill = (PILL_DEPTH * density).round() as i32;
-                    match edge.as_str() {
-                        "left" => (nx + pill, ny + nh / 2 - height as i32 / 2),
-                        "top" => (nx + nw / 2 - width as i32 / 2, ny + pill),
-                        "bottom" => (nx + nw / 2 - width as i32 / 2, ny + nh - pill - height as i32),
-                        _ => (nx + nw - pill - width as i32, ny + nh / 2 - height as i32 / 2),
-                    }
-                }
-                // The notch window could not be measured (very unlikely, since it exists from launch): fall
-                // back to a plain clearance from the work area's own edge.
-                None => {
-                    let inset = ((if visible { 100.0 } else { 8.0 }) * density).round() as i32;
-                    let along = |span: i32, len: i32| {
-                        ((span as f64 * 0.5 - len as f64 / 2.0).round() as i32).clamp(0, (span - len).max(0))
-                    };
-                    match edge.as_str() {
-                        "left" => (ax + inset, ay + along(ah, height as i32)),
-                        "top" => (ax + along(aw, width as i32), ay + inset),
-                        "bottom" => (ax + along(aw, width as i32), ay + ah - height as i32 - inset),
-                        _ => (ax + aw - width as i32 - inset, ay + along(ah, height as i32)),
-                    }
-                }
-            };
-            (x.clamp(ax, ax + aw - width as i32), y.clamp(ay, ay + ah - height as i32))
-        }
+        None => notch_spot(geometry, &edge, density, width, height, visible, (ax, ay, aw, ah)),
     };
+    *PLACED.lock().unwrap() = popup.is_none().then(|| Placed { edge: edge.clone(), density, width, height, visible });
     window
         .set_position(tauri::PhysicalPosition::new(x, y))
         .map_err(|e| e.to_string())?;
@@ -282,6 +270,79 @@ fn show_on_main(app: &AppHandle, event: ResetEvent, token: u64) -> Result<(), St
         play_notification_sound();
     }
     Ok(())
+}
+
+/// Where the card goes beside the notch: its tail on the middle of the pill, against the open pill
+/// or, folded, against the small resting one.
+fn notch_spot(
+    geometry: Option<(i32, i32, i32, i32)>,
+    edge: &str,
+    density: f64,
+    width: u32,
+    height: u32,
+    visible: bool,
+    (ax, ay, aw, ah): (i32, i32, i32, i32),
+) -> (i32, i32) {
+    let (x, y) = match geometry {
+        // Beside (or above/below) the pill's own measured rectangle, open or folded, not the screen
+        // edge: a notch dragged along its edge, or a taskbar docked to it, can leave the pill short of flush.
+        Some((nx, ny, nw, nh)) => {
+            let depth = if crate::notch_folded() { REST_DEPTH } else { PILL_DEPTH };
+            let pill = (depth * density).round() as i32;
+            match edge {
+                "left" => (nx + pill, ny + nh / 2 - height as i32 / 2),
+                "top" => (nx + nw / 2 - width as i32 / 2, ny + pill),
+                "bottom" => (nx + nw / 2 - width as i32 / 2, ny + nh - pill - height as i32),
+                _ => (nx + nw - pill - width as i32, ny + nh / 2 - height as i32 / 2),
+            }
+        }
+        // The notch window could not be measured (very unlikely, since it exists from launch): fall
+        // back to a plain clearance from the work area's own edge.
+        None => {
+            let inset = ((if visible { 100.0 } else { 8.0 }) * density).round() as i32;
+            let along = |span: i32, len: i32| {
+                ((span as f64 * 0.5 - len as f64 / 2.0).round() as i32).clamp(0, (span - len).max(0))
+            };
+            match edge {
+                "left" => (ax + inset, ay + along(ah, height as i32)),
+                "top" => (ax + along(aw, width as i32), ay + inset),
+                "bottom" => (ax + along(aw, width as i32), ay + ah - height as i32 - inset),
+                _ => (ax + aw - width as i32 - inset, ay + along(ah, height as i32)),
+            }
+        }
+    };
+    (x.clamp(ax, ax + aw - width as i32), y.clamp(ay, ay + ah - height as i32))
+}
+
+/// The notch folded or opened while a card hangs off it: the card glides to the pill's new depth.
+pub fn notch_folded_changed(app: &AppHandle) {
+    let Some(window) = app.get_webview_window(LABEL) else { return };
+    let target = {
+        let placed = PLACED.lock().unwrap();
+        let Some(p) = placed.as_ref() else { return };
+        let Some(screen) = crate::target_screen(app) else { return };
+        notch_spot(notch_geometry(app), &p.edge, p.density, p.width, p.height, p.visible, screen.area())
+    };
+    let Ok(from) = window.outer_position() else { return };
+    let turn = GLIDE.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    let app = app.clone();
+    std::thread::spawn(move || {
+        const FRAMES: i32 = 14;
+        for frame in 1..=FRAMES {
+            std::thread::sleep(Duration::from_millis(16));
+            if GLIDE.load(std::sync::atomic::Ordering::SeqCst) != turn { return; }
+            // Ease-out cubic, the curve the hover card glides between rings on
+            let t = 1.0 - (1.0 - frame as f64 / FRAMES as f64).powi(3);
+            let x = from.x + ((target.0 - from.x) as f64 * t).round() as i32;
+            let y = from.y + ((target.1 - from.y) as f64 * t).round() as i32;
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if let Some(w) = handle.get_webview_window(LABEL) {
+                    let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
+                }
+            });
+        }
+    });
 }
 
 #[cfg(windows)]
@@ -360,6 +421,7 @@ fn close(app: &AppHandle) {
             if let Some(window) = app_for_main.get_webview_window(LABEL) {
                 let _ = window.destroy();
             }
+            *PLACED.lock().unwrap() = None;
             let _ = sender.send(());
         })
         .is_ok()

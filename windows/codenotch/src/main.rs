@@ -827,12 +827,20 @@ static HOT: Mutex<Vec<[f64; 4]>> = Mutex::new(Vec::new());
 /// clickable whether or not the card is up.
 static EXPANDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Whether Show on hover has the notch folded down to its resting pill, as the page last said.
+static NOTCH_FOLDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn notch_folded() -> bool { NOTCH_FOLDED.load(std::sync::atomic::Ordering::Relaxed) }
+
 #[tauri::command]
-fn set_hot(app: AppHandle, rects: Vec<[f64; 4]>, expanded: bool, probe: Option<[f64; 4]>) {
+fn set_hot(app: AppHandle, rects: Vec<[f64; 4]>, expanded: bool, probe: Option<[f64; 4]>, folded: Option<bool>) {
     #[cfg(target_os = "linux")]
     linux_pointer::set_hot(&app, rects.clone());
-    #[cfg(not(target_os = "linux"))]
-    let _ = app;
+    // A reset card beside the notch follows the pill between its open and folded depths
+    if let Some(folded) = folded {
+        if NOTCH_FOLDED.swap(folded, std::sync::atomic::Ordering::Relaxed) != folded {
+            reset_alert::notch_folded_changed(&app);
+        }
+    }
     *HOT.lock().unwrap() = rects;
     backdrop::set_probe(probe);
     EXPANDED.store(expanded, std::sync::atomic::Ordering::Relaxed);

@@ -2067,11 +2067,11 @@ function tailReach(){
 function reportHot(){
   if(CARD_ONLY) return;
   paintPillContour();
-  if(folded){ callq('set_hot',{rects:[wakeRect()],expanded:false,probe:probeRect()}).catch(()=>{}); return; }
+  if(folded){ callq('set_hot',{rects:[wakeRect()],expanded:false,probe:probeRect(),folded:true}).catch(()=>{}); return; }
   const open=card.classList.contains('show');
   const rects=open?[rectOf(pill),tailReach(),rectOf(card)]:[rectOf(pill)];
   if(placeHandles()){ rects.push(rectOf(orb)); if(gripOut()||handleCarry) rects.push(gripRect()); }
-  callq('set_hot',{rects,expanded:open}).catch(()=>{});
+  callq('set_hot',{rects,expanded:open,folded:false}).catch(()=>{});
 }
 /* What wakes the folded notch: the resting pill, as long along the edge as the pill and deepened into
    the screen by the Mac's pillHotZone — Design.px(90), 34 here — because the pill is small and the
