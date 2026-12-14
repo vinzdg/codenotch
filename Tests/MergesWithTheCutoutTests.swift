@@ -1819,6 +1819,78 @@ final class GrowsOutOfTheCutoutTests: XCTestCase {
         }
     }
 
+    /// 1.29 skips measuring a folded notch for any pointer event out past its
+    /// panel, which is only sound while everything the folded notch wakes on
+    /// or takes clicks on is inside the panel. Hold both settings to that:
+    /// the loose bar at the hole and nudged off it, and merged rows split
+    /// either way across the hole.
+    func testFoldedHitRegionsStayInsideThePanelInBothSettings() {
+        for height: CGFloat in [32, 38] {
+            let screen = Notched(holeHeight: height)
+            for joins in [true, false] {
+                for scale: CGFloat in [1, 1.5] {
+                    for count in [0, 1, 3, 4] {
+                        for side in [NotchCutoutOddSide.left, .right] {
+                            for offset: CGFloat in joins ? [0] : [0, -48, 120, 400] {
+                                let m = model(screen, joins: joins, scale: scale)
+                                m.snapshots = Array(m.snapshots.prefix(count))
+                                m.cutoutOddSide = side
+                                m.alongOffset = offset
+                                m.adopt(screen: screen)
+                                m.isExpanded = false
+                                let g = CursorGeometry(model: m, placement: m.placement)
+                                let panel = CGRect(origin: .zero, size: m.panelSize)
+                                let label = "joins \(joins) hole \(height) scale \(scale) rings \(count) \(side) offset \(offset)"
+                                XCTAssertTrue(panel.contains(g.pillRect), label)
+                                XCTAssertTrue(panel.contains(g.restingRect), label)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #if DEBUG
+    /// And the saving itself, on the real top edge of this Mac's display in
+    /// both settings: a pointer out past the folded panel measures nothing,
+    /// and one inside it but clear of the notch measures it once.
+    func testAPointerAwayFromTheFoldedTopNotchDoesNotMeasureIt() throws {
+        guard let notched = NSScreen.screens.first(where: { $0.hardwareNotch != nil }) else {
+            throw XCTSkip("Needs a display with a notch")
+        }
+        for joins in [true, false] {
+            let controller = NotchWindowController()
+            defer { controller.stop() }
+            controller.assignedScreen = notched
+            controller.foldsForFullScreen = false
+            controller.model.joinsCutout = joins
+            controller.model.snapshots = model(Notched(), joins: joins).snapshots
+            controller.apply(edge: .top)
+            controller.show()
+            controller.relocate(on: notched)
+            let m = controller.model
+            XCTAssertFalse(m.isExpanded)
+            XCTAssertEqual(m.looseHole != nil, !joins, "joins \(joins)")
+            let frame = try XCTUnwrap(controller.panelFrameForTesting)
+
+            controller.cursorMoved(at: CGPoint(x: frame.width + 300, y: frame.height + 300))
+            var before = m.wingEvaluationCount
+            controller.cursorMoved(at: CGPoint(x: frame.width + 400, y: frame.height + 400))
+            controller.cursorMoved(at: CGPoint(x: -400, y: -400))
+            XCTAssertFalse(m.isExpanded)
+            XCTAssertEqual(m.wingEvaluationCount - before, 0, "joins \(joins): measured while away")
+
+            let near = CGPoint(x: frame.width - 2, y: frame.height - 2)
+            controller.cursorMoved(at: near)
+            before = m.wingEvaluationCount
+            controller.cursorMoved(at: near)
+            XCTAssertFalse(m.isExpanded)
+            XCTAssertEqual(m.wingEvaluationCount - before, 1, "joins \(joins): measured more than once")
+        }
+    }
+    #endif
+
     /// Switched off, there is no join: nothing of `cutout`, one copy of the
     /// bar, and the hole remembered only for its band.
     func testLeftLooseItDoesNotTakeTheHole() {
