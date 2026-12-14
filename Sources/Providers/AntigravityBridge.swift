@@ -22,9 +22,9 @@ enum AntigravityBridge {
         /// this RPC, and which is which is not advertised — so both are tried
         /// rather than guessed at.
         let ports: [Int]
-        /// Nil for the CLI, which serves this RPC to anything on loopback. The
-        /// IDE's language server refuses without one, so it is still sent
-        /// wherever there is one to send.
+        /// Nil for a plain `agy`, which serves this RPC to anything on loopback.
+        /// The IDE's language server and `agy --hub` refuse without the one they
+        /// were started with, so it is sent wherever there is one to send.
         let csrfToken: String?
     }
 
@@ -48,9 +48,11 @@ enum AntigravityBridge {
         let table = processTable ?? run("/bin/ps", ["-Ao", "pid,command"])
         let lines = table.split(separator: "\n")
 
-        // The IDE's language server, which is the one that carries a token.
+        // The IDE's language server first. `agy --hub` carries a token too, and
+        // its line can mention `language_server` in a path, so it is kept out
+        // here rather than taking the IDE's place.
         if let line = lines.first(where: {
-            $0.contains("language_server") && $0.contains("--csrf_token")
+            $0.contains("language_server") && $0.contains("--csrf_token") && !isCLI($0)
         }),
            let token = value(of: "--csrf_token", in: String(line)),
            let endpoint = endpoint(for: line, token: token, ports: listeningPorts) {
@@ -60,10 +62,18 @@ enum AntigravityBridge {
         // Then the CLI, which serves the same RPC and is a whole install of its
         // own — somebody who uses `agy` and never installs the IDE has a real
         // quota to read and was getting the counted-requests fallback instead.
-        // It asks for no token: on loopback it answers anyone.
-        if let line = lines.first(where: isCLI),
-           let endpoint = endpoint(for: line, token: nil, ports: listeningPorts) {
-            return endpoint
+        // A plain `agy` asks for no token, but `agy --hub`, which the
+        // Antigravity IDE app starts, does: sent without it, every request is
+        // refused with 401 (#597). The IDE passes it as `--csrf_token=<token>`
+        // (seen with IDE 2.7.0); a hub started without that flag gets no
+        // token here. Every `agy` line is tried, not only the first: one that
+        // listens on nothing, such as a one-shot `agy --print`, would
+        // otherwise hide a hub that does.
+        for line in lines where isCLI(line) {
+            if let endpoint = endpoint(for: line, token: value(of: "--csrf_token", in: String(line)),
+                                       ports: listeningPorts) {
+                return endpoint
+            }
         }
         return nil
     }
@@ -89,9 +99,13 @@ enum AntigravityBridge {
     }
 
     /// IDE runs as language_server with --csrf_token or Antigravity.app.
+    /// `agy --hub` has a token too, and its line can name either, but it is
+    /// the CLI, not the IDE.
     static func isIDE(_ line: Substring) -> Bool {
-        (line.contains("language_server") && line.contains("--csrf_token")) ||
-        line.contains("Antigravity.app")
+        !isCLI(line) && (
+            (line.contains("language_server") && line.contains("--csrf_token")) ||
+            line.contains("Antigravity.app")
+        )
     }
 
     /// Whether an Antigravity IDE process is currently running.
@@ -128,11 +142,23 @@ enum AntigravityBridge {
         return Endpoint(ports: ports, csrfToken: token)
     }
 
+    /// Reads `--flag value` or `--flag=value`; `agy --hub` gets its flags in
+    /// the second form. One pass from the left, so the first non-empty value
+    /// wins whichever form it takes, and an empty `--flag=` doesn't stop the
+    /// search. In the space form the next word is the value whatever it looks
+    /// like, as the servers' own flag parsing and the Windows reader take it.
     static func value(of flag: String, in line: String) -> String? {
         let parts = line.split(separator: " ")
-        guard let index = parts.firstIndex(of: Substring(flag)),
-              index + 1 < parts.count else { return nil }
-        return String(parts[index + 1])
+        let prefix = flag + "="
+        for (index, part) in parts.enumerated() {
+            if part == flag {
+                return index + 1 < parts.count ? String(parts[index + 1]) : nil
+            }
+            if part.hasPrefix(prefix), part.count > prefix.count {
+                return String(part.dropFirst(prefix.count))
+            }
+        }
+        return nil
     }
 
     /// Ports are found rather than assumed. The server opens two and only one
@@ -179,7 +205,7 @@ enum AntigravityBridge {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         // Only where there is one. Sending an empty header instead of none is
-        // not the same request, and the CLI has no token to send.
+        // not the same request, and a plain `agy` has no token to send.
         if let token { request.setValue(token, forHTTPHeaderField: csrfHeader) }
         // `forceRefresh` is why this reads as live rather than as whatever was
         // last looked at. The language server keeps a `QuotaSummaryCache`, and
@@ -311,9 +337,14 @@ enum AntigravityBridge {
     static func orphanPIDs(in processTable: String, appDataDir: String = "codenotch-bridge") -> [Int32] {
         processTable.split(separator: "\n").compactMap { line in
             let fields = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
+            // The directory is matched as `arguments(token:)` passes it: two
+            // separate arguments. `value(of:in:)` also reads `--flag=value`, and
+            // this check decides what gets signalled, so it is not widened too.
+            let arguments = fields.count == 3 ? fields[2].split(separator: " ") : []
             guard fields.count == 3, let pid = Int32(fields[0]), fields[1] == "1",
                   fields[2].contains("language_server"),
-                  value(of: "--app_data_dir", in: String(fields[2])) == appDataDir
+                  let flag = arguments.firstIndex(of: "--app_data_dir"),
+                  flag + 1 < arguments.count, arguments[flag + 1] == Substring(appDataDir)
             else { return nil }
             return pid
         }

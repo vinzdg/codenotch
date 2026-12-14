@@ -710,8 +710,91 @@ final class AntigravityBridgeTests: XCTestCase {
         XCTAssertNil(endpoint.csrfToken)
     }
 
-    /// The IDE keeps its place: it is the one that needs the token, and sending
-    /// none to it is the one way to be refused.
+    /// `agy --hub`, which the Antigravity IDE app starts, refuses a request
+    /// without its token (#597). The IDE passes it as `--csrf_token=<token>`.
+    func testTheHubCLISendsTheTokenItWasStartedWith() throws {
+        let table = """
+        14246 /Users/someone/.gemini/bin/agy --hub --hub-port=51112 \
+        --app_data_dir=antigravity --csrf_token=98a1fba9-0c6d --add-dir=/tmp
+        """
+        var askedFor: [Int] = []
+        let endpoint = try XCTUnwrap(
+            AntigravityBridge.discover(processTable: table, listeningPorts: { pid in
+                askedFor.append(pid)
+                return [51131, 51112]
+            })
+        )
+
+        XCTAssertEqual(endpoint.csrfToken, "98a1fba9-0c6d")
+        XCTAssertEqual(endpoint.ports, [51131, 51112])
+        XCTAssertEqual(askedFor, [14246])
+    }
+
+    /// A one-shot `agy` listens on nothing. Listed first, it used to end the
+    /// search, and the hub after it was never asked.
+    func testAnAgyThatIsNotListeningDoesNotHideTheHub() throws {
+        let table = """
+        500 /Users/someone/.local/bin/agy --print /usage
+        14246 /Users/someone/.gemini/bin/agy --hub --hub-port=51112 --csrf_token=t0k
+        """
+        let endpoint = try XCTUnwrap(
+            AntigravityBridge.discover(processTable: table, listeningPorts: { pid in
+                pid == 14246 ? [51131] : []
+            })
+        )
+
+        XCTAssertEqual(endpoint.csrfToken, "t0k")
+        XCTAssertEqual(endpoint.ports, [51131])
+    }
+
+    /// `agy --hub` carries a token as well, and a path on its line can say
+    /// `language_server`. Whichever comes first in the table, the IDE keeps
+    /// its place, in either form of its flag, and the hub is not taken for
+    /// the IDE.
+    func testTheIDEWinsOverAHubWithATokenInEitherOrder() throws {
+        let hub = "14246 /Users/someone/.gemini/bin/agy --hub --add-dir=/tmp/language_server --csrf_token=hub"
+        for ide in [
+            "29283 /Applications/Antigravity.app/Contents/Resources/bin/language_server --csrf_token ide",
+            "29283 /Applications/Antigravity.app/Contents/Resources/bin/language_server --csrf_token=ide",
+        ] {
+            for table in ["\(ide)\n\(hub)", "\(hub)\n\(ide)"] {
+                let endpoint = try XCTUnwrap(
+                    AntigravityBridge.discover(processTable: table, listeningPorts: { _ in [1] })
+                )
+                XCTAssertEqual(endpoint.csrfToken, "ide", table)
+            }
+            XCTAssertTrue(AntigravityBridge.isIDE(Substring(ide)))
+        }
+        XCTAssertFalse(AntigravityBridge.isIDE(Substring(hub)))
+    }
+
+    /// `agy` is the CLI even when its path or arguments contain `Antigravity.app`.
+    func testAHubIsNotTakenForTheIDEByItsPathOrArguments() {
+        for hub in [
+            "500 /Applications/Antigravity.app/Contents/Resources/bin/agy --hub --csrf_token=t",
+            "501 /Users/someone/.gemini/bin/agy --hub --add-dir=/Users/someone/Antigravity.app",
+        ] {
+            XCTAssertFalse(AntigravityBridge.isIDE(Substring(hub)), hub)
+            XCTAssertEqual(AntigravityBridge.isRunning(flavor: .ide, processTable: hub), false, hub)
+            XCTAssertEqual(AntigravityBridge.isRunning(flavor: .cli, processTable: hub), true, hub)
+        }
+    }
+
+    func testAFlagIsReadInEitherForm() {
+        XCTAssertEqual(AntigravityBridge.value(of: "--x", in: "a --x 1 b"), "1")
+        XCTAssertEqual(AntigravityBridge.value(of: "--x", in: "a --x=2 b"), "2")
+        XCTAssertNil(AntigravityBridge.value(of: "--x", in: "a --xy=3 b"))
+        XCTAssertNil(AntigravityBridge.value(of: "--x", in: "a --x="))
+        XCTAssertNil(AntigravityBridge.value(of: "--x", in: "a --x"))
+        XCTAssertEqual(AntigravityBridge.value(of: "--x", in: "a --x=abc== b"), "abc==")
+        // The first non-empty value wins, in either form.
+        XCTAssertEqual(AntigravityBridge.value(of: "--x", in: "a --x=2 --x"), "2")
+        XCTAssertEqual(AntigravityBridge.value(of: "--x", in: "a --x=1 --x 2"), "1")
+        XCTAssertEqual(AntigravityBridge.value(of: "--x", in: "a --x 1 --x=2"), "1")
+        XCTAssertEqual(AntigravityBridge.value(of: "--x", in: "a --x= --x=2"), "2")
+    }
+
+    /// The IDE keeps its place over a plain `agy` running beside it.
     func testTheIDEWinsWhenBothAreRunning() throws {
         let table = """
         29283 /Applications/Antigravity.app/Contents/Resources/bin/language_server --csrf_token abc
@@ -2253,6 +2336,7 @@ final class AntigravityOmpUsageTests: XCTestCase {
           102   900 /Applications/Antigravity.app/language_server_macos_arm --standalone --app_data_dir codenotch-bridge --csrf_token b
           103     1 /Applications/Antigravity.app/language_server_macos_arm --app_data_dir antigravity --csrf_token c
           104     1 /bin/zsh -c echo --app_data_dir codenotch-bridge
+          105     1 /usr/bin/python3 /opt/tools/language_server_monitor.py --app_data_dir=codenotch-bridge
         """
         XCTAssertEqual(AntigravityBridge.orphanPIDs(in: table), [101])
     }
