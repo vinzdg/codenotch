@@ -99,6 +99,14 @@
   /* A row changing group, while it slides: a card of its own above the rows and headings it crosses */
   .acc-moving{position:relative;z-index:2;background:var(--pane);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border-radius:10px;box-shadow:0 6px 18px rgba(0,0,0,.28)}
   .acct.off .glyph{opacity:.5}
+  /* Found on this PC but not switched on: a small green dot under its icon says it can be */
+  .acct.avail{position:relative}
+  .acct.avail .acct-detail{position:relative}
+  .acct.avail .acct-detail::before,.acct.avail .acct-line:only-child::before{content:"";position:absolute;width:6px;height:6px;border-radius:50%;
+    background:#34c759;box-shadow:0 0 0 2px rgba(52,199,89,.18)}
+  .acct.avail .acct-detail::before{left:-21px;top:calc(50% - 3px)}
+  /* No status line under it: the dot sits on the icon's lower corner instead */
+  .acct.avail .acct-line:only-child::before{left:25px;top:26px}
   .acct-detail{margin:4px 0 0 26px;font-size:12px;color:var(--text2)}
   .acct-sub{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:8px 0 0 26px;font-size:13px}
   .acct-end{display:flex;align-items:center;gap:10px;flex:none}
@@ -1317,6 +1325,17 @@ const AA_KEYS = [
   'SSAA 8x aggressive smoothing: eliminates stair-steps on 1080p diagonal lines and logos.',
   'Ultra aggressive 16x smoothing: maximum anti-aliasing and edge contrast preservation.'
 ];
+const AVAILABLE_COPY = {
+  'pt-BR':'Encontrado neste PC: ative para ganhar um anel',
+  ru:'Найдено на этом ПК: включите, чтобы появилось кольцо',
+  zh:'已在此电脑上找到：开启即可显示圆环',
+  'zh-Hant':'已在此電腦上找到：開啟即可顯示圓環',
+  ja:'この PC で見つかりました：オンにするとリングが表示されます',
+  ko:'이 PC에서 찾았어요: 켜면 링이 표시돼요',
+  uk:'Знайдено на цьому ПК: увімкніть, щоб з’явилося кільце',
+  es:'Detectado en este PC: actívalo para darle un anillo'
+};
+for(const [lang, value] of Object.entries(AVAILABLE_COPY)) STATIC_TEXT[lang]['Found on this PC: switch it on to give it a ring'] = value;
 for(const [lang, values] of Object.entries(AA_COPY)){
   AA_KEYS.forEach((key, index) => { STATIC_TEXT[lang][key] = values[index]; });
 }
@@ -1829,16 +1848,16 @@ function renderAccounts(){
     if(p.id === 'claude' && claudeAccounts.length){
       for(const a of claudeAccounts){
         const isOn = claudeOn && a.enabled;
-        rows.push({ key:'claude:' + a.id, on:isOn, claude:true, html:locked => claudeBlock(a, isOn, locked) });
+        rows.push({ key:'claude:' + a.id, on:isOn, avail:!!a.connected, claude:true, html:locked => claudeBlock(a, isOn, locked) });
       }
     } else if(p.id === 'gemini' && agAccounts.length){
       for(const a of agAccounts){
         const isOn = agOn && a.enabled;
-        rows.push({ key:'ag:' + a.id, on:isOn, ag:true, html:locked => agBlock(a, isOn, locked) });
+        rows.push({ key:'ag:' + a.id, on:isOn, avail:!!a.connected, ag:true, html:locked => agBlock(a, isOn, locked) });
       }
     } else {
       const isOn = onIds.indexOf(p.id) >= 0;
-      rows.push({ key:'p:' + p.id, on:isOn, html:locked => accountBlock(p, isOn, locked) });
+      rows.push({ key:'p:' + p.id, on:isOn, avail:!!p.status && p.status !== 'absent', html:locked => accountBlock(p, isOn, locked) });
     }
   }
   const connected = rows.filter(r => r.on), off = rows.filter(r => !r.on);
@@ -1855,7 +1874,7 @@ function renderAccounts(){
   document.getElementById('acc-on').innerHTML = connected.map(r => keyed(r.html(!!r.on && locked), r.key)).join('')
     + '<div class="item cap" data-key="cap:on">' + esc(ui(ONE_STAYS, ONE_STAYS)) + '</div>';
   document.getElementById('acc-off-wrap').hidden = !off.length;
-  document.getElementById('acc-off').innerHTML = off.map(r => keyed(r.html(false), r.key)).join('')
+  document.getElementById('acc-off').innerHTML = off.map(r => keyed(r.avail ? available(r.html(false)) : r.html(false), r.key)).join('')
     + '<div class="item cap" data-key="cap:off">' + esc(ui(NO_RING, NO_RING)) + '</div>';
   animateAccounts(before);
 }
@@ -1868,6 +1887,11 @@ function renderAccounts(){
    animation, so the slide subtracts it to stay exact. */
 const ACC_MOVE = { duration:360, easing:'cubic-bezier(.2,.8,.2,1)' };
 function accPane(){ return document.getElementById('pane-accounts'); }
+// A switched-off row for something this PC has: marked so the green dot shows it can be switched on
+const AVAILABLE = 'Found on this PC: switch it on to give it a ring';
+function available(html){
+  return html.replace(/^<div class="acct/, '<div title="' + esc(ui(AVAILABLE, AVAILABLE)) + '" class="acct avail');
+}
 function keyed(html, key){
   return key ? html.replace(/^<div /, '<div data-key="' + esc(key) + '" ') : html;
 }
