@@ -1879,6 +1879,20 @@ fn set_reset_notifications(app: AppHandle, on: bool) -> bool {
 }
 
 #[tauri::command]
+fn get_installed_dot(app: AppHandle) -> bool {
+    app.state::<AppState>().cfg.lock().unwrap().installed_dot
+}
+
+#[tauri::command]
+fn set_installed_dot(app: AppHandle, on: bool) -> bool {
+    let st = app.state::<AppState>();
+    let mut cfg = st.cfg.lock().unwrap();
+    cfg.installed_dot = on;
+    config::save(&cfg);
+    on
+}
+
+#[tauri::command]
 fn get_reset_notification_sound(app: AppHandle) -> bool {
     app.state::<AppState>().cfg.lock().unwrap().reset_notification_sound
 }
@@ -2365,6 +2379,8 @@ fn main() {
             reset_alert::preview_reset_alert,
             reset_alert::dismiss_reset_alert,
             reset_alert::reset_card_anchor,
+            get_installed_dot,
+            set_installed_dot,
             get_cursor,
             get_grok,
             get_copilot,

@@ -302,6 +302,10 @@
           <div class="item"><span>Preview the reset card</span><button class="btn" id="btn-reset-preview">Preview card</button></div>
         </div>
         <div class="group">
+          <div class="item"><span>Dot on installed apps</span><button class="switch" id="sw-installed-dot" role="switch" aria-checked="false" aria-label="Dot on installed apps"></button></div>
+          <div class="item cap">In Accounts, a green dot marks an app that is on this PC but switched off, so you know it can be switched on.</div>
+        </div>
+        <div class="group">
           <div class="item"><span>Data folder</span><button class="btn" id="btn-data">Open folder</button></div>
           <div class="item cap">Everything Codenotch remembers lives in one folder: your settings, its log file, and the "glyphs" folder where you can drop your own icons. Opens in File Explorer.</div>
         </div>
@@ -1356,6 +1360,20 @@ const ACCOUNT_ROW_COPY = {
 for(const [lang, values] of Object.entries(ACCOUNT_ROW_COPY)){
   ACCOUNT_ROW_KEYS.forEach((key, index) => { STATIC_TEXT[lang][key] = values[index]; });
 }
+const DOT_SETTING_KEYS = ['Dot on installed apps', 'In Accounts, a green dot marks an app that is on this PC but switched off, so you know it can be switched on.'];
+const DOT_SETTING_COPY = {
+  'pt-BR':['Ponto em apps instalados','Em Contas, um ponto verde marca um app que está neste PC mas desligado, para você saber que pode ativá-lo.'],
+  ru:['Точка у установленных приложений','В разделе «Аккаунты» зелёная точка отмечает приложение, которое есть на этом ПК, но выключено, чтобы было видно, что его можно включить.'],
+  zh:['已安装应用的圆点','在“账号”中，绿色圆点标记此电脑上已有但处于关闭状态的应用，提示可以开启。'],
+  'zh-Hant':['已安裝應用程式的圓點','在「帳號」中，綠色圓點標示此電腦上已有但處於關閉狀態的應用程式，提示可以開啟。'],
+  ja:['インストール済みアプリのドット','「アカウント」で、この PC にあるのにオフになっているアプリを緑のドットで示し、オンにできることを知らせます。'],
+  ko:['설치된 앱 점 표시','계정에서 이 PC에 있지만 꺼져 있는 앱을 초록 점으로 표시해 켤 수 있음을 알려 줘요.'],
+  uk:['Крапка біля встановлених застосунків','В «Акаунтах» зелена крапка позначає застосунок, який є на цьому ПК, але вимкнений, щоб було видно, що його можна ввімкнути.'],
+  es:['Punto en apps instaladas','En Cuentas, un punto verde marca una app que está en este PC pero desactivada, para que sepas que puedes activarla.']
+};
+for(const [lang, values] of Object.entries(DOT_SETTING_COPY)){
+  DOT_SETTING_KEYS.forEach((key, index) => { STATIC_TEXT[lang][key] = values[index]; });
+}
 for(const [lang, value] of Object.entries(AVAILABLE_COPY)) STATIC_TEXT[lang]['Found on this PC: switch it on to give it a ring'] = value;
 for(const [lang, values] of Object.entries(AA_COPY)){
   AA_KEYS.forEach((key, index) => { STATIC_TEXT[lang][key] = values[index]; });
@@ -1586,6 +1604,8 @@ const resetAlert = remote('get_reset_notifications', 'set_reset_notifications', 
 document.getElementById('sw-reset-alert').addEventListener('click', () => resetAlert.toggle());
 const resetSound = remote('get_reset_notification_sound', 'set_reset_notification_sound', 'Notification sound', () => drawSwitch(document.getElementById('sw-reset-sound'), resetSound));
 document.getElementById('sw-reset-sound').addEventListener('click', () => resetSound.toggle());
+const installedDot = remote('get_installed_dot', 'set_installed_dot', 'Dot on installed apps', () => { drawSwitch(document.getElementById('sw-installed-dot'), installedDot); renderAccounts(); });
+document.getElementById('sw-installed-dot').addEventListener('click', () => installedDot.toggle());
 document.getElementById('btn-reset-preview').addEventListener('click', async e => {
   const button = e.currentTarget;
   button.disabled = true;
@@ -1927,7 +1947,7 @@ function renderAccounts(){
   document.getElementById('acc-on').innerHTML = connected.map(r => keyed(nested(r, r.html(!!r.on && locked)), r.key)).join('')
     + '<div class="item cap" data-key="cap:on">' + esc(ui(ONE_STAYS, ONE_STAYS)) + '</div>';
   document.getElementById('acc-off-wrap').hidden = !off.length;
-  document.getElementById('acc-off').innerHTML = off.map(r => keyed(nested(r, r.avail ? available(r.html(false)) : r.html(false)), r.key)).join('')
+  document.getElementById('acc-off').innerHTML = off.map(r => keyed(nested(r, r.avail && installedDot.value ? available(r.html(false)) : r.html(false)), r.key)).join('')
     + '<div class="item cap" data-key="cap:off">' + esc(ui(NO_RING, NO_RING)) + '</div>';
   animateAccounts(before);
 }
@@ -2625,6 +2645,7 @@ function renderAll(){
   drawSwitch(document.getElementById('sw-fullscreen'), foldFullScreen);
   drawSwitch(document.getElementById('sw-reset-alert'), resetAlert);
   drawSwitch(document.getElementById('sw-reset-sound'), resetSound);
+  drawSwitch(document.getElementById('sw-installed-dot'), installedDot);
   drawSwitch(document.getElementById('sw-adaptive'), adaptivePill);
   drawSwitch(document.getElementById('sw-weekly-dashed'), weeklyDashed);
   if(updState) renderUpdate(updState);
@@ -2671,6 +2692,7 @@ function boot(){
     foldFullScreen.refresh(),
     resetAlert.refresh(),
     resetSound.refresh(),
+    installedDot.refresh(),
     adaptivePill.refresh(),
     weeklyDashed.refresh(),
     showRemaining.refresh(),

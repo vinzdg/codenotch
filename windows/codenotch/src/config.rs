@@ -185,6 +185,9 @@ pub struct Config {
     /// false = the reset card above appears silently, with no notification sound.
     #[serde(default = "yes")]
     pub reset_notification_sound: bool,
+    /// Settings > Accounts marks a switched-off app found on this PC with a green dot.
+    #[serde(default = "yes")]
+    pub installed_dot: bool,
     /// true = the folded pill follows what is behind it, which means reading the screen beside it
     /// (backdrop.rs). Opt-in for that reason; off, the pill takes Theme's colour.
     #[serde(default)]
@@ -467,6 +470,7 @@ impl Default for Config {
             tray_visible: true,
             reset_notifications: true,
             reset_notification_sound: true,
+            installed_dot: true,
             adaptive_pill: false,
             fold_for_full_screen: true,
             notch_shows_remaining: false,
