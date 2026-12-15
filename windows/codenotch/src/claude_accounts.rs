@@ -247,6 +247,45 @@ pub fn connect_claude_account(app: AppHandle, id: String) -> Result<(), String> 
     crate::claude_auth::start_profile_login(&p.dir, &p.id)
 }
 
+/// Takes an added account away: out of the config and, with it, its `~/.claude-<id>` folder,
+/// where Claude Code keeps that account's sign-in. Allowed whether it is switched on or off. The
+/// main account is `~/.claude`, Claude Code's own home, and is never deleted from here.
+#[tauri::command]
+pub fn remove_claude_account(app: AppHandle, id: String) -> Result<(), String> {
+    if id == "default" { return Err("The main Claude account cannot be removed".into()); }
+    if !valid_id(&id) { return Err("Unknown Claude account".into()); }
+    let auth = crate::claude_auth::state();
+    if auth.busy && auth.profile_id.as_deref() == Some(id.as_str()) {
+        return Err("This account is signing in; finish or cancel that first".into());
+    }
+    let home = dirs::home_dir().ok_or("Home directory unavailable")?;
+    let dir = directory(&home, &id).ok_or("Unknown Claude account")?;
+    remove_profile_dir(&dir)?;
+    let st = app.state::<AppState>();
+    let mut cfg = st.cfg.lock().unwrap();
+    if cfg.claude_profiles.iter().any(|p| p.id == id) {
+        let mut next = cfg.clone();
+        next.claude_profiles.retain(|p| p.id != id);
+        crate::config::save_checked(&next)?;
+        *cfg = next;
+    }
+    drop(cfg);
+    changed(&app);
+    Ok(())
+}
+
+/// A link (or junction) in place of the folder is unlinked, never followed into.
+fn remove_profile_dir(dir: &Path) -> Result<(), String> {
+    let failed = |_| String::from("Unable to remove the account folder");
+    match std::fs::symlink_metadata(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(failed(e)),
+        Ok(meta) if meta.file_type().is_symlink() => std::fs::remove_dir(dir).or_else(|_| std::fs::remove_file(dir)).map_err(failed),
+        Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(dir).map_err(failed),
+        Ok(_) => Err("Unable to remove the account folder".into()),
+    }
+}
+
 fn changed(app: &AppHandle) {
     crate::usage::request_refresh();
     let _ = app.emit("claude_accounts_changed", ());
@@ -255,6 +294,16 @@ fn changed(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn removing_a_profile_folder_takes_its_sign_in_and_tolerates_it_being_gone() {
+        let dir = std::env::temp_dir().join(format!("codenotch-claude-remove-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("projects")).unwrap();
+        std::fs::write(dir.join(".credentials.json"), "{}").unwrap();
+        remove_profile_dir(&dir).unwrap();
+        assert!(!dir.exists());
+        remove_profile_dir(&dir).unwrap();
+    }
     #[test]
     fn profile_paths_cannot_escape_home() {
         let home = Path::new("/fixture");

@@ -171,6 +171,33 @@ pub fn get_taskbar_items(app: AppHandle) -> Vec<Item> {
         if !cfg.notch_slots.is_empty() && !cfg.notch_slots.iter().any(|s| s.provider == id) { continue; }
         let snapshot = crate::snapshot_of(&app, id);
         if snapshot.status == "absent" { continue; }
+        if id == "gemini" {
+            let ag_profiles = crate::antigravity_accounts::profiles(&cfg);
+            let enabled: Vec<_> = ag_profiles.into_iter().filter(|p| p.enabled).collect();
+            if enabled.len() > 1 || !snapshot.accounts.is_empty() {
+                for p in enabled {
+                    let acc_snap = if let Some(a) = snapshot.accounts.iter().find(|a| a.id == p.id) {
+                        UsageSnapshot {
+                            status: a.status.clone(),
+                            windows: a.windows.clone(),
+                            fetched_at: a.fetched_at,
+                            note: a.note.clone(),
+                            backoff_until: a.backoff_until,
+                            ..Default::default()
+                        }
+                    } else if p.id == "default" && snapshot.accounts.is_empty() {
+                        snapshot.clone()
+                    } else {
+                        UsageSnapshot { status: "needsAuth".into(), ..Default::default() }
+                    };
+                    let headline_id = crate::ring_window("gemini", &acc_snap.windows, &cfg.antigravity_limit, &cfg.antigravity_model).map(|w| w.id.clone());
+                    let work_state = crate::taskbar_activity::work_state(&app, "gemini", None);
+                    let item_id = if p.id == "default" { "gemini".into() } else { format!("gemini@{}", p.id) };
+                    items.push(Item { id: item_id, headline_id, work_state, name: p.name, provider: "gemini".into(), snapshot: acc_snap });
+                }
+                continue;
+            }
+        }
         let headline_id = crate::ring_window(id, &snapshot.windows, &cfg.antigravity_limit, &cfg.antigravity_model).map(|w| w.id.clone());
         if (id == "mistral" || id == "workbuddy") && headline_id.is_none() { continue; }
         let work_state = crate::taskbar_activity::work_state(&app, id, None);

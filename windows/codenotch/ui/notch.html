@@ -683,7 +683,7 @@ let uiLang='en';
 // showing half a translation, so adding one is only ever data.
 const TEXT={
   en:{
-    'Claude and GPT models':'Claude, GPT and Argon models',
+    'Claude and GPT models':'Claude, GPT and Carbon models',
   },
   ko:{
     'Included usage':'포함 사용량',
@@ -699,8 +699,8 @@ const TEXT={
     '5-Hour Limit':'5시간 한도',
     '5-hour Limit':'5시간 한도',
     'Gemini Models':'Gemini 모델',
-    'Claude and GPT models':'Claude, GPT 및 Argon 모델',
-    'Claude, GPT and Argon models':'Claude, GPT 및 Argon 모델',
+    'Claude and GPT models':'Claude, GPT 및 Carbon 모델',
+    'Claude, GPT and Carbon models':'Claude, GPT 및 Carbon 모델',
     'Monthly limit':'월간 한도',
     'Monthly Limit':'월간 한도',
     'Longer window':'장기 사용 기간',
@@ -780,8 +780,8 @@ const TEXT={
     '5-Hour Limit':'Limite de 5 horas',
     '5-hour Limit':'Limite de 5 horas',
     'Gemini Models':'Modelos Gemini',
-    'Claude and GPT models':'Modelos Claude, GPT e Argon',
-    'Claude, GPT and Argon models':'Modelos Claude, GPT e Argon',
+    'Claude and GPT models':'Modelos Claude, GPT e Carbon',
+    'Claude, GPT and Carbon models':'Modelos Claude, GPT e Carbon',
     'Monthly limit':'Limite mensal',
     'Monthly Limit':'Limite mensal',
     'Longer window':'Janela mais longa',
@@ -843,8 +843,8 @@ const TEXT={
     '5-Hour Limit':'Ліміт 5 годин',
     '5-hour Limit':'Ліміт 5 годин',
     'Gemini Models':'Моделі Gemini',
-    'Claude and GPT models':'Моделі Claude, GPT і Argon',
-    'Claude, GPT and Argon models':'Моделі Claude, GPT і Argon',
+    'Claude and GPT models':'Моделі Claude, GPT і Carbon',
+    'Claude, GPT and Carbon models':'Моделі Claude, GPT і Carbon',
     'Monthly limit':'Місячний ліміт',
     'Monthly Limit':'Місячний ліміт',
     'Longer window':'Довше вікно',
@@ -906,8 +906,8 @@ const TEXT={
     '5-Hour Limit':'Límite de 5 horas',
     '5-hour Limit':'Límite de 5 horas',
     'Gemini Models':'Modelos Gemini',
-    'Claude and GPT models':'Modelos Claude, GPT y Argon',
-    'Claude, GPT and Argon models':'Modelos Claude, GPT y Argon',
+    'Claude and GPT models':'Modelos Claude, GPT y Carbon',
+    'Claude, GPT and Carbon models':'Modelos Claude, GPT y Carbon',
     'Monthly limit':'Límite mensual',
     'Monthly Limit':'Límite mensual',
     'Longer window':'Periodo más largo',
@@ -969,8 +969,8 @@ const TEXT={
     '5-Hour Limit':'Лимит на 5 часов',
     '5-hour Limit':'Лимит на 5 часов',
     'Gemini Models':'Модели Gemini',
-    'Claude and GPT models':'Модели Claude, GPT и Argon',
-    'Claude, GPT and Argon models':'Модели Claude, GPT и Argon',
+    'Claude and GPT models':'Модели Claude, GPT и Carbon',
+    'Claude, GPT and Carbon models':'Модели Claude, GPT и Carbon',
     'Monthly limit':'Месячный лимит',
     'Monthly Limit':'Месячный лимит',
     'Longer window':'Более длительный период',
@@ -1016,8 +1016,8 @@ const TEXT={
     '5-Hour Limit':'5 小时限额',
     '5-hour Limit':'5 小时限额',
     'Gemini Models':'Gemini 模型',
-    'Claude and GPT models':'Claude、GPT 与 Argon 模型',
-    'Claude, GPT and Argon models':'Claude、GPT 与 Argon 模型',
+    'Claude and GPT models':'Claude、GPT 与 Carbon 模型',
+    'Claude, GPT and Carbon models':'Claude、GPT 与 Carbon 模型',
     'Monthly limit':'每月限额',
     'Monthly Limit':'每月限额',
     'Longer window':'更长的周期',
@@ -1079,8 +1079,8 @@ const TEXT={
     '5-Hour Limit':'5 小時限額',
     '5-hour Limit':'5 小時限額',
     'Gemini Models':'Gemini 模型',
-    'Claude and GPT models':'Claude、GPT 與 Argon 模型',
-    'Claude, GPT and Argon models':'Claude、GPT 與 Argon 模型',
+    'Claude and GPT models':'Claude、GPT 與 Carbon 模型',
+    'Claude, GPT and Carbon models':'Claude、GPT 與 Carbon 模型',
     'Monthly limit':'每月限額',
     'Monthly Limit':'每月限額',
     'Longer window':'更長的週期',
@@ -1551,6 +1551,17 @@ function accountLine(a){
   const plan=typeof a.plan==='string'&&a.plan?a.plan.charAt(0).toUpperCase()+a.plan.slice(1):'';
   return [a.address||'',plan].filter(Boolean).join(' · ');
 }
+function antigravityCells(){
+  if(agSnap.status==='absent') return [];
+  if(Array.isArray(agSnap.accounts) && agSnap.accounts.length){
+    const several=agSnap.accounts.length>1;
+    return agSnap.accounts.map(a=>({id:a.id==='default'?'gemini':'gemini@'+a.id,base:'gemini',
+      name:a.name==='default'?'Antigravity':a.name,glyph:'Ag',snap:{status:a.status,note:a.note,
+        fetched_at:a.fetched_at,windows:a.windows,backoff_until:a.backoff_until||0},
+      account:several?accountLine(a):''}));
+  }
+  return [{id:'gemini',base:'gemini',name:'Antigravity',glyph:'Ag',snap:agSnap}];
+}
 function providers(){
   const list=claudeCells();
   if(codexSnap.status!=='absent') list.push({id:'codex',base:'codex',name:'Codex',glyph:'Cx',snap:codexSnap});
@@ -1561,7 +1572,7 @@ function providers(){
   if(cursorSnap.status!=='absent') list.push({id:'cursor',base:'cursor',name:'Cursor',glyph:'Cu',snap:cursorSnap});
   if(grokSnap.status!=='absent') list.push({id:'grok',base:'grok',name:'Grok',glyph:'Gk',snap:grokSnap});
   if(copilotSnap.status!=='absent') list.push({id:'copilot',base:'copilot',name:'GitHub Copilot',glyph:'Cp',snap:copilotSnap});
-  if(agSnap.status!=='absent') list.push({id:'gemini',base:'gemini',name:'Antigravity',glyph:'Ag',snap:agSnap});
+  list.push(...antigravityCells());
   if(qoderSnap.status!=='absent') list.push({id:'qoder',base:'qoder',name:'Qoder',glyph:'Q',snap:qoderSnap});
   if(mistralSnap.status!=='absent'&&headlineOf(mistralSnap,'mistral')) list.push({id:'mistral',base:'mistral',name:'Mistral',glyph:'M',snap:mistralSnap});
   if(workbuddySnap.status!=='absent'&&headlineOf(workbuddySnap,'workbuddy')) list.push({id:'workbuddy',base:'workbuddy',name:'WorkBuddy',glyph:'Wb',snap:workbuddySnap});
@@ -1605,18 +1616,18 @@ function headlineOf(snap,id){
   if(id==='mistral') return ws[0];
   // The context window is WorkBuddy's only real share of a limit; its credits row carries no arc
   if(id==='workbuddy') return byId('context')||ws.find(w=>w.count==null&&w.amount==null)||ws[0];
-  const isArgon=w=>(w.id&&w.id.toLowerCase().includes('argon'))||(w.label&&w.label.toLowerCase().includes('argon'));
-  const isClaude5h=w=>!isArgon(w)&&((w.id&&(w.id.toLowerCase().includes('claude')||w.id.toLowerCase().includes('gpt')||w.id.toLowerCase().includes('3p')))||(w.group&&w.group.toLowerCase().includes('claude')))&&laneIs(w,'5h');
+  const isCarbon=w=>(w.id&&w.id.toLowerCase().includes('carbon'))||(w.label&&w.label.toLowerCase().includes('carbon'));
+  const isClaude5h=w=>!isCarbon(w)&&((w.id&&(w.id.toLowerCase().includes('claude')||w.id.toLowerCase().includes('gpt')||w.id.toLowerCase().includes('3p')))||(w.group&&w.group.toLowerCase().includes('claude')))&&laneIs(w,'5h');
   const isGemini5h=w=>((w.id&&w.id.toLowerCase().includes('gemini'))||(w.group&&w.group.toLowerCase().includes('gemini')))&&laneIs(w,'5h');
-  const wArgon=ws.find(isArgon);
+  const wCarbon=ws.find(isCarbon);
   const wClaude=ws.find(isClaude5h);
   const wGemini=ws.find(isGemini5h);
   let totalWeight=0, sum=0;
   const resets=[];
-  if(wArgon && typeof wArgon.used==='number' && Number.isFinite(wArgon.used)){
-    sum+=0.25*Math.min(Math.max(wArgon.used,0),1);
+  if(wCarbon && typeof wCarbon.used==='number' && Number.isFinite(wCarbon.used)){
+    sum+=0.25*Math.min(Math.max(wCarbon.used,0),1);
     totalWeight+=0.25;
-    if(wArgon.resets_at) resets.push(wArgon.resets_at);
+    if(wCarbon.resets_at) resets.push(wCarbon.resets_at);
   }
   if(wClaude && typeof wClaude.used==='number' && Number.isFinite(wClaude.used)){
     sum+=0.25*Math.min(Math.max(wClaude.used,0),1);
@@ -1823,8 +1834,9 @@ function renderCard(){
   const p=providers().find(x=>x.id===hoverId)||providers()[0];
   const snap=p.snap;
   const headIcon=glyphHtml(p,true);
-  // Several Claude accounts share the provider's title, and the line under it says whose card it is
-  let html=`<div class="c-head">${headIcon}<span class="c-title">${esc(ui().title(p.account?'Claude':p.name))}</span></div>`;
+  // Several accounts of one provider share its title, and the line under it says whose card it is
+  const title=p.account?({claude:'Claude',gemini:'Antigravity'}[p.base]||p.name):p.name;
+  let html=`<div class="c-head">${headIcon}<span class="c-title">${esc(ui().title(title))}</span></div>`;
   if(p.account) html+=`<div class="c-sub c-account">${esc(p.account)}</div>`;
   if(staleOf(snap)&&snap.fetched_at) html+=`<div class="c-sub">${ui().updated(ago(snap.fetched_at))}</div>`;
   if(snap.status==='needsAuth'){
@@ -1968,7 +1980,76 @@ function followGlide(){ if(!card.classList.contains('gliding')) return; reportHo
 function endGlide(){ clearTimeout(glideEnd); card.classList.remove('gliding'); tail.classList.remove('gliding'); reportHot(); }
 card.addEventListener('transitionend',e=>{ if(e.target===card&&(e.propertyName==='top'||e.propertyName==='left')) endGlide(); });
 let hideTimer=null;
-function showCard(){clearTimeout(hideTimer);clearTimeout(glideEnd);card.classList.remove('gliding');tail.classList.remove('gliding');card.classList.add('show');renderCard();armWatchdog();refreshClock();} // show first, then render: placeCard needs offsetHeight
+function showCard(){
+  clearTimeout(hideTimer);clearTimeout(glideEnd);card.classList.remove('gliding');tail.classList.remove('gliding');
+  // Caught while it was leaving: it simply stays, with no second entrance
+  const returning=cardLeaving; stopCardMotion();
+  card.classList.add('show');renderCard();armWatchdog();refreshClock(); // show first, then render: placeCard needs offsetHeight
+  // The hover card takes over from a reset card past its hold: it goes, the way it came
+  if(resetCard){ const token=resetCard.token; resetCard=null; clearTimeout(resetWake); invoke('dismiss_reset_alert',{token}).catch(()=>{}); }
+  if(!returning) wobble(true);
+}
+/* The card's entrance and exit, wobbly like the pill's own birth: one jelly settle when it opens and
+   one squash away when it closes. Moving between rings only glides the open card, so the wobble is
+   paid once per opening and shared by every reading looked at while it stays open. Played on the
+   `scale` property, which leaves the `transform` placeCard sets alone, from the point where the tail
+   meets the card, so it grows out of the ring it belongs to. */
+let cardLeaving=false, cardMotion=[];
+const WOBBLE_IN=[
+  {scale:'.55 .35',opacity:0,offset:0},
+  {scale:'1.07 .95',opacity:1,offset:.38},
+  {scale:'.97 1.03',offset:.6},
+  {scale:'1.015 .99',offset:.8},
+  {scale:'1 1',opacity:1,offset:1}];
+const WOBBLE_OUT=[
+  {scale:'1 1',opacity:1,offset:0},
+  {scale:'1.05 .96',opacity:1,offset:.3},
+  {scale:'.5 .3',opacity:0,offset:1}];
+/* The reset card is a window of its own beside the notch. Its tail points at the ring that renewed,
+   measured here, and for its first RESET_HOLD ms it has the notch to itself: the hover card waits.
+   After that, the pointer on a ring opens the hover card there and the reset card goes. */
+const RESET_HOLD=2000;
+let resetCard=null, resetWake=0;
+function reportResetAnchor(){
+  if(!resetCard||CARD_ONLY) return;
+  const cells=[...pill.querySelectorAll('.cell')], id=resetCard.provider;
+  const el=cells.find(c=>c.dataset.p===id)||cells.find(c=>(c.dataset.p||'').split('@')[0]===id);
+  let along=null;
+  if(el){
+    const r=el.getBoundingClientRect(), k=window.devicePixelRatio||1; // rects come back zoomed, as wakeRect's
+    along=((notchEdge==='top'||notchEdge==='bottom')?r.left+r.width/2:r.top+r.height/2)*k;
+  }
+  invoke('reset_card_anchor',{along}).catch(()=>{});
+}
+function resetHolds(){ return !!resetCard&&performance.now()-resetCard.since<RESET_HOLD; }
+// Still on a ring when the hold runs out: the hover card opens without waiting for the pointer to move
+function wakeAfterReset(){
+  clearTimeout(resetWake);
+  if(!resetCard) return;
+  resetWake=setTimeout(()=>{ if(pointerIn&&hoverId&&(!card.classList.contains('show')||cardLeaving)&&!dragging) showCard(); },Math.max(0,RESET_HOLD-(performance.now()-resetCard.since))+20);
+}
+listen('reset_card',e=>{
+  const p=e.payload;
+  resetCard=p&&p.provider?{provider:p.provider,token:p.token,since:performance.now()}:null;
+  if(resetCard){ if(card.classList.contains('show')) hideCard(); reportResetAnchor(); } else clearTimeout(resetWake);
+}).catch(()=>{});
+function stopCardMotion(){ cardLeaving=false; for(const a of cardMotion) a.cancel(); cardMotion=[]; }
+function cardOrigin(){
+  const c=card.getBoundingClientRect(), t=tail.getBoundingClientRect();
+  if(!c.width||!t.width) return 'center';
+  const x=Math.round(t.left+t.width/2-c.left), y=Math.round(t.top+t.height/2-c.top);
+  if(notchEdge==='top') return x+'px 0';
+  if(notchEdge==='bottom') return x+'px 100%';
+  return (notchEdge==='left'?'0 ':'100% ')+y+'px';
+}
+function wobble(entering){
+  if(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
+  card.style.transformOrigin=cardOrigin();
+  const a=card.animate(entering?WOBBLE_IN:WOBBLE_OUT,entering?{duration:560,easing:'ease-out'}:{duration:260,easing:'ease-in'});
+  const t=tail.animate(entering?[{opacity:0},{opacity:0,offset:.15},{opacity:1,offset:.4},{opacity:1}]:[{opacity:1},{opacity:0,offset:.45},{opacity:0}],{duration:entering?560:260});
+  cardMotion=[a,t];
+  return a;
+}
 // Nothing is broadcast when the Windows clock format changes, so ask again each time the card opens
 function refreshClock(){
   invoke('get_state').then(s=>{
@@ -1977,7 +2058,22 @@ function refreshClock(){
     if(card.classList.contains('show')) renderCard();
   }).catch(()=>{});
 }
-function hideCard(){if(CARD_ONLY) return;card.classList.remove('show');reportHot();}
+// `now` drops it at once, for a carry that is about to take the pill away
+function hideCard(now){
+  if(CARD_ONLY) return;
+  if(!card.classList.contains('show')){ stopCardMotion(); return; }
+  if(now!==true){
+    if(cardLeaving) return;
+    stopCardMotion();
+    const a=wobble(false);
+    if(a){
+      cardLeaving=true;
+      a.finished.then(()=>{ if(!cardLeaving) return; stopCardMotion(); card.classList.remove('show'); reportHot(); },()=>{});
+      return;
+    }
+  }
+  stopCardMotion(); card.classList.remove('show'); reportHot();
+}
 function scheduleHide(){clearTimeout(hideTimer);hideTimer=setTimeout(hideCard,250);}
 // ===== Diagnostics + geometry =====
 function jslog(m){invoke('log_js',{msg:String(m)}).catch(()=>{});}
@@ -2002,11 +2098,11 @@ function tailReach(){
 function reportHot(){
   if(CARD_ONLY) return;
   paintPillContour();
-  if(folded){ callq('set_hot',{rects:[wakeRect()],expanded:false,probe:probeRect()}).catch(()=>{}); return; }
+  if(folded){ callq('set_hot',{rects:[wakeRect()],expanded:false,probe:probeRect(),folded:true}).catch(()=>{}); return; }
   const open=card.classList.contains('show');
   const rects=open?[rectOf(pill),tailReach(),rectOf(card)]:[rectOf(pill)];
   if(placeHandles()){ rects.push(rectOf(orb)); if(gripOut()||handleCarry) rects.push(gripRect()); }
-  callq('set_hot',{rects,expanded:open}).catch(()=>{});
+  callq('set_hot',{rects,expanded:open,folded:false}).catch(()=>{});
 }
 /* What wakes the folded notch: the resting pill, as long along the edge as the pill and deepened into
    the screen by the Mac's pillHotZone — Design.px(90), 34 here — because the pill is small and the
@@ -2111,7 +2207,7 @@ document.addEventListener('mousemove',e=>{
     clearTimeout(hideTimer);
     const id=cellAt(e.clientX,e.clientY);
     if(id&&id!==hoverId){ hoverId=id; if(card.classList.contains('show')){ glideCard(); renderCard(); armWatchdog(); } }
-    if(!card.classList.contains('show')) showCard();
+    if(!card.classList.contains('show')||cardLeaving){ if(resetHolds()) wakeAfterReset(); else showCard(); }
   }
   else if(card.classList.contains('show')){ if(hideLogged++<5) jslog(`mousemove left the hot area -> collapse at ${e.clientX},${e.clientY}`); scheduleHide(); }
 });
@@ -2165,7 +2261,7 @@ pill.addEventListener('mousedown',e=>{ if(e.button!==0||folded)return; press={x:
 document.addEventListener('mousemove',e=>{
   if(!press||dragging||!press.alt)return;
   if(Math.abs(e.clientY-press.y)>4||Math.abs(e.clientX-press.x)>4){
-    dragging=true; clearTimeout(hideTimer); hideCard();
+    dragging=true; clearTimeout(hideTimer); hideCard(true);
     const handle=beginHandleCarry(false);
     invoke('begin_carry',{shape:{...carryShape(),handle}}).catch(err=>{notice('begin_carry failed: '+err);dragging=false;endHandleCarry();});
   }
@@ -2465,7 +2561,7 @@ function endHandleCarry(){
 grip.parentElement.addEventListener('mousedown',e=>{
   if(e.button!==0||hovered!=='grip'||!near(gripAt,e.clientX,e.clientY)||dragging) return;
   e.stopPropagation(); e.preventDefault();
-  dragging=true; clearTimeout(hideTimer); hideCard();
+  dragging=true; clearTimeout(hideTimer); hideCard(true);
   document.body.style.cursor='grabbing';
   const handle=beginHandleCarry(true);
   invoke('begin_carry',{shape:{...carryShape(),handle}}).catch(err=>{ notice('begin_carry failed: '+err); dragging=false; endHandleCarry(); });

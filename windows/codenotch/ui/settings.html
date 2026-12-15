@@ -96,7 +96,21 @@
   .acct-line{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:24px}
   .acct-name{display:flex;align-items:center;gap:10px;min-width:0}
   .acct.off .acct-name{color:var(--text2)}
+  /* A row changing group, while it slides: a card of its own above the rows and headings it crosses */
+  .acc-moving{position:relative;z-index:2;background:var(--pane);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border-radius:10px;box-shadow:0 6px 18px rgba(0,0,0,.28)}
   .acct.off .glyph{opacity:.5}
+  /* Found on this PC but not switched on: a small green dot says it can be. Always on the icon's lower right corner: placed on the name line, which centres the 16px icon,
+     so a status line under it or an indented row does not move it (and the dimmed icon does not dim it) */
+  .acct.avail .acct-line{position:relative}
+  .acct.avail .acct-line::before{content:"";position:absolute;left:13px;top:calc(50% + 5px);width:6px;height:6px;border-radius:50%;
+    background:#34c759;box-shadow:0 0 0 2px rgba(52,199,89,.18)}
+  /* An account's own rows (more accounts, Add…) stay in one block with it: no rule between them,
+     indented, and a thin branch from the row above says whose they are */
+  .group > .acct.nested{border-top:0;padding-left:34px}
+  .acct.nested{position:relative}
+  .acct.nested::before{content:"";position:absolute;left:19px;top:0;bottom:0;border-left:1px solid var(--text2);opacity:.4}
+  .acct.nested.last::before{bottom:auto;height:21px}
+  .acct.nested::after{content:"";position:absolute;left:19px;top:21px;width:10px;border-top:1px solid var(--text2);opacity:.4}
   .acct-detail{margin:4px 0 0 26px;font-size:12px;color:var(--text2)}
   .acct-sub{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:8px 0 0 26px;font-size:13px}
   .acct-end{display:flex;align-items:center;gap:10px;flex:none}
@@ -120,6 +134,8 @@
   .seg button:disabled{opacity:.45}
   .btn{border:0;background:var(--btn);font-size:13px;padding:5px 12px;border-radius:6px;flex:none}
   .btn:hover{background:var(--btn-hover)}
+  .btn.danger{background:#c42b1c;color:#fff}
+  .btn.danger:hover{background:#b0261a}
   /* As wide as the Colour transition control above (--slider-w is measured from it), so they line up */
   .item.slider > .value{margin-left:auto;flex:none;min-width:4ch;text-align:right;font-variant-numeric:tabular-nums}
   .item.slider > input.range{-webkit-appearance:none;appearance:none;flex:1 1 160px;min-width:0;max-width:var(--slider-w,180px);width:100%;height:16px;margin:0;background:transparent}
@@ -163,7 +179,7 @@
         <div class="sec">Connected</div>
         <div class="group" id="acc-on" data-dynamic></div>
         <div id="acc-off-wrap" hidden>
-          <div class="sec">Not connected</div>
+          <div class="sec" data-key="sec:off">Not connected</div>
           <div class="group" id="acc-off" data-dynamic></div>
         </div>
       </section>
@@ -283,7 +299,15 @@
           <div class="item"><span>Reset notifications</span><button class="switch" id="sw-reset-alert" role="switch" aria-checked="false" aria-label="Reset notifications"></button></div>
           <div class="item cap">Show a card when Claude, Codex, Cursor or another active provider renews a window after at least 10% use. The card also appears while the notch is hidden.</div>
           <div class="item"><span>Notification sound</span><button class="switch" id="sw-reset-sound" role="switch" aria-checked="false" aria-label="Notification sound"></button></div>
+          <div class="item" id="row-reset-pick" hidden><label for="reset-sound">Sound</label><select id="reset-sound">
+            <option value="windows">Windows</option><option value="1">Sound 1</option><option value="2">Sound 2</option><option value="3">Sound 3</option>
+            <option value="4">Sound 4</option><option value="5">Sound 5</option><option value="6">Sound 6</option><option value="7">Sound 7</option></select></div>
+          <div class="item slider" id="row-reset-volume" hidden><span>Volume</span><span class="value" id="val-reset-volume" data-dynamic>80%</span><input type="range" class="range" id="range-reset-volume" min="25" max="100" step="5" aria-label="Volume"></div>
           <div class="item"><span>Preview the reset card</span><button class="btn" id="btn-reset-preview">Preview card</button></div>
+        </div>
+        <div class="group">
+          <div class="item"><span>Dot on installed apps</span><button class="switch" id="sw-installed-dot" role="switch" aria-checked="false" aria-label="Dot on installed apps"></button></div>
+          <div class="item cap">In Accounts, a green dot marks an app that is on this PC but switched off, so you know it can be switched on.</div>
         </div>
         <div class="group">
           <div class="item"><span>Data folder</span><button class="btn" id="btn-data">Open folder</button></div>
@@ -373,8 +397,8 @@ const PT_BR_STATIC = {
   '5-Hour Limit':'Limite de 5 horas',
   'Weekly Limit':'Limite semanal',
   'Gemini Models':'Modelos Gemini',
-  'Claude and GPT models':'Modelos Claude, GPT e Argon',
-  'Claude, GPT and Argon models':'Modelos Claude, GPT e Argon',
+  'Claude and GPT models':'Modelos Claude, GPT e Carbon',
+  'Claude, GPT and Carbon models':'Modelos Claude, GPT e Carbon',
   'Let Claude Code notify Codenotch':'Permitir que o Claude Code notifique o Codenotch',
   'Turning this on adds a few lines to your Claude Code settings file so that Claude Code sends Codenotch a short message when a session starts, when it is working, when it is waiting for your answer, and when it finishes. That is what makes the ring spin and the amber ring pulse.':'Ao ativar esta opção, algumas linhas são adicionadas ao arquivo de configurações do Claude Code para que ele envie uma mensagem curta ao Codenotch quando uma sessão começa, quando está trabalhando, quando aguarda sua resposta e quando termina. Isso faz o anel girar e o anel âmbar pulsar.',
   'Notch':'Notch',
@@ -523,7 +547,7 @@ const RU_STATIC = {
   'One provider always stays ticked, so the pill is never empty.':'Хотя бы один провайдер всегда выбран, поэтому панель не бывает пустой.',
   'At least one provider stays on the notch':'На панели должен остаться хотя бы один провайдер',
   'Notch reads':'Показания панели', 'Model data':'Данные модели', 'Automatic':'Автоматически', '5-Hour Limit':'Лимит на 5 часов', 'Weekly Limit':'Недельный лимит',
-  'Gemini Models':'Модели Gemini', 'Claude and GPT models':'Модели Claude, GPT и Argon', 'Claude, GPT and Argon models':'Модели Claude, GPT и Argon',
+  'Gemini Models':'Модели Gemini', 'Claude and GPT models':'Модели Claude, GPT и Carbon', 'Claude, GPT and Carbon models':'Модели Claude, GPT и Carbon',
   'Let Claude Code notify Codenotch':'Разрешить Claude Code уведомлять Codenotch',
   'Turning this on adds a few lines to your Claude Code settings file so that Claude Code sends Codenotch a short message when a session starts, when it is working, when it is waiting for your answer, and when it finishes. That is what makes the ring spin and the amber ring pulse.':'При включении в файл настроек Claude Code добавляются строки, чтобы он сообщал Codenotch о начале работы, процессе, ожидании ответа и завершении сеанса. Благодаря этому кольцо вращается, а янтарное кольцо пульсирует.',
   'Notch':'Панель', 'Show':'Показывать', 'Always show':'Всегда показывать', 'Hide':'Скрыть',
@@ -611,8 +635,8 @@ const ZH_STATIC = {
   '5-Hour Limit':'5 小时额度',
   'Weekly Limit':'每周额度',
   'Gemini Models':'Gemini 模型',
-  'Claude and GPT models':'Claude、GPT 和 Argon 模型',
-  'Claude, GPT and Argon models':'Claude、GPT 和 Argon 模型',
+  'Claude and GPT models':'Claude、GPT 和 Carbon 模型',
+  'Claude, GPT and Carbon models':'Claude、GPT 和 Carbon 模型',
   'Let Claude Code notify Codenotch':'允许 Claude Code 通知 Codenotch',
   'Turning this on adds a few lines to your Claude Code settings file so that Claude Code sends Codenotch a short message when a session starts, when it is working, when it is waiting for your answer, and when it finishes. That is what makes the ring spin and the amber ring pulse.':'开启此选项会在你的 Claude Code 设置文件中添加几行代码，以便 Claude Code 在会话开始、处理中、等待你回答以及完成时向 Codenotch 发送简短消息。这就是圆环旋转和琥珀色圆环闪烁的原因。',
   'Notch':'刘海',
@@ -723,8 +747,8 @@ const ZH_HANT_STATIC = {
   '5-Hour Limit':'5 小時額度',
   'Weekly Limit':'每週額度',
   'Gemini Models':'Gemini 模型',
-  'Claude and GPT models':'Claude、GPT 和 Argon 模型',
-  'Claude, GPT and Argon models':'Claude、GPT 和 Argon 模型',
+  'Claude and GPT models':'Claude、GPT 和 Carbon 模型',
+  'Claude, GPT and Carbon models':'Claude、GPT 和 Carbon 模型',
   'Let Claude Code notify Codenotch':'允許 Claude Code 通知 Codenotch',
   'Turning this on adds a few lines to your Claude Code settings file so that Claude Code sends Codenotch a short message when a session starts, when it is working, when it is waiting for your answer, and when it finishes. That is what makes the ring spin and the amber ring pulse.':'開啟此選項會在你的 Claude Code 設定檔中加入幾行程式碼，以便 Claude Code 在工作階段開始、處理中、等待你回答以及完成時向 Codenotch 傳送簡短訊息。這就是圓環旋轉和琥珀色圓環閃爍的原因。',
   'Notch':'瀏海',
@@ -835,8 +859,8 @@ const JA_STATIC = {
   '5-Hour Limit':'5 時間の上限',
   'Weekly Limit':'週間の上限',
   'Gemini Models':'Gemini モデル',
-  'Claude and GPT models':'Claude・GPT・Argon のモデル',
-  'Claude, GPT and Argon models':'Claude・GPT・Argon のモデル',
+  'Claude and GPT models':'Claude・GPT・Carbon のモデル',
+  'Claude, GPT and Carbon models':'Claude・GPT・Carbon のモデル',
   'Let Claude Code notify Codenotch':'Claude Code から Codenotch に通知を送信する',
   'Turning this on adds a few lines to your Claude Code settings file so that Claude Code sends Codenotch a short message when a session starts, when it is working, when it is waiting for your answer, and when it finishes. That is what makes the ring spin and the amber ring pulse.':'これをオンにすると、Claude Code の設定ファイルに数行が追加され、セッションの開始時、処理中、回答の待機中、および終了時に Claude Code が Codenotch に短いメッセージを送信するようになります。これにより、リングが回転したり、琥珀色のリングが点滅したりします。',
   'Notch':'ノッチ',
@@ -934,8 +958,8 @@ const KO_STATIC = {
   '5-Hour Limit':'5시간 한도',
   'Weekly Limit':'주간 한도',
   'Gemini Models':'Gemini 모델',
-  'Claude and GPT models':'Claude, GPT 및 Argon 모델',
-  'Claude, GPT and Argon models':'Claude, GPT 및 Argon 모델',
+  'Claude and GPT models':'Claude, GPT 및 Carbon 모델',
+  'Claude, GPT and Carbon models':'Claude, GPT 및 Carbon 모델',
   'Let Claude Code notify Codenotch':'Claude Code가 Codenotch에 알리도록 허용',
   'Turning this on adds a few lines to your Claude Code settings file so that Claude Code sends Codenotch a short message when a session starts, when it is working, when it is waiting for your answer, and when it finishes. That is what makes the ring spin and the amber ring pulse.':'켜면 Claude Code 설정 파일에 몇 줄이 추가돼요. 그러면 세션이 시작될 때, 작업 중일 때, 사용자의 응답을 기다릴 때, 완료될 때 Claude Code가 Codenotch에 짧은 메시지를 보내요. 이 메시지로 링이 돌고 주황색 링이 깜박여요.',
   'Notch':'노치',
@@ -1054,8 +1078,8 @@ const UK_STATIC = {
   '5-Hour Limit':'Ліміт 5 годин',
   'Weekly Limit':'Тижневий ліміт',
   'Gemini Models':'Моделі Gemini',
-  'Claude and GPT models':'Моделі Claude, GPT і Argon',
-  'Claude, GPT and Argon models':'Моделі Claude, GPT і Argon',
+  'Claude and GPT models':'Моделі Claude, GPT і Carbon',
+  'Claude, GPT and Carbon models':'Моделі Claude, GPT і Carbon',
   'Let Claude Code notify Codenotch':'Дозволити Claude Code сповіщати Codenotch',
   'Turning this on adds a few lines to your Claude Code settings file so that Claude Code sends Codenotch a short message when a session starts, when it is working, when it is waiting for your answer, and when it finishes. That is what makes the ring spin and the amber ring pulse.':'Коли це ввімкнено, у файл налаштувань Claude Code додається кілька рядків, щоб він надсилав Codenotch коротке повідомлення на початку сесії, під час роботи, коли чекає на вашу відповідь і коли завершує. Саме завдяки цьому кільце обертається, а бурштинове пульсує.',
   'Notch':'Виріз',
@@ -1170,8 +1194,8 @@ const ES_STATIC = {
   '5-Hour Limit':'Límite de 5 horas',
   'Weekly Limit':'Límite semanal',
   'Gemini Models':'Modelos Gemini',
-  'Claude and GPT models':'Modelos Claude, GPT y Argon',
-  'Claude, GPT and Argon models':'Modelos Claude, GPT y Argon',
+  'Claude and GPT models':'Modelos Claude, GPT y Carbon',
+  'Claude, GPT and Carbon models':'Modelos Claude, GPT y Carbon',
   'Let Claude Code notify Codenotch':'Dejar que Claude Code avise a Codenotch',
   'Turning this on adds a few lines to your Claude Code settings file so that Claude Code sends Codenotch a short message when a session starts, when it is working, when it is waiting for your answer, and when it finishes. That is what makes the ring spin and the amber ring pulse.':'Al activarlo se añaden unas líneas al archivo de ajustes de Claude Code para que envíe a Codenotch un mensaje breve cuando una sesión empieza, cuando está trabajando, cuando espera tu respuesta y cuando termina. Eso es lo que hace girar el anillo y latir el anillo ámbar.',
   'Notch':'Notch',
@@ -1315,6 +1339,60 @@ const AA_KEYS = [
   'SSAA 8x aggressive smoothing: eliminates stair-steps on 1080p diagonal lines and logos.',
   'Ultra aggressive 16x smoothing: maximum anti-aliasing and edge contrast preservation.'
 ];
+const AVAILABLE_COPY = {
+  'pt-BR':'Encontrado neste PC: ative para ganhar um anel',
+  ru:'Найдено на этом ПК: включите, чтобы появилось кольцо',
+  zh:'已在此电脑上找到：开启即可显示圆环',
+  'zh-Hant':'已在此電腦上找到：開啟即可顯示圓環',
+  ja:'この PC で見つかりました：オンにするとリングが表示されます',
+  ko:'이 PC에서 찾았어요: 켜면 링이 표시돼요',
+  uk:'Знайдено на цьому ПК: увімкніть, щоб з’явилося кільце',
+  es:'Detectado en este PC: actívalo para darle un anillo'
+};
+const ACCOUNT_ROW_KEYS = ['Remove', 'Delete?', 'Removes this account from Codenotch and deletes its Claude Code folder, sign-in included.',
+  'Add an Antigravity account', 'Each account signs in with Antigravity CLI and gets its own ring. Switching one off stops reading it and keeps its sign-in.'];
+const ACCOUNT_ROW_COPY = {
+  'pt-BR':['Remover','Excluir?','Remove esta conta do Codenotch e apaga a pasta dela do Claude Code, incluindo o login.','Adicionar uma conta Antigravity','Cada conta entra pelo Antigravity CLI e ganha seu próprio anel. Desligar uma para de lê-la e mantém o login.'],
+  ru:['Удалить','Удалить?','Убирает аккаунт из Codenotch и удаляет его папку Claude Code вместе со входом.','Добавить аккаунт Antigravity','Каждый аккаунт входит через Antigravity CLI и получает своё кольцо. Выключенный аккаунт не читается, но вход сохраняется.'],
+  zh:['移除','删除？','从 Codenotch 移除此账号，并删除其 Claude Code 文件夹（包括登录信息）。','添加 Antigravity 账号','每个账号通过 Antigravity CLI 登录，并拥有自己的圆环。关闭某个账号会停止读取，但保留其登录。'],
+  'zh-Hant':['移除','刪除？','從 Codenotch 移除此帳號，並刪除其 Claude Code 資料夾（包括登入資訊）。','新增 Antigravity 帳號','每個帳號透過 Antigravity CLI 登入，並有自己的圓環。關閉某個帳號會停止讀取，但保留其登入。'],
+  ja:['削除','削除しますか？','このアカウントを Codenotch から外し、サインインを含む Claude Code のフォルダを削除します。','Antigravity アカウントを追加','各アカウントは Antigravity CLI でサインインし、それぞれのリングを持ちます。オフにすると読み取りを止め、サインインは保持します。'],
+  ko:['제거','삭제할까요?','이 계정을 Codenotch에서 빼고 로그인 정보를 포함한 Claude Code 폴더를 삭제해요.','Antigravity 계정 추가','각 계정은 Antigravity CLI로 로그인하며 링도 따로 표시돼요. 끄면 읽지 않지만 로그인은 유지돼요.'],
+  uk:['Вилучити','Видалити?','Прибирає акаунт із Codenotch і видаляє його теку Claude Code разом із входом.','Додати акаунт Antigravity','Кожен акаунт входить через Antigravity CLI й отримує власне кільце. Вимкнений акаунт не читається, але вхід зберігається.'],
+  es:['Quitar','¿Eliminar?','Quita esta cuenta de Codenotch y borra su carpeta de Claude Code, sesión incluida.','Añadir una cuenta de Antigravity','Cada cuenta inicia sesión con Antigravity CLI y tiene su propio anillo. Al desactivar una se deja de leer y se conserva su sesión.']
+};
+for(const [lang, values] of Object.entries(ACCOUNT_ROW_COPY)){
+  ACCOUNT_ROW_KEYS.forEach((key, index) => { STATIC_TEXT[lang][key] = values[index]; });
+}
+const SOUND_KEYS = ['Sound', 'Volume', 'Sound 1', 'Sound 2', 'Sound 3', 'Sound 4', 'Sound 5', 'Sound 6', 'Sound 7'];
+const SOUND_COPY = {
+  'pt-BR':['Som','Volume','Som 1','Som 2','Som 3','Som 4','Som 5','Som 6','Som 7'],
+  ru:['Звук','Громкость','Звук 1','Звук 2','Звук 3','Звук 4','Звук 5','Звук 6','Звук 7'],
+  zh:['声音','音量','声音 1','声音 2','声音 3','声音 4','声音 5','声音 6','声音 7'],
+  'zh-Hant':['聲音','音量','聲音 1','聲音 2','聲音 3','聲音 4','聲音 5','聲音 6','聲音 7'],
+  ja:['サウンド','音量','サウンド 1','サウンド 2','サウンド 3','サウンド 4','サウンド 5','サウンド 6','サウンド 7'],
+  ko:['소리','음량','소리 1','소리 2','소리 3','소리 4','소리 5','소리 6','소리 7'],
+  uk:['Звук','Гучність','Звук 1','Звук 2','Звук 3','Звук 4','Звук 5','Звук 6','Звук 7'],
+  es:['Sonido','Volumen','Sonido 1','Sonido 2','Sonido 3','Sonido 4','Sonido 5','Sonido 6','Sonido 7']
+};
+for(const [lang, values] of Object.entries(SOUND_COPY)){
+  SOUND_KEYS.forEach((key, index) => { STATIC_TEXT[lang][key] = values[index]; });
+}
+const DOT_SETTING_KEYS = ['Dot on installed apps', 'In Accounts, a green dot marks an app that is on this PC but switched off, so you know it can be switched on.'];
+const DOT_SETTING_COPY = {
+  'pt-BR':['Ponto em apps instalados','Em Contas, um ponto verde marca um app que está neste PC mas desligado, para você saber que pode ativá-lo.'],
+  ru:['Точка у установленных приложений','В разделе «Аккаунты» зелёная точка отмечает приложение, которое есть на этом ПК, но выключено, чтобы было видно, что его можно включить.'],
+  zh:['已安装应用的圆点','在“账号”中，绿色圆点标记此电脑上已有但处于关闭状态的应用，提示可以开启。'],
+  'zh-Hant':['已安裝應用程式的圓點','在「帳號」中，綠色圓點標示此電腦上已有但處於關閉狀態的應用程式，提示可以開啟。'],
+  ja:['インストール済みアプリのドット','「アカウント」で、この PC にあるのにオフになっているアプリを緑のドットで示し、オンにできることを知らせます。'],
+  ko:['설치된 앱 점 표시','계정에서 이 PC에 있지만 꺼져 있는 앱을 초록 점으로 표시해 켤 수 있음을 알려 줘요.'],
+  uk:['Крапка біля встановлених застосунків','В «Акаунтах» зелена крапка позначає застосунок, який є на цьому ПК, але вимкнений, щоб було видно, що його можна ввімкнути.'],
+  es:['Punto en apps instaladas','En Cuentas, un punto verde marca una app que está en este PC pero desactivada, para que sepas que puedes activarla.']
+};
+for(const [lang, values] of Object.entries(DOT_SETTING_COPY)){
+  DOT_SETTING_KEYS.forEach((key, index) => { STATIC_TEXT[lang][key] = values[index]; });
+}
+for(const [lang, value] of Object.entries(AVAILABLE_COPY)) STATIC_TEXT[lang]['Found on this PC: switch it on to give it a ring'] = value;
 for(const [lang, values] of Object.entries(AA_COPY)){
   AA_KEYS.forEach((key, index) => { STATIC_TEXT[lang][key] = values[index]; });
 }
@@ -1542,14 +1620,46 @@ const foldFullScreen = remote('get_fold_for_full_screen', 'set_fold_for_full_scr
 document.getElementById('sw-fullscreen').addEventListener('click', () => foldFullScreen.toggle());
 const resetAlert = remote('get_reset_notifications', 'set_reset_notifications', 'Reset notifications', () => drawSwitch(document.getElementById('sw-reset-alert'), resetAlert));
 document.getElementById('sw-reset-alert').addEventListener('click', () => resetAlert.toggle());
-const resetSound = remote('get_reset_notification_sound', 'set_reset_notification_sound', 'Notification sound', () => drawSwitch(document.getElementById('sw-reset-sound'), resetSound));
+const resetSound = remote('get_reset_notification_sound', 'set_reset_notification_sound', 'Notification sound', () => { drawSwitch(document.getElementById('sw-reset-sound'), resetSound); renderResetSound(); });
+/* Which sound, and how loud: shown under Notification sound only while it is on, and the volume only
+   for Codenotch's own sounds (the Windows beep follows the system's volume). Each change plays it. */
+let resetPick = { sound:'windows', volume:80 };
+function renderResetSound(){
+  const on = !!resetSound.value, custom = resetPick.sound !== 'windows';
+  document.getElementById('row-reset-pick').hidden = !on;
+  document.getElementById('row-reset-volume').hidden = !(on && custom);
+  document.getElementById('reset-sound').value = resetPick.sound;
+  const range = document.getElementById('range-reset-volume');
+  if(document.activeElement !== range) range.value = resetPick.volume;
+  document.getElementById('val-reset-volume').textContent = range.value + '%';
+  paintFill(range);
+}
+function readResetPick(v){ if(v && typeof v.sound === 'string') resetPick = { sound:v.sound, volume:Number(v.volume) || 80 }; renderResetSound(); }
+function refreshResetPick(){ return call('get_reset_sound', undefined, null).then(readResetPick); }
+document.getElementById('reset-sound').addEventListener('change', e => {
+  invoke('set_reset_sound', { sound:e.target.value }).then(v => { readResetPick(v); toast(); })
+    .catch(err => { strip('set_reset_sound failed: ' + errText(err)); refreshResetPick(); });
+});
+document.getElementById('range-reset-volume').addEventListener('input', e => {
+  document.getElementById('val-reset-volume').textContent = e.target.value + '%';
+  paintFill(e.target);
+});
+// Saved, and heard, when the thumb is let go rather than on every step of the drag
+document.getElementById('range-reset-volume').addEventListener('change', e => {
+  invoke('set_reset_sound_volume', { volume:Number(e.target.value) }).then(v => { readResetPick(v); toast(); })
+    .catch(err => { strip('set_reset_sound_volume failed: ' + errText(err)); refreshResetPick(); });
+});
 document.getElementById('sw-reset-sound').addEventListener('click', () => resetSound.toggle());
+const installedDot = remote('get_installed_dot', 'set_installed_dot', 'Dot on installed apps', () => { drawSwitch(document.getElementById('sw-installed-dot'), installedDot); renderAccounts(); });
+document.getElementById('sw-installed-dot').addEventListener('click', () => installedDot.toggle());
 document.getElementById('btn-reset-preview').addEventListener('click', async e => {
   const button = e.currentTarget;
+  if(button.disabled) return;
   button.disabled = true;
   try { await invoke('preview_reset_alert'); }
   catch(err) { strip('Preview card failed: ' + errText(err)); }
-  finally { button.disabled = false; }
+  // The card stays up about six seconds; the button rests a moment so it cannot be hammered
+  finally { setTimeout(() => { button.disabled = false; }, 1500); }
 });
 try { window.__TAURI__.event.listen('reset_alert_preview_error', e => strip('Preview card failed: ' + errText(e.payload))); } catch(e) { /* invoke failure uses the strip */ }
 const adaptivePill = remote('get_adaptive_pill', 'set_adaptive_pill', 'Adaptive pill', () => drawSwitch(document.getElementById('sw-adaptive'), adaptivePill));
@@ -1567,7 +1677,7 @@ document.getElementById('sw-weekly-dashed').addEventListener('click', () => week
    switch every provider back on, the opposite of what the click asked for. */
 let notchSlots = [];
 const AG_LIMITS = [['automatic', 'Automatic'], ['5h', '5-Hour Limit'], ['weekly', 'Weekly Limit']];
-const AG_MODELS = [['gemini', 'Gemini Models'], ['3p', 'Claude, GPT and Argon models']];
+const AG_MODELS = [['gemini', 'Gemini Models'], ['3p', 'Claude, GPT and Carbon models']];
 let agPrefs = { limit:'automatic', model:'gemini' };
 const DEEPSEEK_DISPLAYS = [['remaining', 'Remaining balance & tokens'], ['spent', 'Spent, remaining & tokens'], ['compact', 'Compact (USD only)']];
 let deepseekDisplay = 'remaining';
@@ -1656,12 +1766,42 @@ function claudeBlock(a, isOn, locked){
     + '<div class="acct-line"><span class="acct-name">' + glyphHtml({ id:'claude', label:a.name }) + '<span>' + esc(a.name) + '</span></span>'
     + '<span class="acct-end">'
     + (signIn ? '<button class="btn" data-claude-sign-in="' + esc(a.id) + '"' + (claudeAuth.busy ? ' disabled' : '') + '>' + esc(ui('Sign in', 'Sign in')) + '</button>' : '')
+    + (a.id !== 'default' && !claudeSigningIn(a) ? claudeRemoveHtml(a) : '')
     + '<button class="switch' + (isOn ? ' on' : '') + (locked ? ' locked' : '') + '" role="switch" aria-checked="' + isOn + '"'
-    + ' data-claude="' + esc(a.id) + '" aria-label="' + esc(a.name) + '"></button></span></div>';
+    + ' data-claude=""' + esc(a.id) + '" aria-label="' + esc(a.name) + '"></button></span></div>';
   const detail = claudeDetail(a, isOn);
   if(detail) h += '<div class="acct-detail">' + esc(detail) + '</div>';
   if(a.id === 'default') h += hooksHtml();
   return h + '</div>';
+}
+// Removing deletes the account's folder, so it takes a second click on the same button
+const REMOVE_CLAUDE_WHY = 'Removes this account from Codenotch and deletes its Claude Code folder, sign-in included.';
+let claudeConfirm = null, claudeConfirmTimer = 0;
+function claudeRemoveHtml(a){
+  const asking = claudeConfirm === a.id;
+  return '<button class="btn' + (asking ? ' danger' : '') + '" data-claude-remove="' + esc(a.id) + '" title="' + esc(ui(REMOVE_CLAUDE_WHY, REMOVE_CLAUDE_WHY)) + '"'
+    + (claudeAuth.busy ? ' disabled' : '') + '>' + esc(asking ? ui('Delete?', 'Delete?') : ui('Remove', 'Remove')) + '</button>';
+}
+function removeClaude(id){
+  const a = claudeAccounts.find(x => x.id === id);
+  if(!a) return;
+  clearTimeout(claudeConfirmTimer);
+  if(claudeConfirm !== id){
+    claudeConfirm = id;
+    claudeConfirmTimer = setTimeout(() => { claudeConfirm = null; renderAccounts(); }, 4000);
+    renderAccounts();
+    return;
+  }
+  claudeConfirm = null;
+  const claudeOn = notchOn().some(sl => sl.provider === 'claude');
+  // The last account switched on going away takes Claude off the notch, as switching it off does
+  if(claudeOn && a.enabled && !claudeAccounts.some(x => x.id !== id && x.enabled)){
+    if(notchOn().length <= 1){ toast(ui('At least one provider stays on the notch', 'At least one provider stays on the notch')); renderAccounts(); return; }
+    toggleNotch('claude');
+  }
+  invoke('remove_claude_account', { id })
+    .then(() => { toast(); return refreshClaude(); })
+    .catch(e => { strip('remove_claude_account failed: ' + errText(e)); refreshClaude(); });
 }
 function addClaudeBlock(){
   return '<div class="acct"><div class="acct-line"><span class="acct-name"><span class="glyph letter">+</span><span>' + esc(ui(ADD_CLAUDE, ADD_CLAUDE)) + '</span></span>'
@@ -1722,34 +1862,219 @@ function toggleClaude(id){
   }
 }
 
+let agAccounts = [];
+let agAuth = {};
+let agWatch = 0, agWatchUntil = 0, agAdding = null;
+const ADD_AG = 'Add an Antigravity account';
+const ADD_AG_WHY = 'Each account signs in with Antigravity CLI and gets its own ring. Switching one off stops reading it and keeps its sign-in.';
+function agSigningIn(a){ return !!agAuth.busy && agAuth.profile_id === a.id; }
+function agNeedsSignIn(a){ return !a.connected || a.status === 'needsAuth'; }
+function agCountdown(now){
+  const left = Math.ceil(((agAuth.deadline || 0) - now) / 1000);
+  return left > 0 ? Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0') : '';
+}
+function agDetail(a, isOn, now = Date.now()){
+  if(!isOn) return a.address || '';
+  if(agSigningIn(a)) return [ui(SIGNING_IN, SIGNING_IN), agCountdown(now)].filter(Boolean).join(' · ');
+  if(agNeedsSignIn(a)) return statusText({ status:'needsAuth' });
+  return [a.address || '', statusText({ status:a.status })].filter(Boolean).join(' · ');
+}
+function agBlock(a, isOn, locked){
+  const signIn = isOn && agNeedsSignIn(a) && !agSigningIn(a);
+  const canRemove = a.id !== 'default' && !agSigningIn(a);
+  let h = '<div class="acct' + (isOn ? '' : ' off') + '">'
+    + '<div class="acct-line"><span class="acct-name">' + glyphHtml({ id:'gemini', label:a.name }) + '<span>' + esc(a.name) + '</span></span>'
+    + '<span class="acct-end">'
+    + (signIn ? '<button class="btn" data-ag-sign-in="' + esc(a.id) + '"' + (agAuth.busy ? ' disabled' : '') + '>' + esc(ui('Sign in', 'Sign in')) + '</button>' : '')
+    + (canRemove ? '<button class="btn" data-ag-remove="' + esc(a.id) + '"' + (agAuth.busy ? ' disabled' : '') + '>' + esc(ui('Remove', 'Remove')) + '</button>' : '')
+    + '<button class="switch' + (isOn ? ' on' : '') + (locked ? ' locked' : '') + '" role="switch" aria-checked="' + isOn + '"'
+    + ' data-ag-acct="' + esc(a.id) + '" aria-label="' + esc(a.name) + '"></button></span></div>';
+  const detail = agDetail(a, isOn);
+  if(detail) h += '<div class="acct-detail">' + esc(detail) + '</div>';
+  if(a.id === 'default' && isOn){
+    h += '<div class="acct-sub"><span>' + esc(ui('Notch reads', 'Notch reads')) + '</span>' + agSelect('limit', AG_LIMITS, agPrefs.limit) + '</div>'
+      + '<div class="acct-sub"><span>' + esc(ui('Model data', 'Model data')) + '</span>' + agSelect('model', AG_MODELS, agPrefs.model) + '</div>';
+  }
+  return h + '</div>';
+}
+function addAgBlock(){
+  return '<div class="acct"><div class="acct-line"><span class="acct-name"><span class="glyph letter">+</span><span>' + esc(ui(ADD_AG, ADD_AG)) + '</span></span>'
+    + '<span class="acct-end"><button class="btn" data-ag-add' + (agAuth.busy ? ' disabled' : '') + '>' + esc(ui('Add…', 'Add…')) + '</button></span></div>'
+    + '<div class="acct-detail">' + esc(ui(ADD_AG_WHY, ADD_AG_WHY)) + '</div></div>';
+}
+function refreshAntigravity(){
+  return Promise.all([call('get_antigravity_accounts', undefined, null), call('get_antigravity_auth', undefined, null)]).then(([accounts, auth]) => {
+    if(Array.isArray(accounts)) agAccounts = accounts.filter(a => a && typeof a.id === 'string');
+    const wasBusy = !!agAuth.busy;
+    agAuth = auth && typeof auth === 'object' ? auth : {};
+    if(wasBusy && !agAuth.busy){
+      if(agAdding && !agAccounts.some(a => a.id === agAdding)) strip(ui(NOT_ADDED, NOT_ADDED));
+      else if(/^Sign-in cancelled/.test(agAuth.message || '')) strip(agAuth.message);
+      agAdding = null;
+    }
+    renderAccounts();
+  });
+}
+function watchAntigravity(){
+  clearTimeout(agWatch);
+  return refreshAntigravity().then(() => {
+    if(agAuth.busy) agWatchUntil = Date.now() + 10000;
+    if(agAuth.busy || Date.now() < agWatchUntil) agWatch = setTimeout(watchAntigravity, 1000);
+  });
+}
+function agSignIn(id){
+  return invoke('connect_antigravity_account', { id })
+    .then(() => watchAntigravity())
+    .catch(e => { strip(errText(e)); refreshAntigravity(); });
+}
+function addAntigravity(){
+  invoke('add_antigravity_account')
+    .then(id => { agAdding = id; return watchAntigravity(); })
+    .catch(e => { strip(errText(e)); refreshAntigravity(); });
+}
+function removeAntigravity(id){
+  invoke('remove_antigravity_account', { id })
+    .then(() => { toast(); return refreshAntigravity(); })
+    .catch(e => { strip('remove_antigravity_account failed: ' + errText(e)); refreshAntigravity(); });
+}
+function setAgEnabled(id, enabled){
+  return invoke('set_antigravity_account_enabled', { id, enabled })
+    .then(() => { toast(); return refreshAntigravity(); })
+    .catch(e => { strip('set_antigravity_account_enabled failed: ' + errText(e)); refreshAntigravity(); });
+}
+function toggleAntigravity(id){
+  const a = agAccounts.find(x => x.id === id);
+  if(!a) return;
+  const agOn = notchOn().some(sl => sl.provider === 'gemini');
+  if(agOn && a.enabled){
+    if(!agAccounts.some(x => x.id !== id && x.enabled)){
+      if(notchOn().length <= 1){ toast(ui('At least one provider stays on the notch', 'At least one provider stays on the notch')); return; }
+      toggleNotch('gemini');
+    }
+    setAgEnabled(id, false);
+  } else {
+    (a.enabled ? Promise.resolve() : setAgEnabled(id, true)).then(() => { if(!agOn) toggleNotch('gemini'); });
+  }
+}
+
 function renderAccounts(){
   const list = providerList();
   const onIds = notchOn().map(sl => sl.provider);
   const claudeOn = onIds.indexOf('claude') >= 0;
+  const agOn = onIds.indexOf('gemini') >= 0;
   const rows = [];
   for(const p of list){
     if(p.id === 'claude' && claudeAccounts.length){
       for(const a of claudeAccounts){
         const isOn = claudeOn && a.enabled;
-        rows.push({ on:isOn, claude:true, html:locked => claudeBlock(a, isOn, locked) });
+        rows.push({ key:'claude:' + a.id, on:isOn, avail:!!a.connected, claude:true, html:locked => claudeBlock(a, isOn, locked) });
+      }
+    } else if(p.id === 'gemini' && agAccounts.length){
+      for(const a of agAccounts){
+        const isOn = agOn && a.enabled;
+        rows.push({ key:'ag:' + a.id, on:isOn, avail:!!a.connected, ag:true, html:locked => agBlock(a, isOn, locked) });
       }
     } else {
       const isOn = onIds.indexOf(p.id) >= 0;
-      rows.push({ on:isOn, html:locked => accountBlock(p, isOn, locked) });
+      rows.push({ key:'p:' + p.id, on:isOn, avail:!!p.status && p.status !== 'absent', html:locked => accountBlock(p, isOn, locked) });
     }
   }
   const connected = rows.filter(r => r.on), off = rows.filter(r => !r.on);
-  // The add row follows the Claude accounts, in whichever group the last of them is listed
   if(claudeAccounts.length){
     const group = connected.some(r => r.claude) ? connected : off;
-    group.splice(group.map(r => !!r.claude).lastIndexOf(true) + 1, 0, { html:addClaudeBlock });
+    group.splice(group.map(r => !!r.claude).lastIndexOf(true) + 1, 0, { key:'add:claude', claude:true, html:addClaudeBlock });
   }
+  if(agAccounts.length){
+    const group = connected.some(r => r.ag) ? connected : off;
+    group.splice(group.map(r => !!r.ag).lastIndexOf(true) + 1, 0, { key:'add:ag', ag:true, html:addAgBlock });
+  }
+  nestFamilies(connected);
+  nestFamilies(off);
   const locked = connected.filter(r => r.on).length === 1;
-  document.getElementById('acc-on').innerHTML = connected.map(r => r.html(!!r.on && locked)).join('')
-    + '<div class="item cap">' + esc(ui(ONE_STAYS, ONE_STAYS)) + '</div>';
+  const before = measureAccounts();
+  document.getElementById('acc-on').innerHTML = connected.map(r => keyed(nested(r, r.html(!!r.on && locked)), r.key)).join('')
+    + '<div class="item cap" data-key="cap:on">' + esc(ui(ONE_STAYS, ONE_STAYS)) + '</div>';
   document.getElementById('acc-off-wrap').hidden = !off.length;
-  document.getElementById('acc-off').innerHTML = off.map(r => r.html(false)).join('')
-    + '<div class="item cap">' + esc(ui(NO_RING, NO_RING)) + '</div>';
+  document.getElementById('acc-off').innerHTML = off.map(r => keyed(nested(r, r.avail && installedDot.value ? available(r.html(false)) : r.html(false)), r.key)).join('')
+    + '<div class="item cap" data-key="cap:off">' + esc(ui(NO_RING, NO_RING)) + '</div>';
+  animateAccounts(before);
+}
+
+/* ---- Accounts: rows glide to their new place ------------------------------
+   Every render rebuilds the rows, so a switched-off service would jump straight into
+   "Not connected". Each row carries a key; its old place is measured before the rebuild and
+   the new row starts there and slides home (FLIP), while the two group boxes ease to their
+   new heights. Everything under the Connected box is already carried by that box's height
+   animation, so the slide subtracts it to stay exact. */
+const ACC_MOVE = { duration:360, easing:'cubic-bezier(.2,.8,.2,1)' };
+function accPane(){ return document.getElementById('pane-accounts'); }
+// Rows of one family (Claude's accounts and its Add…, Antigravity's likewise) that follow one
+// another hang off the first: one block, joined by a branch line, so Add… reads as Claude's
+function family(r){ return r.claude ? 'claude' : r.ag ? 'ag' : ''; }
+function nestFamilies(rows){
+  rows.forEach((r, i) => {
+    const f = family(r);
+    r.nest = !!f && i > 0 && family(rows[i - 1]) === f;
+    r.last = r.nest && (i === rows.length - 1 || family(rows[i + 1]) !== f);
+  });
+}
+function nested(r, html){
+  return r.nest ? html.replace(/^(<div[^>]*?)class="acct/, '$1class="acct nested' + (r.last ? ' last' : '')) : html;
+}
+// A switched-off row for something this PC has: marked so the green dot shows it can be switched on
+const AVAILABLE = 'Found on this PC: switch it on to give it a ring';
+function available(html){
+  return html.replace(/^<div class="acct/, '<div title="' + esc(ui(AVAILABLE, AVAILABLE)) + '" class="acct avail');
+}
+function keyed(html, key){
+  return key ? html.replace(/^<div /, '<div data-key="' + esc(key) + '" ') : html;
+}
+function accountsMotionOff(){
+  return accPane().hidden || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
+function measureAccounts(){
+  if(accountsMotionOff()) return null;
+  const rows = new Map();
+  for(const el of accPane().querySelectorAll('[data-key]')){
+    const r = el.getBoundingClientRect();
+    if(r.height) rows.set(el.dataset.key, { top:r.top, on:!!el.closest('#acc-on') });
+  }
+  const height = id => { const g = document.getElementById(id); return g.offsetParent ? g.getBoundingClientRect().height : 0; };
+  return { rows, on:height('acc-on'), off:height('acc-off') };
+}
+function animateAccounts(before){
+  if(!before || !before.rows.size || accountsMotionOff()) return;
+  const groups = ['acc-on', 'acc-off'].map(id => document.getElementById(id));
+  for(const el of [...groups, ...accPane().querySelectorAll('[data-key]')]){
+    for(const a of el.getAnimations()) a.cancel();
+  }
+  const onH = groups[0].getBoundingClientRect().height;
+  const offH = groups[1].offsetParent ? groups[1].getBoundingClientRect().height : 0;
+  // How far the layout below the Connected box will move by itself as that box resizes
+  const carried = before.on - onH;
+  if(Math.abs(carried) > .5) groups[0].animate([{ height:before.on + 'px' }, { height:onH + 'px' }], ACC_MOVE);
+  if(before.off && offH && Math.abs(before.off - offH) > .5){
+    groups[1].animate([{ height:before.off + 'px' }, { height:offH + 'px' }], ACC_MOVE);
+  }
+  for(const el of accPane().querySelectorAll('[data-key]')){
+    const now = el.getBoundingClientRect();
+    if(!now.height) continue;
+    const was = before.rows.get(el.dataset.key);
+    if(!was){
+      el.animate([{ opacity:0 }, { opacity:1 }], ACC_MOVE);
+      continue;
+    }
+    const below = !!el.closest('#acc-off-wrap');
+    const dy = was.top - now.top - (below ? carried : 0);
+    if(Math.abs(dy) < .5) continue;
+    const crossed = was.on !== !!el.closest('#acc-on');
+    if(crossed){
+      // The row that changed group travels above the others, so it reads as moving down (or up)
+      el.classList.add('acc-moving');
+    }
+    const anim = el.animate([{ transform:'translateY(' + dy + 'px)', opacity:crossed ? .55 : 1 }, { transform:'none', opacity:1 }], ACC_MOVE);
+    if(crossed) anim.finished.then(() => el.classList.remove('acc-moving'), () => {});
+  }
 }
 function saveNotch(next){
   const ids = providerList().map(p => p.id);
@@ -1781,10 +2106,20 @@ accountsPane.addEventListener('click', e => {
   if(np){ toggleNotch(np.dataset.np); return; }
   const account = e.target.closest('[data-claude]');
   if(account){ toggleClaude(account.dataset.claude); return; }
+  const claudeRem = e.target.closest('[data-claude-remove]');
+  if(claudeRem){ removeClaude(claudeRem.dataset.claudeRemove); return; }
   const signIn = e.target.closest('[data-claude-sign-in]');
   if(signIn){ signIn.disabled = true; claudeSignIn(signIn.dataset.claudeSignIn); return; }
   const add = e.target.closest('[data-claude-add]');
   if(add){ add.disabled = true; addClaude(); return; }
+  const agAcct = e.target.closest('[data-ag-acct]');
+  if(agAcct){ toggleAntigravity(agAcct.dataset.agAcct); return; }
+  const agSign = e.target.closest('[data-ag-sign-in]');
+  if(agSign){ agSign.disabled = true; agSignIn(agSign.dataset.agSignIn); return; }
+  const agRem = e.target.closest('[data-ag-remove]');
+  if(agRem){ agRem.disabled = true; removeAntigravity(agRem.dataset.agRemove); return; }
+  const agAdd = e.target.closest('[data-ag-add]');
+  if(agAdd){ agAdd.disabled = true; addAntigravity(); return; }
   if(e.target.closest('[data-remote="hooks"]')) hooks.toggle();
 });
 accountsPane.addEventListener('change', e => {
@@ -2358,6 +2693,7 @@ function renderAll(){
   drawSwitch(document.getElementById('sw-fullscreen'), foldFullScreen);
   drawSwitch(document.getElementById('sw-reset-alert'), resetAlert);
   drawSwitch(document.getElementById('sw-reset-sound'), resetSound);
+  drawSwitch(document.getElementById('sw-installed-dot'), installedDot);
   drawSwitch(document.getElementById('sw-adaptive'), adaptivePill);
   drawSwitch(document.getElementById('sw-weekly-dashed'), weeklyDashed);
   if(updState) renderUpdate(updState);
@@ -2370,6 +2706,7 @@ function boot(){
     loadLook(),
     refreshOptions(),
     refreshClaude(),
+    refreshAntigravity(),
     call('get_notch_slots', undefined, []).then(v => {
       notchSlots = Array.isArray(v) ? v.filter(x => x && typeof x.provider === 'string').map(x => ({ provider:x.provider })) : [];
       renderAccounts();
@@ -2403,6 +2740,8 @@ function boot(){
     foldFullScreen.refresh(),
     resetAlert.refresh(),
     resetSound.refresh(),
+    refreshResetPick(),
+    installedDot.refresh(),
     adaptivePill.refresh(),
     weeklyDashed.refresh(),
     showRemaining.refresh(),
@@ -2410,6 +2749,7 @@ function boot(){
   ];
   try { window.__TAURI__.event.listen('glyphs', e => { if(e.payload){ glyphs = e.payload; renderAccounts(); } }); } catch(e) { /* the letters stay */ }
   try { window.__TAURI__.event.listen('claude_accounts_changed', () => refreshClaude()); } catch(e) { /* read again on focus */ }
+  try { window.__TAURI__.event.listen('antigravity_accounts_changed', () => refreshAntigravity()); } catch(e) { /* read again on focus */ }
   try { window.__TAURI__.event.listen('mistral', () => refreshOptions()); } catch(e) { /* read again on focus */ }
   try { window.__TAURI__.event.listen('workbuddy', () => refreshOptions()); } catch(e) { /* read again on focus */ }
   // The window stays hidden until this first state is drawn (settings_window.rs), so it opens already
@@ -2425,6 +2765,7 @@ window.addEventListener('focus', () => {
   loadLook();
   refreshOptions();
   refreshClaude();
+  refreshAntigravity();
   // A screen can be plugged in, and the notch carried to another edge, while this window sits behind
   call('get_notch_edge', undefined, null).then(v => { if(typeof v === 'string') notchEdge = v; renderEdge(); });
   refreshScreens();
