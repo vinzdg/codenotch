@@ -176,41 +176,57 @@ struct AntigravityUsageCLI: Sendable {
         let response: String?
     }
 
-    /// Parses JSON output from `agy -p /usage --output-format json`.
-    /// Prefers structured `command.data.groups`, falling back to the TSV `response` text.
-    static func parse(_ data: Data, now: Date = Date()) throws -> [LimitWindow] {
+    /// Parses output from `agy -p /usage --output-format json` (or plain text).
+    /// Prefers structured `command.data.groups`, falling back to TSV or
+    /// space-aligned table lines in `response` (or raw text when non-JSON).
+    static func parse(_ data: Data,
+                      now: Date = Date(),
+                      localTimeZone: TimeZone = .current) throws -> [LimitWindow] {
         let envelope = try? JSONDecoder().decode(CLIEnvelope.self, from: data)
         if let status = envelope?.status?.uppercased(), !status.isEmpty, status != "SUCCESS" {
             throw UsageProviderError.apiError("agy /usage status: \(status)")
         }
 
-        let structured = AntigravityQuotaParser.parse(data, now: now)
+        let structured = AntigravityQuotaParser.parse(data, now: now, localTimeZone: localTimeZone)
         if !structured.isEmpty {
             return structured
         }
 
         if let text = envelope?.response {
-            let tsv = parseTSV(text)
+            let tsv = parseTSV(text, localTimeZone: localTimeZone)
             if !tsv.isEmpty {
                 return tsv
+            }
+        }
+
+        if envelope == nil, let rawText = String(data: data, encoding: .utf8) {
+            let table = parseTSV(rawText, localTimeZone: localTimeZone)
+            if !table.isEmpty {
+                return table
             }
         }
 
         throw UsageProviderError.badResponse(status: 0)
     }
 
-    /// Fallback parser for `response` TSV lines:
+    /// Fallback parser for `response` TSV or space-aligned table lines:
     /// `Gemini Models\tWeekly Limit Remaining\t16%\t2026-12-12T21:51:37Z`
-    static func parseTSV(_ text: String) -> [LimitWindow] {
+    /// `Gemini Models          Weekly Limit Remaining     82%       2026-12-13 19:43 CST`
+    /// `Claude and GPT models  Five Hour Limit Remaining  disabled`
+    static func parseTSV(_ text: String, localTimeZone: TimeZone = .current) -> [LimitWindow] {
         var windows: [LimitWindow] = []
         for rawLine in text.split(whereSeparator: \.isNewline) {
-            let cols = rawLine.split(separator: "\t", omittingEmptySubsequences: false)
-                .map { String($0).trimmingCharacters(in: .whitespaces) }
+            let cols = splitColumns(String(rawLine))
             guard cols.count >= 3 else { continue }
 
             let groupName = cols[0]
             let rawLabel = cols[1]
-            let pctString = cols[2].replacingOccurrences(of: "%", with: "")
+            let statusColumn = cols[2]
+            if statusColumn.caseInsensitiveCompare("disabled") == .orderedSame {
+                continue
+            }
+
+            let pctString = statusColumn.replacingOccurrences(of: "%", with: "")
             guard let remainingPct = Double(pctString), (0...100).contains(remainingPct) else {
                 continue
             }
@@ -232,7 +248,9 @@ struct AntigravityUsageCLI: Sendable {
             let label = isWeekly ? L10n.t("Weekly Limit") : L10n.t("5-hour Limit")
 
             let resetDate: Date?
-            if cols.count >= 4, let parsed = AntigravityCredentials.parse(cols[3]), parsed.timeIntervalSince1970 > 0 {
+            if cols.count >= 4,
+               let parsed = AntigravityCredentials.parseTimestamp(cols[3], localTimeZone: localTimeZone),
+               parsed.timeIntervalSince1970 > 0 {
                 resetDate = parsed
             } else {
                 resetDate = nil
@@ -251,5 +269,31 @@ struct AntigravityUsageCLI: Sendable {
             let order = ["gemini-5h": 0, "gemini-weekly": 1, "3p-5h": 2, "3p-weekly": 3]
             return (order[lhs.id] ?? 99) < (order[rhs.id] ?? 99)
         }
+    }
+
+    private static func splitColumns(_ line: String) -> [String] {
+        let tabbed = line.split(separator: "\t", omittingEmptySubsequences: false)
+            .map { String($0).trimmingCharacters(in: .whitespaces) }
+        if tabbed.count >= 3 {
+            return tabbed
+        }
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty,
+              let regex = try? NSRegularExpression(pattern: "\\s{2,}") else {
+            return tabbed
+        }
+        let nsRange = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+        let matches = regex.matches(in: trimmed, range: nsRange)
+        guard !matches.isEmpty else { return tabbed }
+
+        var cols: [String] = []
+        var cursor = trimmed.startIndex
+        for match in matches {
+            guard let range = Range(match.range, in: trimmed) else { continue }
+            cols.append(String(trimmed[cursor..<range.lowerBound]).trimmingCharacters(in: .whitespaces))
+            cursor = range.upperBound
+        }
+        cols.append(String(trimmed[cursor...]).trimmingCharacters(in: .whitespaces))
+        return cols
     }
 }

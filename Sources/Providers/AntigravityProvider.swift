@@ -59,6 +59,7 @@ actor AntigravityProvider: UsageProvider {
     /// nothing a test can arrange, and the ordering this fixes is exactly what
     /// would otherwise go uncovered.
     private let localQuotaOverride: (@Sendable () async -> [LimitWindow]?)?
+    private let completionCredentialsOverride: (@Sendable () -> AntigravityCredentials?)?
 
     init(profile: AntigravityProfile = .default(),
          session: URLSession = .shared,
@@ -67,7 +68,8 @@ actor AntigravityProvider: UsageProvider {
          liveCLIRefreshInterval: TimeInterval = 2 * 60,
          minManualRefreshInterval: TimeInterval = 30,
          now: @escaping @Sendable () -> Date = { Date() },
-         localQuota: (@Sendable () async -> [LimitWindow]?)? = nil) {
+         localQuota: (@Sendable () async -> [LimitWindow]?)? = nil,
+         completionCredentials: (@Sendable () -> AntigravityCredentials?)? = nil) {
         self.profile = profile
         self.id = profile.id
         self.displayName = profile.displayName
@@ -78,6 +80,7 @@ actor AntigravityProvider: UsageProvider {
         self.minManualRefreshInterval = minManualRefreshInterval
         self.now = now
         self.localQuotaOverride = localQuota
+        self.completionCredentialsOverride = completionCredentials
         self.localSession = URLSession(configuration: .ephemeral,
                                        delegate: LocalhostTrust(),
                                        delegateQueue: nil)
@@ -611,16 +614,26 @@ actor AntigravityProvider: UsageProvider {
     ///
     /// Returns nil when there is nothing to add or the direct answer cannot be
     /// had, so the caller keeps what it already has.
-    private func completedWindows(_ bridged: [LimitWindow]) async -> [LimitWindow]? {
+    func completedWindows(_ bridged: [LimitWindow]) async -> [LimitWindow]? {
         let preferred = Preferences.storedAntigravityHeadlineModel().rawValue
         guard !bridged.contains(where: { $0.id.hasPrefix(preferred) }) else { return nil }
         // An account that has no such group answers the same way every poll,
         // and each try is a keychain read and a round trip to Google. So a try
         // that could not help waits half an hour before the next.
-        let now = Date()
-        guard now >= completionPausedUntil else { return nil }
-        completionPausedUntil = now.addingTimeInterval(Self.completionPause)
-        guard let credentials = try? AntigravityCredentials.load(for: profile) else { return nil }
+        let currentNow = now()
+        guard currentNow >= completionPausedUntil else { return nil }
+        completionPausedUntil = currentNow.addingTimeInterval(Self.completionPause)
+        let loaded = completionCredentialsOverride != nil
+            ? completionCredentialsOverride?()
+            : (try? AntigravityCredentials.load(for: profile))
+        guard var credentials = loaded else { return nil }
+        if (credentials.isExpired || credentials.accessToken.isEmpty), credentials.refreshToken != nil {
+            if let refreshed = try? await AntigravityCredentials.refresh(credentials: credentials, session: session) {
+                credentials = refreshed
+                AntigravityCredentials.updateHeld(refreshed, for: profile)
+            }
+        }
+        guard !credentials.isExpired, !credentials.accessToken.isEmpty else { return nil }
         guard let direct = try? await quota(token: credentials.accessToken,
                                             project: credentials.projectId),
               !direct.isEmpty else { return nil }

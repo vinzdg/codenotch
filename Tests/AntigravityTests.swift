@@ -48,6 +48,61 @@ final class AntigravityCredentialsTests: XCTestCase {
         XCTAssertNotNil(AntigravityCredentials.parse("2026-08-31T21:53:49+07:00"))
     }
 
+    /// `agy 1.5.25` prints local wall-clock timestamps like `2026-12-13 19:43 CST`.
+    /// Foundation's `DateFormatter` maps `CST` to `America/Chicago` (UTC-6),
+    /// which is 14 hours off for `Asia/Shanghai` (UTC+8) unless resolved against
+    /// the local timezone first.
+    func testItParsesLocalWallClockCSTInAsiaShanghaiWithout14HourOffsetError() throws {
+        let shanghai = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        let date = try XCTUnwrap(
+            AntigravityCredentials.parseTimestamp("2026-12-13 19:43 CST", localTimeZone: shanghai)
+        )
+        let expected = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-13T11:43:00Z"))
+        XCTAssertEqual(date.timeIntervalSince1970, expected.timeIntervalSince1970, accuracy: 0.5)
+    }
+
+    func testItParsesLocalWallClockCSTInAmericaChicagoAsUTCMinus6() throws {
+        let chicago = try XCTUnwrap(TimeZone(identifier: "America/Chicago"))
+        let date = try XCTUnwrap(
+            AntigravityCredentials.parseTimestamp("2026-12-13 19:43 CST", localTimeZone: chicago)
+        )
+        let expected = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-14T01:43:00Z"))
+        XCTAssertEqual(date.timeIntervalSince1970, expected.timeIntervalSince1970, accuracy: 0.5)
+    }
+
+    func testItParsesLocalWallClockWithSecondsOffsetsAndRejectsInvalidValues() throws {
+        let shanghai = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        let utcDate = try XCTUnwrap(
+            AntigravityCredentials.parseTimestamp("2026-12-13 19:43:15 UTC", localTimeZone: shanghai)
+        )
+        XCTAssertEqual(
+            utcDate.timeIntervalSince1970,
+            try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-13T19:43:15Z")).timeIntervalSince1970,
+            accuracy: 0.5
+        )
+
+        let offsetDate = try XCTUnwrap(
+            AntigravityCredentials.parseTimestamp("2026-12-13 19:43 GMT+8", localTimeZone: TimeZone(secondsFromGMT: 0)!)
+        )
+        XCTAssertEqual(
+            offsetDate.timeIntervalSince1970,
+            try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-13T11:43:00Z")).timeIntervalSince1970,
+            accuracy: 0.5
+        )
+
+        let bareLocal = try XCTUnwrap(
+            AntigravityCredentials.parseTimestamp("2026-12-13 19:43", localTimeZone: shanghai)
+        )
+        XCTAssertEqual(
+            bareLocal.timeIntervalSince1970,
+            try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-13T11:43:00Z")).timeIntervalSince1970,
+            accuracy: 0.5
+        )
+
+        XCTAssertNil(AntigravityCredentials.parseTimestamp("2026-02-30 19:43 CST", localTimeZone: shanghai))
+        XCTAssertNil(AntigravityCredentials.parseTimestamp("2026-12-13 19:43 NOTATZ", localTimeZone: shanghai))
+    }
+
     func testAnExpiredTokenIsRecognised() throws {
         let old = payload.replacingOccurrences(of: "2126-", with: "2020-")
         let creds = try XCTUnwrap(AntigravityCredentials.decode(stored(old)))
@@ -2893,6 +2948,102 @@ final class AntigravityUsageCLITests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(windows[1].usedFraction), 0.84, accuracy: 1e-6)
         XCTAssertEqual(try XCTUnwrap(windows[2].usedFraction), 0.0, accuracy: 1e-6)
         XCTAssertNil(windows[2].resetsAt)
+    }
+
+    func testOfficialCLIParsesPlainTextTableWithDisabledLaneAndCSTTimestamps() throws {
+        let shanghai = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        let plainText = """
+        Quota:
+        Gemini Models          Weekly Limit Remaining     82%       2026-12-13 19:43 CST
+        Gemini Models          Five Hour Limit Remaining  81%       2026-12-08 04:20 CST
+        Claude and GPT models  Weekly Limit Remaining     0%        2026-12-08 16:36 CST
+        Claude and GPT models  Five Hour Limit Remaining  disabled
+        """
+
+        let windows = try AntigravityUsageCLI.parse(Data(plainText.utf8), localTimeZone: shanghai)
+        XCTAssertEqual(windows.map(\.id), ["gemini-5h", "gemini-weekly", "3p-weekly"])
+
+        XCTAssertEqual(try XCTUnwrap(windows[0].usedFraction), 0.19, accuracy: 1e-6)
+        XCTAssertEqual(
+            try XCTUnwrap(windows[0].resetsAt).timeIntervalSince1970,
+            try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-07T20:20:00Z")).timeIntervalSince1970,
+            accuracy: 0.5
+        )
+
+        XCTAssertEqual(try XCTUnwrap(windows[1].usedFraction), 0.18, accuracy: 1e-6)
+        XCTAssertEqual(
+            try XCTUnwrap(windows[1].resetsAt).timeIntervalSince1970,
+            try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-13T11:43:00Z")).timeIntervalSince1970,
+            accuracy: 0.5
+        )
+
+        XCTAssertEqual(try XCTUnwrap(windows[2].usedFraction), 1.0, accuracy: 1e-6)
+        XCTAssertEqual(
+            try XCTUnwrap(windows[2].resetsAt).timeIntervalSince1970,
+            try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-08T08:36:00Z")).timeIntervalSince1970,
+            accuracy: 0.5
+        )
+    }
+
+    func testOfficialCLIStructuredJSONSkipsDisabledLaneAndParsesLocalCSTReset() throws {
+        let shanghai = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        let payload = Data("""
+        {
+          "status": "SUCCESS",
+          "command": {
+            "name": "usage",
+            "data": {
+              "groups": [
+                {
+                  "name": "Gemini Models",
+                  "buckets": [
+                    {
+                      "id": "gemini-weekly",
+                      "name": "Weekly Limit Remaining",
+                      "window": "weekly",
+                      "remaining_fraction": 0.82,
+                      "reset_time": "2026-12-13 19:43 CST"
+                    },
+                    {
+                      "id": "gemini-5h",
+                      "name": "Five Hour Limit Remaining",
+                      "window": "5h",
+                      "remaining_fraction": 0.81,
+                      "reset_time": "2026-12-08 04:20 CST"
+                    }
+                  ]
+                },
+                {
+                  "name": "Claude and GPT models",
+                  "buckets": [
+                    {
+                      "id": "3p-weekly",
+                      "name": "Weekly Limit Remaining",
+                      "window": "weekly",
+                      "remaining_fraction": 0,
+                      "reset_time": "2026-12-08 16:36 CST"
+                    },
+                    {
+                      "id": "3p-5h",
+                      "name": "Five Hour Limit Remaining",
+                      "window": "5h",
+                      "disabled": true
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+        """.utf8)
+
+        let windows = try AntigravityUsageCLI.parse(payload, localTimeZone: shanghai)
+        XCTAssertEqual(windows.map(\.id), ["gemini-5h", "gemini-weekly", "3p-weekly"])
+        XCTAssertEqual(
+            try XCTUnwrap(windows[1].resetsAt).timeIntervalSince1970,
+            try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-13T11:43:00Z")).timeIntervalSince1970,
+            accuracy: 0.5
+        )
     }
 
     func testOfficialCLIRejectsErrorStatus() {
