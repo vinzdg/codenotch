@@ -26,6 +26,17 @@ enum AntigravityBridge {
         /// The IDE's language server and `agy --hub` refuse without the one they
         /// were started with, so it is sent wherever there is one to send.
         let csrfToken: String?
+        /// Human-readable source label for the process that owns this endpoint
+        /// (`"Antigravity"`, `"Antigravity IDE"`, `"Antigravity CLI"`, or
+        /// `"Antigravity ACP"`), so standalone desktop sessions are not
+        /// mislabeled as `"Antigravity IDE"` (#625).
+        let sourceName: String?
+
+        init(ports: [Int], csrfToken: String?, sourceName: String? = nil) {
+            self.ports = ports
+            self.csrfToken = csrfToken
+            self.sourceName = sourceName
+        }
     }
 
     /// Antigravity is built on Codeium's stack, and the header still says so.
@@ -55,7 +66,10 @@ enum AntigravityBridge {
             $0.contains("language_server") && $0.contains("--csrf_token") && !isCLI($0) && !isWindsurf($0)
         }),
            let token = value(of: "--csrf_token", in: String(line)),
-           let endpoint = endpoint(for: line, token: token, ports: listeningPorts) {
+           let endpoint = endpoint(for: line,
+                                   token: token,
+                                   sourceName: isStandaloneApp(line) ? "Antigravity" : "Antigravity IDE",
+                                   ports: listeningPorts) {
             return endpoint
         }
 
@@ -74,7 +88,10 @@ enum AntigravityBridge {
         for line in lines where isCLI(line) {
             let token = value(of: "--csrf_token", in: String(line))
             if isHub(line), token == nil { continue }
-            if let endpoint = endpoint(for: line, token: token, ports: listeningPorts) {
+            if let endpoint = endpoint(for: line,
+                                       token: token,
+                                       sourceName: "Antigravity CLI",
+                                       ports: listeningPorts) {
                 return endpoint
             }
         }
@@ -86,7 +103,10 @@ enum AntigravityBridge {
         var ports: [Int] = []
         var seen: Set<Int> = []
         for line in lines where isACP(line) {
-            guard let endpoint = endpoint(for: line, token: nil, ports: listeningPorts) else {
+            guard let endpoint = endpoint(for: line,
+                                          token: nil,
+                                          sourceName: "Antigravity ACP",
+                                          ports: listeningPorts) else {
                 continue
             }
             for port in endpoint.ports where seen.insert(port).inserted {
@@ -94,7 +114,7 @@ enum AntigravityBridge {
             }
         }
         if !ports.isEmpty {
-            return Endpoint(ports: ports, csrfToken: nil)
+            return Endpoint(ports: ports, csrfToken: nil, sourceName: "Antigravity ACP")
         }
         return nil
     }
@@ -158,6 +178,47 @@ enum AntigravityBridge {
         )
     }
 
+    /// Whether a process line belongs to the standalone Antigravity desktop app
+    /// (`--subclient_type hub` or `Antigravity.app` rather than `Antigravity IDE.app`).
+    static func isStandaloneApp(_ line: Substring) -> Bool {
+        guard !isCLI(line), !isWindsurf(line), !line.contains("Antigravity IDE.app") else {
+            return false
+        }
+        if value(of: "--subclient_type", in: String(line)) == "hub" {
+            return true
+        }
+        return line.contains("Antigravity.app")
+    }
+
+    static var defaultApplicationsDirectories: [URL] {
+        [
+            URL(fileURLWithPath: "/Applications"),
+            URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Applications"),
+        ]
+    }
+
+    /// Whether `Antigravity IDE.app` is installed in the standard Applications folders.
+    static func isIDEInstalled(
+        applications: [URL] = defaultApplicationsDirectories,
+        fileManager: FileManager = .default
+    ) -> Bool {
+        applications.contains { dir in
+            fileManager.fileExists(atPath: dir.appendingPathComponent("Antigravity IDE.app").path)
+        }
+    }
+
+    /// Source label for the installed desktop app: `"Antigravity IDE"` only when
+    /// `Antigravity IDE.app` is installed; otherwise `"Antigravity"` so standalone
+    /// desktop app users are not mislabeled as `"Antigravity IDE"` (#625).
+    static func installedDesktopSourceName(
+        applications: [URL] = defaultApplicationsDirectories,
+        fileManager: FileManager = .default
+    ) -> String {
+        isIDEInstalled(applications: applications, fileManager: fileManager)
+            ? "Antigravity IDE"
+            : "Antigravity"
+    }
+
     /// Windsurf's (Codeium's) own `language_server`, which carries a
     /// `--csrf_token` too but answers for another product entirely (#598).
     static func isWindsurf(_ line: Substring) -> Bool {
@@ -187,7 +248,10 @@ enum AntigravityBridge {
     }
 
     private static func endpoint(
-        for line: Substring, token: String?, ports listeningPorts: ((Int) -> [Int])?
+        for line: Substring,
+        token: String?,
+        sourceName: String? = nil,
+        ports listeningPorts: ((Int) -> [Int])?
     ) -> Endpoint? {
         guard let pid = Int(line.trimmingCharacters(in: .whitespaces)
             .split(separator: " ").first ?? "")
@@ -195,7 +259,7 @@ enum AntigravityBridge {
 
         let ports = listeningPorts?(pid) ?? self.listeningPorts(ofPID: pid)
         guard !ports.isEmpty else { return nil }
-        return Endpoint(ports: ports, csrfToken: token)
+        return Endpoint(ports: ports, csrfToken: token, sourceName: sourceName)
     }
 
     /// Reads `--flag value` or `--flag=value`; `agy --hub` gets its flags in
@@ -255,8 +319,22 @@ enum AntigravityBridge {
 
     private static func quota(port: Int, token: String?,
                               session: URLSession) async throws -> [LimitWindow] {
+        do {
+            return try await quota(scheme: "https", port: port, token: token, session: session)
+        } catch {
+            // Standalone Antigravity 2.36.0's loopback listener can serve plain
+            // HTTP and reject TLS with NSURLErrorSecureConnectionFailed (-1200 /
+            // -9836, "tlsv1 alert protocol version"). Retry over HTTP on
+            // loopback only when the TLS handshake itself fails (#625).
+            guard isTLSHandshakeError(error) else { throw error }
+            return try await quota(scheme: "http", port: port, token: token, session: session)
+        }
+    }
+
+    private static func quota(scheme: String, port: Int, token: String?,
+                              session: URLSession) async throws -> [LimitWindow] {
         var request = URLRequest(
-            url: URL(string: "https://127.0.0.1:\(port)\(service)")!
+            url: URL(string: "\(scheme)://127.0.0.1:\(port)\(service)")!
         )
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -280,6 +358,24 @@ enum AntigravityBridge {
             )
         }
         return windows(in: data)
+    }
+
+    /// Whether an error came from a TLS/SSL handshake failure (such as
+    /// `NSURLErrorSecureConnectionFailed` / `-1200` with `_kCFStreamErrorCodeKey = -9836`),
+    /// indicating a loopback port that serves plain HTTP rather than HTTPS.
+    static func isTLSHandshakeError(_ error: Error) -> Bool {
+        if let urlError = error as? URLError, urlError.code == .secureConnectionFailed {
+            return true
+        }
+        let nsError = error as NSError
+        if (nsError.domain == NSURLErrorDomain || nsError.domain == "kCFErrorDomainCFNetwork"),
+           nsError.code == NSURLErrorSecureConnectionFailed {
+            return true
+        }
+        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? Error {
+            return isTLSHandshakeError(underlying)
+        }
+        return false
     }
 
     /// Turns the quota summary into limit windows.
@@ -356,7 +452,10 @@ enum AntigravityBridge {
             // The port is left at 0 so the server picks one and `lsof` finds
             // it afterwards, exactly as for the IDE's own. Probing for a free
             // port here would race whatever claimed it before the bind.
-            self.endpoint = Endpoint(ports: [], csrfToken: token)
+            let sourceName = binary.path.contains("Antigravity IDE.app")
+                ? "Antigravity IDE"
+                : "Antigravity"
+            self.endpoint = Endpoint(ports: [], csrfToken: token, sourceName: sourceName)
             return endpoint
         }
 
@@ -364,7 +463,7 @@ enum AntigravityBridge {
         func resolvePorts(_ ports: [Int]) {
             lock.lock(); defer { lock.unlock() }
             guard let token = endpoint?.csrfToken, !ports.isEmpty else { return }
-            endpoint = Endpoint(ports: ports, csrfToken: token)
+            endpoint = Endpoint(ports: ports, csrfToken: token, sourceName: endpoint?.sourceName)
         }
 
         func stop() {
@@ -451,17 +550,15 @@ enum AntigravityBridge {
     /// installed, which is the honest answer: there is nothing to start.
     static func serverBinaryURL(
         fileManager: FileManager = .default,
-        applications: [URL] = [
-            URL(fileURLWithPath: "/Applications"),
-            URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Applications"),
-        ]
+        applications: [URL] = defaultApplicationsDirectories
     ) -> URL? {
         for applications in applications {
             guard let entries = try? fileManager.contentsOfDirectory(
                 at: applications, includingPropertiesForKeys: nil)
             else { continue }
             for app in entries where app.pathExtension == "app" {
-                if app.deletingPathExtension().lastPathComponent.lowercased() == "antigravity" {
+                let name = app.deletingPathExtension().lastPathComponent.lowercased()
+                if name == "antigravity" || name == "antigravity ide" {
                     let binary = app
                         .appendingPathComponent("Contents/Resources/bin/language_server")
                     if fileManager.isExecutableFile(atPath: binary.path) { return binary }

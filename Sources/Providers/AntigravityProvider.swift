@@ -118,10 +118,13 @@ actor AntigravityProvider: UsageProvider {
         // session at all, and "Active" would be a claim nothing backs.
         let cliAnswered = cli != nil && UserDefaults.standard.bool(forKey: Self.cliAnsweredKey)
         if profile.slug == nil && (cliAnswered || UserDefaults.standard.bool(forKey: "AntigravityEverBridged")) {
+            let source = cliAnswered
+                ? "Antigravity CLI"
+                : Self.resolvedBridgeSourceName()
             return ProviderAccount(
                 label: L10n.t("Local Session"),
                 plan: L10n.t("Active"),
-                source: cliAnswered ? "Antigravity CLI" : "Antigravity IDE",
+                source: source,
                 manageURL: cliAnswered ? URL(string: "https://antigravity.google") : nil
             )
         }
@@ -299,6 +302,7 @@ actor AntigravityProvider: UsageProvider {
                 if let windows = try? await AntigravityBridge.quota(from: bridge, session: localSession), !windows.isEmpty {
                     everBridged = true
                     UserDefaults.standard.set(true, forKey: "AntigravityEverBridged")
+                    UserDefaults.standard.set(bridge.sourceName ?? "Antigravity CLI", forKey: Self.bridgeSourceKey)
                     return officialSnapshot(windows)
                 }
             }
@@ -458,7 +462,12 @@ actor AntigravityProvider: UsageProvider {
             tried.append(bridge)
             do {
                 let windows = try await AntigravityBridge.quota(from: bridge, session: localSession)
-                if !windows.isEmpty { return windows }
+                if !windows.isEmpty {
+                    if let sourceName = bridge.sourceName {
+                        UserDefaults.standard.set(sourceName, forKey: Self.bridgeSourceKey)
+                    }
+                    return windows
+                }
             } catch {
                 Log.usage.debug("Antigravity cached bridge endpoint gone: \(String(describing: error), privacy: .public)")
                 self.bridge = nil
@@ -472,6 +481,9 @@ actor AntigravityProvider: UsageProvider {
                 let windows = try await AntigravityBridge.quota(from: discovered, session: localSession)
                 if !windows.isEmpty {
                     self.bridge = discovered
+                    if let sourceName = discovered.sourceName {
+                        UserDefaults.standard.set(sourceName, forKey: Self.bridgeSourceKey)
+                    }
                     return windows
                 }
             } catch {
@@ -492,6 +504,9 @@ actor AntigravityProvider: UsageProvider {
                 let windows = try await AntigravityBridge.quota(from: owned, session: localSession)
                 if !windows.isEmpty {
                     self.bridge = owned
+                    if let sourceName = owned.sourceName {
+                        UserDefaults.standard.set(sourceName, forKey: Self.bridgeSourceKey)
+                    }
                     return windows
                 }
             } catch {
@@ -533,6 +548,27 @@ actor AntigravityProvider: UsageProvider {
 
     /// Set once `agy /usage` has returned a reading on this Mac — see `account()`.
     static let cliAnsweredKey = "AntigravityCLIAnswered"
+    /// Last bridge source label (`"Antigravity"`, `"Antigravity IDE"`, `"Antigravity CLI"`,
+    /// or `"Antigravity ACP"`) recorded by a successful local bridge read.
+    static let bridgeSourceKey = "AntigravityBridgeSource"
+
+    /// Resolves the local-session source label without spawning a subprocess.
+    /// Avoids mislabeling standalone Antigravity desktop app sessions as
+    /// `"Antigravity IDE"` when `Antigravity IDE.app` is not installed (#625).
+    nonisolated static func resolvedBridgeSourceName(
+        defaults: UserDefaults = .standard,
+        applications: [URL] = AntigravityBridge.defaultApplicationsDirectories,
+        fileManager: FileManager = .default
+    ) -> String {
+        if let stored = defaults.string(forKey: bridgeSourceKey), !stored.isEmpty {
+            if stored == "Antigravity IDE"
+                && !AntigravityBridge.isIDEInstalled(applications: applications, fileManager: fileManager) {
+                return "Antigravity"
+            }
+            return stored
+        }
+        return AntigravityBridge.installedDesktopSourceName(applications: applications, fileManager: fileManager)
+    }
 
     private func fetchFromOfficialCLI(freshness: UsageFreshness) async -> [LimitWindow]? {
         guard let cli else { return nil }

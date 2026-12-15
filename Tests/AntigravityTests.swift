@@ -1116,6 +1116,180 @@ final class AntigravityBridgeTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: fake.path)
         XCTAssertNil(AntigravityBridge.serverBinaryURL(applications: [root]))
     }
+
+    /// Standalone Antigravity 2.36.0's loopback port can serve plain HTTP and
+    /// reject TLS with NSURLErrorSecureConnectionFailed (-1200 / -9836).
+    /// Retrying over HTTP on loopback recovers the quota with the same CSRF header (#625).
+    func testLoopbackQuotaFallsBackToHTTPOnTLSHandshakeError() async throws {
+        LoopbackBridgeStub.reset()
+        LoopbackBridgeStub.handler = { request in
+            if request.url?.scheme == "https" {
+                throw NSError(
+                    domain: NSURLErrorDomain,
+                    code: NSURLErrorSecureConnectionFailed,
+                    userInfo: ["_kCFStreamErrorCodeKey": -9836]
+                )
+            }
+            XCTAssertEqual(request.url?.scheme, "http")
+            XCTAssertEqual(request.value(forHTTPHeaderField: AntigravityBridge.csrfHeader), "tok-625")
+            let body = """
+            {"response":{"groups":[{"displayName":"Gemini Models","buckets":[
+              {"bucketId":"gemini-5h","displayName":"Five Hour Limit Remaining","remainingFraction":0.75,"resetTime":"2026-12-16T12:00:00Z"}
+            ]}]}}
+            """
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (response, Data(body.utf8))
+        }
+
+        let endpoint = AntigravityBridge.Endpoint(ports: [64577], csrfToken: "tok-625", sourceName: "Antigravity")
+        let windows = try await AntigravityBridge.quota(from: endpoint, session: LoopbackBridgeStub.session())
+        XCTAssertEqual(windows.count, 1)
+        XCTAssertEqual(windows[0].id, "gemini-5h")
+        XCTAssertEqual(try XCTUnwrap(windows[0].usedFraction), 0.25, accuracy: 1e-6)
+        XCTAssertEqual(LoopbackBridgeStub.requestedSchemes, ["https", "http"])
+    }
+
+    /// Non-TLS errors (such as connection refused) must not trigger an extra HTTP attempt.
+    func testLoopbackQuotaDoesNotFallBackToHTTPOnNonTLSError() async {
+        LoopbackBridgeStub.reset()
+        LoopbackBridgeStub.handler = { _ in
+            throw URLError(.cannotConnectToHost)
+        }
+
+        let endpoint = AntigravityBridge.Endpoint(ports: [64577], csrfToken: nil)
+        do {
+            _ = try await AntigravityBridge.quota(from: endpoint, session: LoopbackBridgeStub.session())
+            XCTFail("Expected cannotConnectToHost error")
+        } catch {
+            XCTAssertEqual((error as? URLError)?.code, .cannotConnectToHost)
+        }
+        XCTAssertEqual(LoopbackBridgeStub.requestedSchemes, ["https"])
+    }
+
+    func testTLSHandshakeErrorDetection() {
+        XCTAssertTrue(AntigravityBridge.isTLSHandshakeError(URLError(.secureConnectionFailed)))
+        let cfNested = NSError(
+            domain: "kCFErrorDomainCFNetwork",
+            code: NSURLErrorSecureConnectionFailed,
+            userInfo: ["_kCFStreamErrorCodeKey": -9836]
+        )
+        let wrapped = NSError(
+            domain: "CustomDomain",
+            code: 1,
+            userInfo: [NSUnderlyingErrorKey: cfNested]
+        )
+        XCTAssertTrue(AntigravityBridge.isTLSHandshakeError(wrapped))
+        XCTAssertFalse(AntigravityBridge.isTLSHandshakeError(URLError(.cannotConnectToHost)))
+    }
+
+    /// Standalone Antigravity desktop app (`--subclient_type hub` / `Antigravity.app`)
+    /// must be labeled `"Antigravity"` rather than `"Antigravity IDE"` (#625).
+    func testStandaloneDesktopAppSourceLabelIsNotIDE() throws {
+        let standaloneLine: Substring = "91826 /Applications/Antigravity.app/Contents/Resources/bin/language_server --standalone --override_ide_name antigravity --subclient_type hub --override_ide_version 2.36.0 --csrf_token tok"
+        XCTAssertTrue(AntigravityBridge.isStandaloneApp(standaloneLine))
+        let standaloneEndpoint = try XCTUnwrap(
+            AntigravityBridge.discover(processTable: String(standaloneLine), listeningPorts: { _ in [64577] })
+        )
+        XCTAssertEqual(standaloneEndpoint.sourceName, "Antigravity")
+
+        let ideLine: Substring = "91827 /Applications/Antigravity IDE.app/Contents/Resources/bin/language_server --csrf_token tok"
+        XCTAssertFalse(AntigravityBridge.isStandaloneApp(ideLine))
+        let ideEndpoint = try XCTUnwrap(
+            AntigravityBridge.discover(processTable: String(ideLine), listeningPorts: { _ in [64578] })
+        )
+        XCTAssertEqual(ideEndpoint.sourceName, "Antigravity IDE")
+
+        let owned = AntigravityBridge.Owned()
+        defer { owned.stop() }
+        _ = owned.endpointOrStart(
+            binary: URL(fileURLWithPath: "/Applications/Antigravity.app/Contents/Resources/bin/language_server"),
+            start: { _ in true }
+        )
+        owned.resolvePorts([64577])
+        XCTAssertEqual(owned.current?.sourceName, "Antigravity")
+    }
+
+    func testResolvedBridgeSourceNameDoesNotClaimIDEWhenIDEIsNotInstalled() throws {
+        let suiteName = "AntigravitySourceLabelTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let root = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("apps-source-\(UUID().uuidString)")
+        let standaloneApp = root.appendingPathComponent("Antigravity.app")
+        try FileManager.default.createDirectory(at: standaloneApp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        // No Antigravity IDE.app installed: neither empty defaults nor stale "Antigravity IDE" claims IDE.
+        XCTAssertEqual(
+            AntigravityProvider.resolvedBridgeSourceName(defaults: defaults, applications: [root]),
+            "Antigravity"
+        )
+        defaults.set("Antigravity IDE", forKey: AntigravityProvider.bridgeSourceKey)
+        XCTAssertEqual(
+            AntigravityProvider.resolvedBridgeSourceName(defaults: defaults, applications: [root]),
+            "Antigravity"
+        )
+
+        // When Antigravity IDE.app IS installed, IDE is allowed unless standalone was explicitly recorded.
+        let ideApp = root.appendingPathComponent("Antigravity IDE.app")
+        try FileManager.default.createDirectory(at: ideApp, withIntermediateDirectories: true)
+        XCTAssertEqual(
+            AntigravityProvider.resolvedBridgeSourceName(defaults: defaults, applications: [root]),
+            "Antigravity IDE"
+        )
+        defaults.set("Antigravity", forKey: AntigravityProvider.bridgeSourceKey)
+        XCTAssertEqual(
+            AntigravityProvider.resolvedBridgeSourceName(defaults: defaults, applications: [root]),
+            "Antigravity"
+        )
+    }
+}
+
+private final class LoopbackBridgeStub: URLProtocol {
+    private static let lock = NSLock()
+    nonisolated(unsafe) static var handler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
+    nonisolated(unsafe) static var requestedSchemes: [String] = []
+
+    static func reset() {
+        lock.lock()
+        handler = nil
+        requestedSchemes = []
+        lock.unlock()
+    }
+
+    static func session() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [LoopbackBridgeStub.self]
+        return URLSession(configuration: config)
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        Self.lock.lock()
+        if let scheme = request.url?.scheme {
+            Self.requestedSchemes.append(scheme)
+        }
+        let handler = Self.handler
+        Self.lock.unlock()
+
+        guard let handler else {
+            client?.urlProtocol(self, didFailWithError: URLError(.unknown))
+            return
+        }
+        do {
+            let (response, data) = try handler(request)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
 }
 
 /// Every keychain read risks interrupting someone, and the answer changes about
@@ -2910,6 +3084,23 @@ final class AntigravityUsageCLITests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
 
         let binary = brewBin.appendingPathComponent("agy")
+        try "#!/bin/sh\n".write(to: binary, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
+
+        let located = AntigravityUsageCLI.locate(home: home, root: root, environment: [:])
+        XCTAssertEqual(located?.binary.path, binary.path)
+    }
+
+    func testOfficialCLILocateFindsBundledStandaloneAppBinary() throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("agy-locate-app-\(UUID().uuidString)")
+        let home = root.appendingPathComponent("home")
+        let appBin = root.appendingPathComponent("Applications/Antigravity.app/Contents/Resources/bin")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: appBin, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let binary = appBin.appendingPathComponent("agy")
         try "#!/bin/sh\n".write(to: binary, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
 

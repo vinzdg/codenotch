@@ -27,14 +27,16 @@ struct AntigravityUsageCLI: Sendable {
 
     private static let userSearchPaths = [
         ".local/bin/agy",
-        ".gemini/bin/agy"
+        ".gemini/bin/agy",
+        "Applications/Antigravity.app/Contents/Resources/bin/agy"
     ]
 
     private static let systemSearchPaths = [
         "opt/homebrew/bin/agy",
         "usr/local/bin/agy",
         "opt/homebrew/bin/antigravity",
-        "usr/local/bin/antigravity"
+        "usr/local/bin/antigravity",
+        "Applications/Antigravity.app/Contents/Resources/bin/agy"
     ]
 
     /// Persistent working directory so `agy` never runs in an arbitrary folder.
