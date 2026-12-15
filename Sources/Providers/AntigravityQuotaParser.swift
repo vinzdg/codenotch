@@ -113,7 +113,7 @@ enum AntigravityQuotaParser {
         let isWeekly: Bool
     }
 
-    static func parse(_ data: Data, now: Date) -> [LimitWindow] {
+    static func parse(_ data: Data, now: Date, localTimeZone: TimeZone = .current) -> [LimitWindow] {
         guard let response = try? JSONDecoder().decode(Response.self, from: data) else { return [] }
         let groups = response.command?.data?.groups
             ?? response.response?.groups
@@ -121,15 +121,15 @@ enum AntigravityQuotaParser {
             ?? response.groups
             ?? response.quotaGroups
             ?? []
-        if !groups.isEmpty { return self.groupedWindows(groups) }
+        if !groups.isEmpty { return self.groupedWindows(groups, localTimeZone: localTimeZone) }
         guard let buckets = response.buckets, !buckets.isEmpty else { return [] }
         if buckets.contains(where: { $0.limit != nil }) {
-            return self.legacyWindows(buckets)
+            return self.legacyWindows(buckets, localTimeZone: localTimeZone)
         }
-        return self.modelWindows(buckets, now: now)
+        return self.modelWindows(buckets, now: now, localTimeZone: localTimeZone)
     }
 
-    private static func groupedWindows(_ groups: [Group]) -> [LimitWindow] {
+    private static func groupedWindows(_ groups: [Group], localTimeZone: TimeZone) -> [LimitWindow] {
         let sortedGroups = groups.enumerated().sorted { lhs, rhs in
             let lhsRank = self.groupRank(lhs.element.resolvedName)
             let rhsRank = self.groupRank(rhs.element.resolvedName)
@@ -137,18 +137,19 @@ enum AntigravityQuotaParser {
         }
         var windows: [LimitWindow] = []
         for indexedGroup in sortedGroups {
-            windows.append(contentsOf: self.bucketWindows(in: indexedGroup.element))
+            windows.append(contentsOf: self.bucketWindows(in: indexedGroup.element, localTimeZone: localTimeZone))
         }
         return windows
     }
 
-    private static func parseResetDate(_ raw: String?) -> Date? {
-        guard let date = raw.flatMap(AntigravityCredentials.parse),
+    private static func parseResetDate(_ raw: String?, localTimeZone: TimeZone) -> Date? {
+        guard let raw,
+              let date = AntigravityCredentials.parseTimestamp(raw, localTimeZone: localTimeZone),
               date.timeIntervalSince1970 > 0 else { return nil }
         return date
     }
 
-    private static func bucketWindows(in group: Group) -> [LimitWindow] {
+    private static func bucketWindows(in group: Group, localTimeZone: TimeZone) -> [LimitWindow] {
         let sortedBuckets = (group.buckets ?? []).enumerated().sorted { lhs, rhs in
             let lhsRank = self.cadence(lhs.element)
             let rhsRank = self.cadence(rhs.element)
@@ -159,7 +160,7 @@ enum AntigravityQuotaParser {
             guard bucket.disabled != true else { return nil }
             let groupName = group.resolvedName
             let rawID = self.id(for: bucket, group: groupName)
-            let reset = self.parseResetDate(bucket.resolvedResetTime)
+            let reset = self.parseResetDate(bucket.resolvedResetTime, localTimeZone: localTimeZone)
             if let remaining = bucket.fraction, (0...1).contains(remaining) {
                 return LimitWindow(
                     id: rawID,
@@ -182,8 +183,9 @@ enum AntigravityQuotaParser {
         }
     }
 
-    private static func legacyWindows(_ buckets: [Bucket]) -> [LimitWindow] {
+    private static func legacyWindows(_ buckets: [Bucket], localTimeZone: TimeZone) -> [LimitWindow] {
         buckets.compactMap { bucket in
+            guard bucket.disabled != true else { return nil }
             guard let limit = bucket.limit, limit > 0,
                   let used = bucket.used, used >= 0, used <= limit * 1.5
             else { return nil }
@@ -192,22 +194,23 @@ enum AntigravityQuotaParser {
                 id: rawID,
                 label: self.label(for: bucket, fallback: rawID),
                 usedFraction: used / limit,
-                resetsAt: self.parseResetDate(bucket.resolvedResetTime),
+                resetsAt: self.parseResetDate(bucket.resolvedResetTime, localTimeZone: localTimeZone),
                 duration: self.duration(for: bucket))
         }
     }
 
-    private static func modelWindows(_ buckets: [Bucket], now: Date) -> [LimitWindow] {
+    private static func modelWindows(_ buckets: [Bucket], now: Date, localTimeZone: TimeZone) -> [LimitWindow] {
         var geminiHourly: [Candidate] = []
         var geminiWeekly: [Candidate] = []
         var thirdPartyHourly: [Candidate] = []
         var thirdPartyWeekly: [Candidate] = []
 
         for bucket in buckets {
+            guard bucket.disabled != true else { continue }
             guard let remaining = bucket.fraction, (0...1).contains(remaining) else { continue }
             let model = self.normalized(self.id(for: bucket, group: nil))
             guard !model.isEmpty, !model.starts(with: "chat_") else { continue }
-            let resetDate = self.parseResetDate(bucket.resolvedResetTime)
+            let resetDate = self.parseResetDate(bucket.resolvedResetTime, localTimeZone: localTimeZone)
             let resetIsWeekly: Bool
             if let resetDate {
                 resetIsWeekly = resetDate.timeIntervalSince(now) > 24 * 3600
