@@ -72,7 +72,6 @@ final class FullScreenAutoFoldTests: XCTestCase {
         try skipIfPointerOnNotch(controller)
 
         controller.model.isExpanded = true
-        controller.model.isPinned = false
         controller.model.isAlwaysOn = true
         controller.isFullScreenActive = { true }
 
@@ -90,8 +89,7 @@ final class FullScreenAutoFoldTests: XCTestCase {
         controller.show()
         defer { controller.stop() }
 
-        controller.model.isExpanded = true
-        controller.model.isPinned = true
+        controller.apply(keepOpen: .always, sessionActive: false)
         controller.isFullScreenActive = { true }
 
         NSWorkspace.shared.notificationCenter.post(

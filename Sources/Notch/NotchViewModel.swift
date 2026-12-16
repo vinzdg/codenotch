@@ -102,15 +102,11 @@ final class NotchViewModel: ObservableObject {
 
     /// Whether the notch is open or folded away to its pill.
     @Published var isExpanded = false
-    /// Clicked open, so it stays open until clicked shut again. A gesture,
-    /// not a setting: it lasts as long as this session of looking at it.
+    /// “Always keep open” overrides auto-hide only in hover mode with
+    /// “Keep open when active” enabled. Both choices survive a mode change.
     @Published var isPinned = false
 
-    /// The standing choice from Settings — "Always show".
-    ///
-    /// Separate from `isPinned` because the two are not the same claim, and
-    /// sharing one flag is what let a click on the bar undo a setting. Clicking
-    /// toggles a pin; only Settings moves this.
+    /// “Always show” still honours auto-hide, so it needs its own flag.
     @Published var isAlwaysOn = false
 
     /// Providers with a fetch in flight, driven by the store.

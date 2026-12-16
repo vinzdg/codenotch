@@ -1437,6 +1437,19 @@ struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Toggle(L10n.t("Always keep open"), isOn: $preferences.alwaysKeepOpen)
+                        Text(L10n.t("The notch stays open between sessions and over full-screen apps."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.leading, 20)
+                    .disabled(!preferences.keepOpenWhileSessionActive)
+                    .animation(NotchMotion.respectingReduceMotion(NotchMotion.unfold, reduceMotion)) { content in
+                        content.opacity(preferences.keepOpenWhileSessionActive ? 1 : 0.4)
+                    }
                 }
 
                 Picker(L10n.t("Auto-hide"), selection: $preferences.autoHideMode) {

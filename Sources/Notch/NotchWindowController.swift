@@ -25,6 +25,8 @@ final class NotchWindowController {
 
     /// Hooked up by the app delegate; drives the menu's "Refresh now".
     var onRefresh: (() -> Void)?
+    var onToggleWhenActive: (() -> Void)?
+    var onToggleAlways: (() -> Void)?
     /// The notch has just opened, or a ring has just been pointed at — so the
     /// numbers on it are about to be read. Distinct from `onRefresh`, which is
     /// **Refresh now** and always fetches; this one may decide it has fetched
@@ -97,7 +99,7 @@ final class NotchWindowController {
     private var peekWork: DispatchWorkItem?
     /// The session a peek is currently offering, and how long the offer lasts.
     ///
-    /// A click on the open notch normally pins it or refetches a ring; while
+    /// A click on a ring normally refetches its reading. While
     /// this is set and unexpired it jumps to the session instead. The expiry is
     /// what keeps the two apart — without it, the *next* click on the notch,
     /// minutes later and about something else, would still be raising a
@@ -114,12 +116,22 @@ final class NotchWindowController {
     private var peekUntil: Date?
     /// The standing visibility choice, so a peek never overrides Hidden.
     private var visibility: NotchVisibility = .onHover
-    /// Set by the fleet: "Keep open while a session is active" is on and some
-    /// session is busy or waiting. Kept apart from `isPinned` so a session
-    /// ending never undoes a "Keep open" made by hand.
+    private var keepOpen: NotchKeepOpen = .off
+    /// Set by the fleet when a session is busy or waiting.
     private var sessionActive = false
-    /// Only "Show on hover" honours it; the other two modes already decide.
-    private var holdsForSession: Bool { sessionActive && visibility == .onHover }
+    /// Only "Show on hover" honours it. The other two modes already decide.
+    private var wantsSessionHold: Bool {
+        visibility == .onHover && keepOpen == .whenActive && sessionActive
+            && (autoHideMode != .onOverlap || panel != nil)
+    }
+    /// Resolve auto-hide on settings, session and space changes so pointer
+    /// events never have to ask WindowServer about a session hold.
+    private var holdsForSession = false
+
+    private var holdMotion: Animation? {
+        NotchMotion.respectingReduceMotion(NotchMotion.unfold, NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    }
+
     /// Whether we have pushed the pointing hand onto the cursor stack.
     private var shownCursor: NSCursor?
     /// Where the pointer let go of the notch by its dots, while it has not
@@ -228,7 +240,9 @@ final class NotchWindowController {
     /// When a full-screen app or overlapping window is active on the current space, auto-folds the notch.
     /// When returning to a non-overlapping desktop space with `isAlwaysOn`, restores the unfolded state.
     func handleActiveSpaceOrAppChange() {
-        if shouldFoldForActiveAppOrWindow && !model.isPinned {
+        let shouldFold = !model.isPinned && shouldFoldForActiveAppOrWindow
+        holdsForSession = wantsSessionHold && !shouldFold
+        if shouldFold {
             if let panel {
                 let local = localCursor(in: panel.frame)
                 let overTooltip = model.hoveredIndex
@@ -239,11 +253,8 @@ final class NotchWindowController {
                 }
             }
             foldForFullScreen()
-        } else if (model.isAlwaysOn || model.isPinned || holdsForSession) && !model.isExpanded {
-            withAnimation(NotchMotion.unfold) {
-                model.isExpanded = true
-            }
-            updateInteractiveRects()
+        } else if model.isAlwaysOn || model.isPinned || holdsForSession {
+            openForHold()
         }
     }
 
@@ -273,6 +284,22 @@ final class NotchWindowController {
         guard !model.isExpanded, model.reservedCutoutScale != nil else { return }
         model.reservedCutoutScale = nil
         if panel != nil { relocate() }
+    }
+
+    /// A completed fold leaves the handles tucked away. Opening from
+    /// Settings must bring them back even if the pointer never arrives.
+    private func cancelHoverFold() {
+        foldWork?.cancel()
+        foldWork = nil
+        if model.handlesTuckedAway { model.handlesTuckedAway = false }
+    }
+
+    private func openForHold() {
+        guard !model.isExpanded || foldWork != nil || model.handlesTuckedAway else { return }
+        cancelHoverFold()
+        guard !model.isExpanded else { return }
+        withAnimation(holdMotion) { model.isExpanded = true }
+        updateInteractiveRects()
     }
 
     /// Immediately folds the notch and clears pending hover timers when a full-screen app takes focus.
@@ -577,6 +604,12 @@ final class NotchWindowController {
             let panel = NotchPanel(contentRect: frame)
             // Held at once so its style is on it before SwiftUI first draws.
             self.panel = panel
+            // Overlap needs the panel's actual bounds. Resolve a deferred session
+            // hold before the hosting view can draw an open notch over a window.
+            if wantsSessionHold, autoHideMode == .onOverlap {
+                updateHolds()
+                model.isExpanded = holdsForSession
+            }
             applyPanelStyle()
             let hosting = NotchHostingView(rootView: NotchRootView(model: model))
             panel.contextMenuProvider = { [weak self] in self?.contextMenu() }
@@ -617,7 +650,7 @@ final class NotchWindowController {
             container.addSubview(hosting)
             panel.contentView = container
             panel.ignoresMouseEvents = true
-            if !Runtime.isUnderTest { panel.orderFrontRegardless() }
+            if visibility != .hidden, !Runtime.isUnderTest { panel.orderFrontRegardless() }
             self.hostingView = hosting
         }
         // Use the actual panel origin: near a corner its transparent padding
@@ -1802,8 +1835,6 @@ final class NotchWindowController {
         shownCursor = wanted
     }
 
-    /// A click on a ring refetches that provider; a click anywhere else on the
-    /// open notch pins it. The ring is the more specific target, so it wins.
     /// Two clicks on the Tasks ring open the list in the app that owns it.
     func handleDoubleClick(at locationInWindow: CGPoint) {
         guard let panel, model.isExpanded else { return }
@@ -1835,7 +1866,7 @@ final class NotchWindowController {
             return
         }
         // A peek is a question — "this one just finished, do you want it?" —
-        // and the click that follows is the answer. It outranks pinning and
+        // and the click that follows is the answer. It outranks
         // refetching for as long as the offer stands, and for no longer.
         //
         // Tested before the folded case below, not after: the grace period
@@ -1846,14 +1877,18 @@ final class NotchWindowController {
             peekWork?.cancel()
             peekWork = nil
             peekUntil = nil
-            fold()
+            if model.isPinned || holdsForSession || model.isAlwaysOn {
+                withAnimation(NotchMotion.unfold) { model.hoveredIndex = nil }
+            } else {
+                fold()
+            }
             setPointing(false)
             updateInteractiveRects()
             return
         }
         // Clicks on the tooltip card belong to whatever is drawn there — the
         // session rows take their own taps — and must not fall through to the
-        // cell refetch or the pin toggle underneath.
+        // cell refetch underneath.
         if model.isExpanded, let index = model.hoveredIndex,
            let card = tooltipRect(index: index), card.contains(local) {
             return
@@ -1863,8 +1898,7 @@ final class NotchWindowController {
             // also pin it. The pill's hot zone is deliberately generous, since
             // it is a small target on a screen edge, so a click aimed at
             // something else nearby can land here without the notch ever
-            // having been seen open. Pinning is what a click on a notch that
-            // is *already* open does; folding it back in later is exactly
+            // having been seen open. Folding it back in later is exactly
             // the ordinary hover behaviour, which a plain `setExpanded` leaves
             // intact.
             setExpanded(true)
@@ -1882,7 +1916,7 @@ final class NotchWindowController {
         // pin it, which read as the notch locking itself: the rings are small
         // targets, a click aimed at one lands beside it easily, and `isPinned`
         // has no drawn state — so the notch simply stopped folding and nothing
-        // on screen said why or how to undo it. Keep open is on the
+        // on screen said why or how to undo it. Always keep open is on the
         // right-click menu, where it is named and carries a checkmark.
     }
 
@@ -2100,28 +2134,22 @@ final class NotchWindowController {
         peekWork?.cancel()
         peekWork = nil
         peekUntil = nil
+        cancelHoverFold()
+        updateHolds()
         switch visibility {
         case .alwaysShow:
             if !Runtime.isUnderTest { panel?.orderFrontRegardless() }
-            // Any pin made by hand is subsumed by the setting, exactly as it is
-            // for the other two. Leaving it set would hold `handleActiveSpaceOrAppChange`
-            // off for the rest of the session, so a pin made in hover mode would
-            // silently disable the full-screen fold once Always show was chosen.
-            model.isPinned = false
             model.isAlwaysOn = true
-            foldWork?.cancel()
-            foldWork = nil
             withAnimation(NotchMotion.unfold) { model.isExpanded = true }
         case .onHover:
             if !Runtime.isUnderTest { panel?.orderFrontRegardless() }
-            model.isPinned = false
             model.isAlwaysOn = false
             // Fold now rather than waiting for the pointer to leave: it may
             // already be somewhere else, in which case nothing would arrive to
             // close it and "on hover" would look exactly like "always show".
-            // An active session, with its setting on, is the one exception.
-            if holdsForSession {
-                withAnimation(NotchMotion.unfold) {
+            // A saved hold takes effect again as soon as hover mode returns.
+            if model.isPinned || holdsForSession {
+                withAnimation(holdMotion) {
                     model.isExpanded = true
                     model.hoveredIndex = nil
                 }
@@ -2129,7 +2157,6 @@ final class NotchWindowController {
                 fold()
             }
         case .hidden:
-            model.isPinned = false
             model.isAlwaysOn = false
             model.isExpanded = false
             model.hoveredIndex = nil
@@ -2142,21 +2169,30 @@ final class NotchWindowController {
         updateInteractiveRects()
     }
 
-    /// Opens the notch when a session becomes active, and lets the hover fold
-    /// close it once none is. A no-op outside "Show on hover".
-    func apply(sessionActive active: Bool) {
-        guard active != sessionActive else { return }
-        sessionActive = active
+    /// The pin is a consequence of the saved choices. Leaving hover mode
+    /// suspends it without changing what the next visit will restore.
+    private func updateHolds() {
+        let pinned = visibility == .onHover && keepOpen == .always
+        if model.isPinned != pinned { model.isPinned = pinned }
+        holdsForSession = wantsSessionHold && !shouldFoldForActiveAppOrWindow
+    }
+
+    /// Opens the notch when a hold starts and lets the hover fold close it
+    /// once the last hold ends. A no-op outside "Show on hover".
+    func apply(keepOpen: NotchKeepOpen, sessionActive: Bool) {
+        guard self.keepOpen != keepOpen || self.sessionActive != sessionActive else { return }
+        let wasHeld = model.isPinned || holdsForSession
+        self.keepOpen = keepOpen
+        self.sessionActive = sessionActive
         guard visibility == .onHover else { return }
-        if active {
-            // Same path that restores "Always show": opens unless a
-            // full-screen app or overlapping window says otherwise.
-            handleActiveSpaceOrAppChange()
-        } else {
-            // Scheduled, not immediate: honours the pointer, a pin and a peek.
-            setExpanded(false)
+        updateHolds()
+        if model.isPinned || holdsForSession {
+            openForHold()
+        } else if wasHeld {
+            // No mouse event need follow a menu or Settings change. Check the
+            // pointer now so a hovered card stays put and a fold gets its usual pause.
+            if panel == nil { setExpanded(false) } else { cursorMoved() }
         }
-        updateInteractiveRects()
     }
 
     // MARK: - Peeking
@@ -2265,17 +2301,6 @@ final class NotchWindowController {
         stop()
     }
 
-    /// Clicking the open notch pins it, so it stays put while you read it.
-    func togglePinned() {
-        model.isPinned.toggle()
-        if model.isPinned {
-            foldWork?.cancel()
-            foldWork = nil
-            withAnimation(NotchMotion.unfold) { model.isExpanded = true }
-        }
-        updateInteractiveRects()
-    }
-
     /// Which ring a point along the panel is on.
     ///
     /// The copy that carries the readings, and only that one: the mirror is the
@@ -2339,16 +2364,24 @@ final class NotchWindowController {
         // AppKit otherwise decides enablement itself and overrules the line
         // below. Turning it off means every item has to say so for itself.
         menu.autoenablesItems = false
-        let keepOpen = NSMenuItem(
-            title: L10n.t("Keep open"),
-            action: #selector(MenuActions.togglePinned(_:)),
-            keyEquivalent: model.isPinned ? "✓" : ""
-        )
-        keepOpen.keyEquivalentModifierMask = []
-        keepOpen.target = menuActions
-        keepOpen.isEnabled = true
-        menu.addItem(keepOpen)
-        menu.addItem(.separator())
+        if visibility == .onHover {
+            let parent = NSMenuItem(title: L10n.t("Keep open when active"),
+                                    action: #selector(MenuActions.toggleWhenActive(_:)), keyEquivalent: "")
+            parent.target = menuActions
+            parent.isEnabled = true
+            parent.state = keepOpen == .off ? .off : .on
+            menu.addItem(parent)
+            if keepOpen != .off {
+                let child = NSMenuItem(title: L10n.t("Always keep open"),
+                                       action: #selector(MenuActions.togglePinned(_:)), keyEquivalent: "")
+                child.target = menuActions
+                child.isEnabled = true
+                child.indentationLevel = 1
+                child.state = model.isPinned ? .on : .off
+                menu.addItem(child)
+            }
+            menu.addItem(.separator())
+        }
 
         let refresh = NSMenuItem(
             title: L10n.t("Refresh now"),
@@ -2388,7 +2421,8 @@ final class NotchWindowController {
 
     private lazy var menuActions = MenuActions(
         refresh: { [weak self] in self?.onRefresh?() },
-        togglePinned: { [weak self] in self?.togglePinned() },
+        toggleWhenActive: { [weak self] in self?.onToggleWhenActive?() },
+        togglePinned: { [weak self] in self?.onToggleAlways?() },
         openSettings: { [weak self] in self?.onOpenSettings?() }
     )
 }
@@ -2398,20 +2432,24 @@ final class NotchWindowController {
 /// with closures cannot be directly.
 final class MenuActions: NSObject {
     private let refresh: () -> Void
+    private let whenActive: () -> Void
     private let pin: () -> Void
     private let settings: () -> Void
 
     init(
         refresh: @escaping () -> Void,
+        toggleWhenActive: @escaping () -> Void,
         togglePinned: @escaping () -> Void,
         openSettings: @escaping () -> Void
     ) {
         self.refresh = refresh
+        self.whenActive = toggleWhenActive
         self.pin = togglePinned
         self.settings = openSettings
     }
 
     @objc func refreshNow(_ sender: Any?) { refresh() }
+    @objc func toggleWhenActive(_ sender: Any?) { whenActive() }
     @objc func togglePinned(_ sender: Any?) { pin() }
     @objc func openSettings(_ sender: Any?) { settings() }
 }
