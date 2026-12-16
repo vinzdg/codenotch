@@ -1652,6 +1652,8 @@ final class MergesWithTheCutoutTests: XCTestCase {
         let screen = Notched()
         let m = model(screen, count: 4)
         m.surfaceStyle = .solid
+        // With readings the frame's centre and the ring's centre differ.
+        m.showsNotchReadings = true
         var appearances: [String: Int] = [:]
         m.cellAppearedForTesting = { appearances[$0, default: 0] += 1 }
         let host = NSHostingView(rootView: NotchRootView(model: m)
@@ -1674,9 +1676,18 @@ final class MergesWithTheCutoutTests: XCTestCase {
         settle()
         let frames = m.renderedCellFrames
         XCTAssertEqual(frames.count, 4)
+        let cursor = CursorGeometry(model: m, placement: m.placement)
+        let cellY = m.cellAcross(looseLayout: m.looseLayoutMetrics) * m.sizeScale - NotchRootView.bezelBleed
+        let ringY = m.ringAcross * m.sizeScale - NotchRootView.bezelBleed
         for (index, snapshot) in m.snapshots.enumerated() {
             let centre = m.ringAlong(index: index, in: m.cellWing(index: index))
             XCTAssertEqual(frames[snapshot.id]?.midX ?? -1, centre, accuracy: 0.001)
+            XCTAssertEqual(frames[snapshot.id]?.midY ?? -1, cellY, accuracy: 0.001)
+            for y in [0.5, ringY] {
+                let point = CGPoint(x: centre, y: y)
+                XCTAssertTrue(frames[snapshot.id]?.contains(point) == true)
+                XCTAssertEqual(cursor.cellIndex(at: point), index)
+            }
         }
         XCTAssertEqual(appearances, ["p0": 1, "p1": 1, "p2": 1, "p3": 1])
         m.snapshots.swapAt(1, 2)
@@ -1784,6 +1795,101 @@ final class MergesWithTheCutoutTests: XCTestCase {
                 }
             }
         }
+    }
+
+    func testOutermostPaintTouchesTheBezel() throws {
+        for hole in [HardwareNotch(width: 185, height: 32), HardwareNotch(width: 220, height: 38)] {
+            for count in 1...4 {
+                let m = model(Notched(hardwareNotch: hole), count: count)
+                m.surfaceStyle = .solid
+                // Without a coloured arc the faint track alone must reach the bezel.
+                m.weeklyRing = .outside
+                try assertPaintAtBezel(m, hole: hole)
+                for week in [false, true] {
+                    m.snapshots = (0..<count).map { ring($0, week: week, fraction: 0) }
+                    try assertPaintAtBezel(m, hole: hole)
+                }
+                var cases: [(WeeklyRing, Int, Bool)] = [
+                    (.off, count, false), (.inside, count, false), (.outside, 0, false),
+                    (.outside, count, false), (.outside, count, true)
+                ]
+                if count > 1 { cases.append((.outside, count / 2, false)) }
+                for (mode, weeks, dashed) in cases {
+                    m.weeklyRing = mode
+                    m.weeklyRingDashed = dashed
+                    m.snapshots = (0..<count).map { ring($0, week: $0 < weeks) }
+                    for readings in [false, true] {
+                        m.showsNotchReadings = readings
+                        try assertPaintAtBezel(m, hole: hole)
+                    }
+                }
+            }
+        }
+    }
+
+    private func assertPaintAtBezel(_ m: NotchViewModel, hole: HardwareNotch) throws {
+        // Keep the strip behind the bezel in the bitmap. The first visible
+        // row alone would also pass if the top of the ring were cut off.
+        let bleed = NotchRootView.bezelBleed
+        let size = m.panelSize
+        let renderer = ImageRenderer(content: NotchRootView(model: m)
+            .frame(width: size.width, height: size.height)
+            .environment(\.colorScheme, .dark)
+            .padding(.top, bleed))
+        renderer.scale = 2
+        let rep = NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
+        let weekly = NotchLayout.weeklyOutsideRadius + NotchLayout.weeklyRingStroke / 2
+        let provider = NotchLayout.ringDiameter / 2
+        let radii = m.snapshots.map {
+            m.weeklyRing == .outside && $0.hasReading && $0.weeklyFraction != nil ? weekly : provider
+        }
+        let rowRadius = try XCTUnwrap(radii.max())
+        XCTAssertEqual(m.ringAcross * m.sizeScale - bleed, rowRadius * m.sizeScale, accuracy: 0.001)
+        let cursor = CursorGeometry(model: m, placement: m.placement)
+        for i in m.snapshots.indices {
+            let x = m.ringAlong(index: i, in: m.cellWing(index: i))
+            let radius = radii[i]
+            let context = "\(hole), \(m.weeklyRing), dashed \(m.weeklyRingDashed), "
+                + "readings \(m.showsNotchReadings), \(i) of \(m.snapshots.count)"
+            let column = Int(x * 2)
+            let first = try XCTUnwrap((0..<Int(hole.height * 2)).first { y in
+                (column - 3...column + 3).contains { u in
+                    guard let c = rep.colorAt(x: u, y: y)?.usingColorSpace(.deviceRGB) else { return false }
+                    return c.alphaComponent > 0.5 && c.brightnessComponent > 0.05
+                }
+            }, context)
+            let top = CGFloat(first) / 2 - bleed
+            XCTAssertEqual(top, (rowRadius - radius) * m.sizeScale, accuracy: radius == rowRadius ? 0 : 0.5, context)
+            let centre = top + radius * m.sizeScale
+            XCTAssertEqual(m.ringAcross * m.sizeScale - bleed, centre, accuracy: 0.5, context)
+            XCTAssertEqual(cursor.cellIndex(at: CGPoint(x: x, y: centre)), i, context)
+        }
+    }
+
+    func testOnlyTheJoinedRowHangsFromTheBezel() {
+        let screen = Notched()
+        let m = model(screen, count: 2)
+        m.snapshots = [ring(0, week: true), ring(1, week: false)]
+        m.weeklyRing = .outside
+        m.showsNotchReadings = true
+        let radius = NotchLayout.weeklyOutsideRadius + NotchLayout.weeklyRingStroke / 2
+        func top() -> CGFloat { (m.ringAcross - radius) * m.sizeScale - NotchRootView.bezelBleed }
+        for joined in [true, false, true] {
+            m.joinsCutout = joined
+            m.adopt(screen: screen)
+            for open in [false, true] {
+                m.isExpanded = open
+                XCTAssertEqual(top(), joined ? 0 : 38, accuracy: 0.001)
+            }
+        }
+        m.holdsOffTheCutout = true
+        m.adopt(screen: screen)
+        XCTAssertEqual(m.ringAcross, NotchLayout.ringMargin(for: .top) + NotchLayout.ringDiameter / 2,
+                       accuracy: 0.001)
+        XCTAssertEqual(m.travelSize(on: .top).ringAcross, m.contentDepth / 2 * m.sizeScale, accuracy: 0.001)
+        m.holdsOffTheCutout = false
+        m.adopt(screen: screen)
+        XCTAssertEqual(top(), 0, accuracy: 0.001)
     }
 
     func testFirstPaintedRingPixelTouchesEachHousingWall() throws {

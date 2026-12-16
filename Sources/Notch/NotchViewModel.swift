@@ -1432,20 +1432,32 @@ final class NotchViewModel: ObservableObject {
                       height: back * (edge.alongDirection.y + inward.y))
     }
 
+    /// The whole row hangs from its widest stroke. The bleed is already in
+    /// screen points, so it is divided by the scale the row is drawn at.
+    var mergedRingAcross: CGFloat {
+        NotchLayout.ringDiameter / 2 + ringOverhang + NotchRootView.bezelBleed / max(sizeScale, 0.0001)
+    }
+
+    private var readingLift: CGFloat {
+        !edge.isVertical && showsCellReading ? (NotchLayout.cellExtent - NotchLayout.ringDiameter) / 2 : 0
+    }
+
+    /// Keep the merged adjustment out of the layout measured on every
+    /// pointer event. Only the cells move within the fixed outline.
+    func cellAcross(looseLayout: LooseLayoutMetrics) -> CGFloat {
+        guard mergesWithCutout else { return looseLayout.bodyInset + contentDepth / 2 }
+        return mergedRingAcross + readingLift
+    }
+
     /// The centre of a ring measured across the notch, in stack space.
     ///
-    /// The stack centres the whole cell in `contentDepth`, below any band the
-    /// hardware takes. On a horizontal edge the reading is below the ring,
-    /// so the ring's centre is half the reading's share above the cell's.
-    /// The loose top replaces the upper margin with the housing's band; the
-    /// reading's lower margin stays the same.
+    /// On a horizontal edge the reading is below the ring, so the ring's
+    /// centre is half the reading's share above the cell's.
     /// Above the cell is toward the bezel on top, away from it on the bottom.
     var ringAcross: CGFloat { ringAcross(looseLayout: looseLayoutMetrics) }
 
     func ringAcross(looseLayout: LooseLayoutMetrics) -> CGFloat {
-        let reading = !edge.isVertical && showsCellReading
-            ? (NotchLayout.cellExtent - NotchLayout.ringDiameter) / 2 : 0
-        return looseLayout.bodyInset + contentDepth / 2 + (edge == .bottom ? reading : -reading)
+        cellAcross(looseLayout: looseLayout) + (edge == .bottom ? readingLift : -readingLift)
     }
 
     /// The points the settings handle answers around: the button you are

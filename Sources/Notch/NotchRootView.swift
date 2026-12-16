@@ -558,6 +558,23 @@ struct NotchRootView: View {
     /// begins at the first row on screen rather than behind the bezel.
     static let bezelBleed: CGFloat = 2
 
+    /// SwiftUI rounds the layout position to pixels. Both remainders must
+    /// follow the position's spring, even when a drag breaks the join. A
+    /// plain transform switches them on the first frame.
+    private struct SubpixelShift: GeometryEffect {
+        var x: CGFloat
+        var y: CGFloat
+
+        var animatableData: AnimatablePair<CGFloat, CGFloat> {
+            get { AnimatablePair(x, y) }
+            set { x = newValue.first; y = newValue.second }
+        }
+
+        func effectValue(size: CGSize) -> ProjectionTransform {
+            ProjectionTransform(CGAffineTransform(translationX: x, y: y))
+        }
+    }
+
     /// Cells belong to the panel, because a provider moving across the hole
     /// must remain the same SwiftUI subtree. A ForEach inside each wing would
     /// tear down its spin and activity state whenever sorting, parity or pickup
@@ -567,14 +584,14 @@ struct NotchRootView: View {
                        looseLayout: NotchViewModel.LooseLayoutMetrics) -> some View {
         let assigned = model.snapshots.enumerated().map { (index: $0.offset, snapshot: $0.element) }
         let scale = model.sizeScale
+        let across = model.cellAcross(looseLayout: looseLayout) * scale
+        let placedAcross = model.mergesWithCutout ? across.rounded() : across
         return ZStack(alignment: .topLeading) {
             Color.clear
             ForEach(assigned, id: \.snapshot.id) { index, snapshot in
                 let wing = model.cellWing(index: index, in: wings)
                 let along = model.ringAlong(index: index, in: wing)
                     + (model.edge.isVertical ? (NotchLayout.cellExtent - NotchLayout.ringDiameter) / 2 * scale : 0)
-                // SwiftUI rounds layout positions to pixels. Preserve the
-                // fractional centre as a transform so the rim stays on the wall.
                 let placedAlong = model.mergesWithCutout ? along.rounded() : along
                 let wallReading = model.showsCellReading && model.splitsCellsAcrossCutout
                     && index == (wing.onTheLeft ? wing.cellIndices.last : wing.cellIndices.first)
@@ -638,12 +655,10 @@ struct NotchRootView: View {
                             y: model.isExpanded ? 0 : model.edge.outward.y * Design.px(28))
                     .animation(motion(NotchMotion.stagger(index: index)), value: model.isExpanded)
                     .scaleEffect(scale)
-                    // Centred in the body, under the housing's band when the
-                    // bar hangs from the hole — the model's numbers, so the
-                    // rings are drawn exactly where the hover bands expect.
-                    .transformEffect(CGAffineTransform(translationX: along - placedAlong, y: 0))
-                    .position(place.point(along: placedAlong,
-                                          across: (looseLayout.bodyInset + model.contentDepth / 2) * scale))
+                    // The model's numbers, so the rings are drawn exactly
+                    // where the hover bands expect.
+                    .modifier(SubpixelShift(x: along - placedAlong, y: across - placedAcross))
+                    .position(place.point(along: placedAlong, across: placedAcross))
                     .transition(.opacity.combined(with: .offset(
                         x: model.edge.outward.x * Design.px(28),
                         y: model.edge.outward.y * Design.px(28)
@@ -703,7 +718,7 @@ struct NotchRootView: View {
                             acrossAlignment: wing.onTheLeft ? .trailing : .leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(width: 0, height: 0)
-                .offset(x: wing.onTheLeft ? -centre : centre, y: model.contentDepth / 2)
+                .offset(x: wing.onTheLeft ? -centre : centre, y: model.mergedRingAcross)
                 .opacity(model.isExpanded ? 1 : 0)
                 .animation(motion(NotchMotion.stagger(index: 0)), value: model.isExpanded)
                 .transition(.opacity.animation(motion(NotchMotion.unfold)))
