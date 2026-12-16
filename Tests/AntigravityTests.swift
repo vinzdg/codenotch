@@ -1678,6 +1678,150 @@ final class AntigravityActivityMonitorTests: XCTestCase {
         try conversation("c1", modified: Date(), records: [Self.userInput], steps: nil)
         XCTAssertEqual(AntigravityActivityMonitor.read(root: brain, staleAfter: 45).first?.state, .busy)
     }
+
+    // MARK: - Multi-step tool-calling & completion debounce (#584)
+
+    /// Alternating DONE PLANNER_RESPONSE (with tool_calls) and DONE GENERIC steps
+    /// stay busy throughout; only a trailing DONE PLANNER_RESPONSE with no tool_calls
+    /// completes the turn.
+    func testMultiStepToolLoopStaysBusyUntilFinalPlannerResponse() {
+        let midToolCall = Self.lines([
+            "{\"type\": \"USER_INPUT\", \"status\": \"DONE\"}",
+            "{\"type\": \"PLANNER_RESPONSE\", \"status\": \"DONE\", \"tool_calls\": [{\"name\": \"read_file\"}]}",
+            "{\"type\": \"GENERIC\", \"status\": \"DONE\"}",
+            "{\"type\": \"PLANNER_RESPONSE\", \"status\": \"DONE\", \"tool_calls\": [{\"name\": \"run_command\"}]}",
+        ])
+        XCTAssertEqual(AntigravityActivityMonitor.parseState(inTail: midToolCall).state, .busy)
+
+        let afterToolResult = Self.lines([
+            "{\"type\": \"USER_INPUT\", \"status\": \"DONE\"}",
+            "{\"type\": \"PLANNER_RESPONSE\", \"status\": \"DONE\", \"tool_calls\": [{\"name\": \"read_file\"}]}",
+            "{\"type\": \"GENERIC\", \"status\": \"DONE\"}",
+            "{\"type\": \"PLANNER_RESPONSE\", \"status\": \"DONE\", \"tool_calls\": [{\"name\": \"run_command\"}]}",
+            "{\"type\": \"GENERIC\", \"status\": \"DONE\"}",
+        ])
+        XCTAssertEqual(AntigravityActivityMonitor.parseState(inTail: afterToolResult).state, .busy)
+
+        let finalAnswer = Self.lines([
+            "{\"type\": \"USER_INPUT\", \"status\": \"DONE\"}",
+            "{\"type\": \"PLANNER_RESPONSE\", \"status\": \"DONE\", \"tool_calls\": [{\"name\": \"run_command\"}]}",
+            "{\"type\": \"GENERIC\", \"status\": \"DONE\"}",
+            "{\"type\": \"PLANNER_RESPONSE\", \"status\": \"DONE\", \"tool_calls\": []}",
+        ])
+        XCTAssertEqual(AntigravityActivityMonitor.parseState(inTail: finalAnswer).state, .idle)
+    }
+
+    /// A PLANNER_RESPONSE without tool_calls whose status is not DONE is still in flight.
+    func testInFlightPlannerResponseWithoutToolCallsIsBusy() {
+        let tail = Self.lines([
+            "{\"type\": \"USER_INPUT\", \"status\": \"DONE\"}",
+            "{\"type\": \"PLANNER_RESPONSE\", \"status\": \"RUNNING\", \"tool_calls\": []}",
+        ])
+        XCTAssertEqual(AntigravityActivityMonitor.parseState(inTail: tail).state, .busy)
+    }
+
+    /// An earlier ask_question in the same turn must not override a later turn completion.
+    func testCompletedTurnAfterEarlierQuestionIsIdle() {
+        let tail = Self.lines([
+            "{\"type\": \"USER_INPUT\", \"status\": \"DONE\"}",
+            "{\"type\": \"PLANNER_RESPONSE\", \"status\": \"DONE\", \"tool_calls\": [{\"name\": \"ask_question\"}]}",
+            "{\"type\": \"GENERIC\", \"status\": \"DONE\"}",
+            "{\"type\": \"PLANNER_RESPONSE\", \"status\": \"DONE\", \"tool_calls\": []}",
+        ])
+        XCTAssertEqual(AntigravityActivityMonitor.parseState(inTail: tail).state, .idle)
+    }
+
+    /// A truncated tail from an oversized trailing record (> 64 KB) has no valid JSON
+    /// line and must not masquerade as a completed turn.
+    func testTruncatedOversizedTailReadsAsBusy() {
+        let truncated = Data("...partial oversized tool output without opening brace\"}".utf8)
+        XCTAssertEqual(AntigravityActivityMonitor.parseState(inTail: truncated).state, .busy)
+        XCTAssertEqual(AntigravityActivityMonitor.parseState(inTail: Data()).state, .idle)
+    }
+
+    /// A brief inter-step completion dip that resumes working within the grace window
+    /// must stay busy and never trigger a SessionCompletionWatcher event (#584).
+    func testCompletionDebounceSuppressesInterStepFalseSessionEnd() {
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        let busy = AgentSession(id: "antigravity.c1", name: "Antigravity", detail: "Working",
+                                state: .busy, waitingFor: nil, since: t0)
+        let complete = AgentSession(id: "antigravity.c1", name: "Antigravity", detail: "Complete",
+                                    state: .success, waitingFor: nil, since: t0.addingTimeInterval(2))
+        let resumed = AgentSession(id: "antigravity.c1", name: "Antigravity", detail: "Working",
+                                   state: .busy, waitingFor: nil, since: t0.addingTimeInterval(4))
+
+        var pending: [String: Date] = [:]
+        var watcher = SessionCompletionWatcher()
+
+        let s0 = AntigravityActivityMonitor.debounced([busy], previous: [],
+                                                      pendingCompletions: &pending, grace: 4, now: t0)
+        XCTAssertTrue(watcher.absorb(["antigravity": s0]).isEmpty)
+
+        // At t+2s, an inter-step gap reports .success — held as .busy within grace.
+        let s1 = AntigravityActivityMonitor.debounced([complete], previous: s0,
+                                                      pendingCompletions: &pending, grace: 4,
+                                                      now: t0.addingTimeInterval(2))
+        XCTAssertEqual(s1.first?.state, .busy)
+        XCTAssertTrue(watcher.absorb(["antigravity": s1]).isEmpty)
+
+        // At t+4s, the next tool call arrives — pending completion is cancelled.
+        let s2 = AntigravityActivityMonitor.debounced([resumed], previous: s1,
+                                                      pendingCompletions: &pending, grace: 4,
+                                                      now: t0.addingTimeInterval(4))
+        XCTAssertEqual(s2.first?.state, .busy)
+        XCTAssertTrue(pending.isEmpty)
+        XCTAssertTrue(watcher.absorb(["antigravity": s2]).isEmpty)
+    }
+
+    /// Once a completed session stays settled past the grace window, it transitions
+    /// to .success and triggers a single SessionCompletionWatcher finished event.
+    func testCompletionDebounceAnnouncesOnceAfterGraceWindowElapses() {
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        let busy = AgentSession(id: "antigravity.c1", name: "Antigravity", detail: "Working",
+                                state: .busy, waitingFor: nil, since: t0)
+        let complete = AgentSession(id: "antigravity.c1", name: "Antigravity", detail: "Complete",
+                                    state: .success, waitingFor: nil, since: t0.addingTimeInterval(2))
+
+        var pending: [String: Date] = [:]
+        var watcher = SessionCompletionWatcher()
+
+        let s0 = AntigravityActivityMonitor.debounced([busy], previous: [],
+                                                      pendingCompletions: &pending, grace: 4, now: t0)
+        _ = watcher.absorb(["antigravity": s0])
+
+        let s1 = AntigravityActivityMonitor.debounced([complete], previous: s0,
+                                                      pendingCompletions: &pending, grace: 4,
+                                                      now: t0.addingTimeInterval(2))
+        XCTAssertEqual(s1.first?.state, .busy)
+        XCTAssertTrue(watcher.absorb(["antigravity": s1]).isEmpty)
+
+        let s2 = AntigravityActivityMonitor.debounced([complete], previous: s1,
+                                                      pendingCompletions: &pending, grace: 4,
+                                                      now: t0.addingTimeInterval(4))
+        XCTAssertEqual(s2.first?.state, .busy)
+        XCTAssertTrue(watcher.absorb(["antigravity": s2]).isEmpty)
+
+        // At t+6s (4s after first seeing complete at t+2s), completion fires once.
+        let s3 = AntigravityActivityMonitor.debounced([complete], previous: s2,
+                                                      pendingCompletions: &pending, grace: 4,
+                                                      now: t0.addingTimeInterval(6))
+        XCTAssertEqual(s3.first?.state, .success)
+        let events = watcher.absorb(["antigravity": s3])
+        XCTAssertEqual(events.count, 1)
+        XCTAssertEqual(events.first?.reason, .finished)
+    }
+
+    /// A session already completed on initial poll is not artificially held as busy.
+    func testAlreadyCompletedSessionPassesThroughWithoutDebounce() {
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        let complete = AgentSession(id: "antigravity.c1", name: "Antigravity", detail: "Complete",
+                                    state: .success, waitingFor: nil, since: t0)
+        var pending: [String: Date] = [:]
+        let result = AntigravityActivityMonitor.debounced([complete], previous: [],
+                                                          pendingCompletions: &pending, grace: 4, now: t0)
+        XCTAssertEqual(result.first?.state, .success)
+        XCTAssertTrue(pending.isEmpty)
+    }
 }
 
 /// The "Open" button on an account row. The reading is borrowed from an app on
