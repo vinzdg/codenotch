@@ -418,6 +418,11 @@ final class Preferences: ObservableObject {
         didSet { defaults.set(keepOpenWhileSessionActive, forKey: Keys.keepOpenWhileSessionActive) }
     }
 
+    /// Remember this choice even while its parent is off, so enabling it again restores the pin.
+    @Published var alwaysKeepOpen: Bool {
+        didSet { defaults.set(alwaysKeepOpen, forKey: Keys.alwaysKeepOpen) }
+    }
+
     @Published var weeklyRingDashed: Bool {
         didSet { defaults.set(weeklyRingDashed, forKey: Keys.weeklyRingDashed) }
     }
@@ -860,6 +865,7 @@ final class Preferences: ObservableObject {
         static let ringOrder = "ringOrder"
         static let hideDepletedAccounts = "hideDepletedAccounts"
         static let keepOpenWhileSessionActive = "keepOpenWhileSessionActive"
+        static let alwaysKeepOpen = "alwaysKeepOpen"
         static let claudeDailyPaceRing = "claudeDailyPaceRing"
         static let weeklyHeadline = "weeklyHeadline"
         static let notchSurfaceStyle = "notchSurfaceStyle"
@@ -1374,6 +1380,7 @@ final class Preferences: ObservableObject {
                 : defaults.bool(forKey: Keys.autoOrderByRemaining) ? .remaining : .manual)
         self.hideDepletedAccounts = defaults.bool(forKey: Keys.hideDepletedAccounts)
         self.keepOpenWhileSessionActive = defaults.bool(forKey: Keys.keepOpenWhileSessionActive)
+        self.alwaysKeepOpen = defaults.bool(forKey: Keys.alwaysKeepOpen)
 
         self.weeklyRing = defaults.string(forKey: Keys.weeklyRing)
             .flatMap(WeeklyRing.init(rawValue:)) ?? .off

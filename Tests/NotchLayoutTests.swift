@@ -1174,7 +1174,7 @@ final class NotchFleetScopeTests: XCTestCase {
 }
 
 @MainActor
-private final class SyntheticNSScreen: NSScreen {
+final class SyntheticNSScreen: NSScreen {
     private let number: Int
 
     init(number: Int) {
