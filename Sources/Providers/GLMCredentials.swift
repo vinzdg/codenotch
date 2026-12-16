@@ -24,7 +24,9 @@ import Foundation
 ///    is encrypted at rest behind an `enc:v1:` marker, and decrypted with
 ///    `ZCodeCredentialCipher` — ZCode's own construction, mirrored rather
 ///    than asked for. A value that does not decrypt is skipped rather than
-///    guessed at: a wrong guess would read as a signed-out plan.
+///    guessed at: a wrong guess would read as a signed-out plan. ZCode 3.18
+///    and later seal as `enc:v2:` with a Keychain key that is not read here,
+///    so those values are skipped too and the next source gets its turn.
 /// 3. **OpenCode** — `~/.local/share/opencode/auth.json`, keyed under a
 ///    handful of provider names for the global (`z.ai`) and China
 ///    (`bigmodel.cn`) consoles.
