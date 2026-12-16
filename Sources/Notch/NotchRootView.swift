@@ -135,7 +135,11 @@ struct NotchRootView: View {
                         .scaleEffect(model.sizeScale * model.orbScale)
                         .position(orbCentre(place, wing: handleWing))
                 }
-
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .coordinateSpace(name: Self.panelSpace)
+            .modifier(ObserveSizeShake(counter: model.sizeShake))
+            .overlay(alignment: .topLeading) {
                 if let prompt = model.updatePrompt, model.isExpanded {
                     // An update offered, or installing — ahead of anything
                     // else the notch would show here, until it is answered.
@@ -205,8 +209,6 @@ struct NotchRootView: View {
                         )))
                 }
             }
-            .frame(width: proxy.size.width, height: proxy.size.height)
-            .coordinateSpace(name: Self.panelSpace)
         }
         .animation(motion(NotchMotion.unfold), value: model.isExpanded)
         .tint(model.accentColor.color)
@@ -571,16 +573,36 @@ struct NotchRootView: View {
                 let wing = model.cellWing(index: index, in: wings)
                 let along = model.ringAlong(index: index, in: wing)
                     + (model.edge.isVertical ? (NotchLayout.cellExtent - NotchLayout.ringDiameter) / 2 * scale : 0)
+                // SwiftUI rounds layout positions to pixels. Preserve the
+                // fractional centre as a transform so the rim stays on the wall.
+                let placedAlong = model.mergesWithCutout ? along.rounded() : along
+                let wallReading = model.showsCellReading && model.splitsCellsAcrossCutout
+                    && index == (wing.onTheLeft ? wing.cellIndices.last : wing.cellIndices.first)
                 ProviderCell(
                     snapshot: snapshot,
                     activity: model.activity(for: snapshot),
                     isRefreshing: model.isRefreshing(snapshot),
                     weeklyRing: model.weeklyRing,
                     showsWeeklyReading: model.weeklyReading,
-                    showsReading: model.showsCellReading,
+                    showsReading: model.showsCellReading && !wallReading,
                     showsRemaining: model.showsRemainingInNotch,
                     shutRingsWhenSpent: model.shutRingsWhenSpent
                 )
+                    // A wide label may grow away from the housing, while the
+                    // ring stays at the top of its usual fixed-height cell.
+                    .offset(y: wallReading ? (NotchLayout.ringDiameter - NotchLayout.cellExtent) / 2 : 0)
+                    .overlay(alignment: .bottom) {
+                        if wallReading {
+                            let width = NotchLayout.ringDiameter + 2 * model.ringOverhang(at: index)
+                            ProviderReading(snapshot: snapshot, weeklyRing: model.weeklyRing,
+                                            showsWeeklyReading: model.weeklyReading,
+                                            showsRemaining: model.showsRemainingInNotch)
+                                .frame(minWidth: width)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .frame(width: width, alignment: wing.onTheLeft ? .trailing : .leading)
+                                .accessibilityHidden(true)
+                        }
+                    }
                     // The ring colours were sampled for a black notch and go
                     // faint over the floating slab's clear glass on a light
                     // desktop, so each ring gets a ground of its own, as the
@@ -619,7 +641,8 @@ struct NotchRootView: View {
                     // Centred in the body, under the housing's band when the
                     // bar hangs from the hole — the model's numbers, so the
                     // rings are drawn exactly where the hover bands expect.
-                    .position(place.point(along: along,
+                    .transformEffect(CGAffineTransform(translationX: along - placedAlong, y: 0))
+                    .position(place.point(along: placedAlong,
                                           across: (looseLayout.bodyInset + model.contentDepth / 2) * scale))
                     .transition(.opacity.combined(with: .offset(
                         x: model.edge.outward.x * Design.px(28),
@@ -686,6 +709,20 @@ struct NotchRootView: View {
                 .transition(.opacity.animation(motion(NotchMotion.unfold)))
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
+        }
+    }
+
+    /// The named coordinate space stays inside the effect and cards stay
+    /// outside it, so neither measured hover frames nor tooltip tails move.
+    private struct ObserveSizeShake: ViewModifier {
+        @ObservedObject var counter: NotchViewModel.SizeShakeCounter
+
+        func body(content: Content) -> some View {
+            let surface = content.modifier(SizeShake(trigger: counter.count))
+            #if DEBUG
+            counter.onRenderForTesting?(surface.modifier)
+            #endif
+            return surface
         }
     }
 

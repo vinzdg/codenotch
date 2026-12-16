@@ -28,16 +28,26 @@ final class CursorGeometry {
     }
 
     func cellIndex(at point: CGPoint) -> Int? {
-        if let drawn = model.snapshots.firstIndex(where: {
-            model.renderedCellFrames[$0.id]?.contains(point) == true
-        }) {
-            return drawn
-        }
-        guard notchRect.contains(point) else { return nil }
-        return cellIndex(along: placement.along(of: point))
+        cellIndex(along: placement.along(of: point), point: point)
     }
 
     func cellIndex(along: CGFloat) -> Int? {
+        cellIndex(along: along, point: nil)
+    }
+
+    private func cellIndex(along: CGFloat, point: CGPoint?) -> Int? {
+        // The housing wakes the notch, but neither a half-pitch band nor a
+        // frame still in flight across the housing owns any of its interior.
+        if let cutout = model.cutout, cutout.joined,
+           abs(along - placement.panelLength / 2) < cutout.width / 2 { return nil }
+        if let point {
+            if let drawn = model.snapshots.firstIndex(where: {
+                model.renderedCellFrames[$0.id]?.contains(point) == true
+            }) {
+                return drawn
+            }
+            guard notchRect.contains(point) else { return nil }
+        }
         let pitch = (NotchLayout.cellAlong(for: model.edge) + cellSpacing) * model.sizeScale
         for index in model.snapshots.indices {
             let wing = model.cellWing(index: index, in: wings)

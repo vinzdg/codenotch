@@ -419,14 +419,20 @@ enum NotchGeometry {
             // Asked only here: the other three edges never consult the
             // hardware, and a screen stood in for by a test may not answer.
             let hardware = dragCutout(on: screen, edge: edge, joinsCutout: joinsCutout)
-            var wanted: CGFloat = full.midX - width / 2 + alongOffset
+            // Near the housing the panel reserves room for a full carried
+            // bar on either side. Clamping that transparent reserve to the
+            // display would move the rings away from the physical walls.
+            let centred = CGPoint(x: full.midX - width / 2, y: full.maxY - height)
+            var wanted: CGFloat = centred.x + alongOffset
             if let bar = heldBar, let cutout = hardware {
                 // In the hand: the window that holds a pair while the notch is
                 // anywhere near the hole, so letting go into a join does not
                 // move it, and the plain pin beside the hole once it is not.
-                wanted = cutoutFreelyNear(alongOffset: alongOffset, width: cutout.width, bar: bar)
-                    ? full.midX - width / 2
-                    : full.midX + cutout.width / 2 - cutoutOverlap + alongOffset - slack
+                if cutoutFreelyNear(alongOffset: alongOffset, width: cutout.width, bar: bar) {
+                    origin = centred
+                    break
+                }
+                wanted = full.midX + cutout.width / 2 - cutoutOverlap + alongOffset - slack
             } else if cutoutProximity(for: screen, edge: edge, alongOffset: alongOffset,
                                       joinsCutout: joinsCutout) != nil {
                 // **Centred on the hole, joined or not.**
@@ -436,7 +442,8 @@ enum NotchGeometry {
                 // panel holds the room the other would need. The same window
                 // either way, deliberately: taking the hole must not move it.
                 // Where each copy sits inside it is `NotchViewModel.wings`.
-                wanted = full.midX - width / 2
+                origin = centred
+                break
             } else if let cutout = hardware {
                 let bar: CGFloat = width - 2 * slack
                 let stand = cutoutStanding(alongOffset: alongOffset)

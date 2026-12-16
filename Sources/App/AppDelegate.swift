@@ -836,7 +836,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // just changed. Dragging the slider keeps re-arming this, so
                 // it simply stays open until the drag stops. `peek` still
                 // declines outright when the notch is set to Hide.
-                fleet.peek(for: 1.2, focusing: nil)
+                fleet.previewSize()
             }
             .store(in: &cancellables)
 

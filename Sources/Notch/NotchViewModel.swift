@@ -3,7 +3,14 @@ import Combine
 
 @MainActor
 final class NotchViewModel: ObservableObject {
-    @Published var snapshots: [ProviderSnapshot] = []
+    @Published var snapshots: [ProviderSnapshot] = [] {
+        didSet {
+            // Hover asks for ring centres repeatedly. Resolve the weekly windows
+            // only when their data or reading order changes.
+            hasWeeklyRing = snapshots.map { $0.hasReading && $0.weeklyFraction != nil }
+        }
+    }
+    private var hasWeeklyRing: [Bool] = []
     /// Per runtime, so Ollama's relay switching off clears its own readings
     /// and nobody else's.
     private var performances: [String: [String: LocalModelPerformance]] = [:]
@@ -191,7 +198,23 @@ final class NotchViewModel: ObservableObject {
     /// screen: the panel's frame and the drawn content.
     /// The size the user asked for. Read `sizeScale` to draw with — merged into
     /// the display's own notch, the hardware answers instead.
-    @Published var requestedScale: CGFloat = 1
+    var requestedScale: CGFloat = 1 {
+        willSet {
+            // A slider can send dozens of values while the hardware owns the
+            // scale. Save them without invalidating the entire drawn notch.
+            if !mergesWithCutout && newValue != requestedScale { objectWillChange.send() }
+        }
+    }
+
+    // Only the render modifier observes this counter. Shaking must not
+    // invalidate the panel, its hover bands or the provider cells.
+    final class SizeShakeCounter: ObservableObject {
+        @Published var count = 0
+        #if DEBUG
+        var onRenderForTesting: ((SizeShake) -> Void)?
+        #endif
+    }
+    let sizeShake = SizeShakeCounter()
 
     /// **The scale the notch is drawn at**, which is the setting everywhere
     /// except against the hardware's own notch — see `mergedScale`.
@@ -309,7 +332,11 @@ final class NotchViewModel: ObservableObject {
     /// How close the display's own hole is, or nil when there is none in reach.
     /// Set by `adopt(screen:)` and read by everything that has to know the
     /// notch is joined to something at its leading end.
-    @Published var cutout: CutoutProximity?
+    @Published var cutout: CutoutProximity? {
+        didSet {
+            if !mergesWithCutout { reservedCutoutScale = nil }
+        }
+    }
 
     /// **Whether the top edge's notch takes the display's own hole at all** —
     /// the Appearance choice, mirrored here like `surfaceStyle` so the notch
@@ -431,7 +458,7 @@ final class NotchViewModel: ObservableObject {
         // moved. Between two states the window is the same in, the depth, the
         // size and both ends ease together, which is the movement this is for.
         let joins = (cutout?.joined ?? false) != (near?.joined ?? false)
-        let stillWindow = cutout != nil && near != nil
+        let stillWindow = cutout != nil && near != nil && reservedCutoutScale == nil
         guard settled, joins, stillWindow else {
             cutout = near
             return
@@ -516,12 +543,17 @@ final class NotchViewModel: ObservableObject {
     /// The outside weekly stroke draws beyond the ring's frame without making
     /// the cell larger. Reserve that envelope only when a cell actually draws
     /// it; the whole row stays aligned even where another cell has no week.
+    private static let weeklyOverhang = max(0, NotchLayout.weeklyOutsideRadius
+        + NotchLayout.weeklyRingStroke / 2 - NotchLayout.ringDiameter / 2)
+
     var ringOverhang: CGFloat {
-        guard weeklyRing == .outside,
-              snapshots.contains(where: { $0.hasReading && $0.weeklyFraction != nil })
-        else { return 0 }
-        return max(0, NotchLayout.weeklyOutsideRadius + NotchLayout.weeklyRingStroke / 2
-            - NotchLayout.ringDiameter / 2)
+        weeklyRing == .outside && hasWeeklyRing.contains(true) ? Self.weeklyOverhang : 0
+    }
+
+    /// Only the cell against this wall can push its wing outwards.
+    func ringOverhang(at index: Int) -> CGFloat {
+        weeklyRing == .outside && hasWeeklyRing.indices.contains(index) && hasWeeklyRing[index]
+            ? Self.weeklyOverhang : 0
     }
 
     /// The housing replaces the cell's upper margin, so the outermost ring
@@ -604,6 +636,11 @@ final class NotchViewModel: ObservableObject {
         var depth: CGFloat
     }
 
+    private static let cutoutMargin = NotchLayout.slack(for: .top, maxCardHeight: 0)
+
+    /// The panel keeps its previous reservation through a visible fold.
+    var reservedCutoutScale: CGFloat?
+
     /// **The room the panel keeps along the edge, beside the display's hole.**
     ///
     /// Deliberately the same whether the notch is joined to the hole or not, and
@@ -613,6 +650,10 @@ final class NotchViewModel: ObservableObject {
     /// a little smaller, because the hardware sets the size — the headroom
     /// covers the difference, and the window never has to move.
     ///
+    /// A Size change while open and joined takes effect only after the fold has
+    /// finished or the bar has let go. Until then the old reservation keeps
+    /// the centre of every drawn and interactive region fixed.
+    ///
     /// A window frame is set in one step and cannot be animated. Anything
     /// inside it that eases while it moves is easing across the distance it
     /// moved, and joining moved it a third of the screen.
@@ -620,8 +661,14 @@ final class NotchViewModel: ObservableObject {
         guard let cutout else { return shapeLength(cellCount: cellCount) * sizeScale }
         let plain = NotchLayout.shapeLength(cellCount: cellCount, edge: edge, flare: flare,
                                             spacing: cellSpacing(cellCount: cellCount))
-        return cutout.width - 2 * NotchGeometry.cutoutOverlap
-            + 2 * (plain * requestedScale + 2 * NotchGeometry.cutoutDeepest)
+        let reach = plain * (reservedCutoutScale ?? requestedScale)
+            + 2 * NotchGeometry.cutoutDeepest - NotchGeometry.cutoutOverlap
+        // AppKit rounds the frame to whole points. Round the origin first so
+        // the panel centre stays on the housing, even on a narrow display.
+        let margin = Self.cutoutMargin
+        let half = cutout.width / 2 + reach + margin
+        let origin = (screenSize.width / 2 - half).rounded()
+        return screenSize.width - 2 * origin - 2 * margin
     }
 
     /// **Every drawn copy of the notch.**
@@ -640,17 +687,18 @@ final class NotchViewModel: ObservableObject {
 
     var wings: [Wing] { wings(looseLayout: looseLayoutMetrics) }
 
-    func wings(looseLayout: LooseLayoutMetrics) -> [Wing] {
+    func wings(looseLayout: LooseLayoutMetrics, expanded: Bool? = nil) -> [Wing] {
         #if DEBUG
         wingEvaluationCount += 1
         #endif
-        let drawn = notchLength * sizeScale
+        let open = expanded ?? isExpanded
+        let drawn = (open ? shapeLength : restingLength) * sizeScale
         let slack = slack(cellCount: snapshots.count, looseLayout: looseLayout)
         let depth = notchDepth(looseLayout: looseLayout)
         guard let cutout else {
             let centre = slack + shapeLength * sizeScale / 2
             let restingCentre = centre - (looseHole == nil ? 0 : alongOffset)
-            return [Wing(id: 0, lead: (isExpanded ? centre : restingCentre) - drawn / 2,
+            return [Wing(id: 0, lead: (open ? centre : restingCentre) - drawn / 2,
                          onTheLeft: false, cellIndices: snapshots.indices,
                          length: drawn, depth: depth)]
         }
@@ -674,13 +722,11 @@ final class NotchViewModel: ObservableObject {
         let rightIndices = leftCount..<snapshots.count
         let carryingIndices = splitsCellsAcrossCutout
             ? (carryingLeft ? leftIndices : rightIndices) : snapshots.indices
-        let carryingLength = splitsCellsAcrossCutout && isExpanded
-            ? mergedWingLength(cellCount: carryingIndices.count) * sizeScale : drawn
         let carrying = Wing(id: 0,
                             lead: lead(onTheLeft: carryingLeft, overlap: cutout.overlap,
-                                       length: carryingLength),
+                                       length: drawn),
                             onTheLeft: carryingLeft, cellIndices: carryingIndices,
-                            length: carryingLength, depth: depth)
+                            length: drawn, depth: depth)
 
         // **And the notch widening on the other side** — always exactly the
         // hole's depth, ending in the same curve as the side with the readings,
@@ -694,11 +740,11 @@ final class NotchViewModel: ObservableObject {
         let otherIndices = splitsCellsAcrossCutout
             ? (otherLeft ? leftIndices : rightIndices) : 0..<0
         let widened: CGFloat
-        if splitsCellsAcrossCutout && isExpanded {
-            widened = mergedWingLength(cellCount: otherIndices.count) * sizeScale
+        if splitsCellsAcrossCutout && open {
+            widened = mergedWingLength(otherIndices, onTheLeft: otherLeft) * sizeScale
         } else {
             widened = mergesWithCutout || revealsTheOtherCopy
-                ? (readsAcrossTheCutout ? min(drawn, readingAcrossLength * sizeScale) : drawn) : 0
+                ? (readsAcrossTheCutout && open ? readingAcrossLength * sizeScale : drawn) : 0
         }
         let other = Wing(id: 1,
                          lead: lead(onTheLeft: otherLeft, overlap: otherOverlap, length: widened),
@@ -1026,14 +1072,15 @@ final class NotchViewModel: ObservableObject {
         return (lead, end - lead)
     }
 
-    /// How much of the hardware's own height a ring may use, as a fraction of
-    /// the design ring.
+    /// How much of the hardware's own height a ring may use depends on
+    /// whether it carries its percentage.
     ///
     /// The strips either side are the menu bar's height — 38pt on the current
     /// hardware — where a design ring is 44pt and a whole cell, with its
     /// percentage below it, is about 67pt. So the ring shrinks to fit between
-    /// the bezel and the hole's bottom edge, and the percentage goes: there is
-    /// no second line to put it on.
+    /// the bezel and the hole's bottom edge, with room for the second line
+    /// only when requested.
+    ///
     /// Where the first cell starts inside the shape.
     ///
     /// The one source for it. `ringCenter` and the view's own leading padding
@@ -1044,14 +1091,13 @@ final class NotchViewModel: ObservableObject {
     var cellsLeadIn: CGFloat { cellsLeadIn(in: cellWing) }
 
     func cellsLeadIn(in wing: Wing) -> CGFloat {
-        guard splitsCellsAcrossCutout else {
+        guard mergesWithCutout, let first = wing.cellIndices.first else {
             return leadAllowance + NotchLayout.padStart(for: edge)
         }
-        // The visible wall-to-rim clearance matches the rim-to-rim gap
-        // between adjacent rings: pitch minus diameter, or cellSpacing.
-        // The far end keeps its flare and padding; the join stays buried.
+        // The far end keeps its flare and padding. The join stays buried,
+        // with the innermost painted rim against the visible wall.
         return wing.onTheLeft ? flare + NotchLayout.padStart(for: edge)
-            : cutoutBleed + cellSpacing
+            : cutoutBleed + ringOverhang(at: first)
     }
 
     /// Partition in reading order, with the spare cell on the chosen side.
@@ -1060,13 +1106,13 @@ final class NotchViewModel: ObservableObject {
         count / 2 + (count.isMultiple(of: 2) || cutoutOddSide == .right ? 0 : 1)
     }
 
-    /// Each populated wing pays for its own body, one far flare, and the
-    /// buried join. Replace the body's join-side padding with the inter-ring gap.
-    func mergedWingLength(cellCount: Int) -> CGFloat {
-        NotchLayout.bodyLength(cellCount: cellCount, edge: edge, spacing: cellSpacing)
-            + flare + cutoutBleed + cellSpacing - NotchLayout.padStart(for: edge)
+    /// Keep the far flare and padding. At the join only the outside stroke
+    /// of the innermost ring needs room beyond the cell's frame.
+    private func mergedWingLength(_ indices: Range<Int>, onTheLeft: Bool) -> CGFloat {
+        let inner = onTheLeft ? indices.upperBound - 1 : indices.lowerBound
+        return NotchLayout.bodyLength(cellCount: indices.count, edge: edge, spacing: cellSpacing)
+            + flare + cutoutBleed + ringOverhang(at: inner) - NotchLayout.padStart(for: edge)
     }
-
 
     /// **The notch's shape, configured.** Build it here and nowhere else.
     ///
@@ -1168,8 +1214,7 @@ final class NotchViewModel: ObservableObject {
     /// **Whether the one ring's percentage is on the other side of the Mac's
     /// notch.**
     ///
-    /// Merged, with a single ring, the notch widens the Mac's by the same on
-    /// either side and only one side has anything to carry. So the percentage
+    /// Merged, with a single ring, only one side has a ring to carry. So the percentage
     /// goes on the other, level with the ring and in the middle of that side's
     /// open run: the ring keeps the whole of the depth, and the pair reads as
     /// one thing across the Mac's notch. With more rings each keeps its
@@ -1181,7 +1226,7 @@ final class NotchViewModel: ObservableObject {
     /// **Where the percentage across the Mac's notch is drawn**, in design
     /// points out from its side's wall end: the ring's own margin out from the
     /// Mac's notch — the gap the ring keeps from the bar's edges — and as wide
-    /// as the number, or as the side allows when the side cannot be longer.
+    /// as the number. The shorter ring wing does not constrain the other side.
     ///
     /// Held against the Mac's notch so it reads as belonging to it. Centred in
     /// a side as long as the ring's, a short one like "9%" floated half a side
@@ -1190,8 +1235,7 @@ final class NotchViewModel: ObservableObject {
         let scale = max(sizeScale, 0.0001)
         let wall = (cutout?.overlap ?? NotchGeometry.cutoutOverlap) / scale
         let from = wall + NotchLayout.ringMargin(for: edge)
-        let room = cellWing.length / scale - flare - drawnCornerRadius
-        return from...max(from, min(from + readingAcrossTextWidth, room))
+        return from...(from + readingAcrossTextWidth)
     }
 
     /// The width of the percentage across the Mac's notch, in design points,
@@ -1765,9 +1809,10 @@ final class NotchViewModel: ObservableObject {
     /// model back. Taking the count as an argument is the only way to be sure
     /// the panel is sized for the list that caused the change.
     func shapeLength(cellCount: Int) -> CGFloat {
-        if mergesWithCutout && cellCount > 1 {
+        if mergesWithCutout && cellCount > 0 {
             let leftCount = leftCellCount(of: cellCount)
-            return mergedWingLength(cellCount: carriedOnTheLeft ? leftCount : cellCount - leftCount)
+            let indices = cellCount == 1 ? 0..<1 : (carriedOnTheLeft ? 0..<leftCount : leftCount..<cellCount)
+            return mergedWingLength(indices, onTheLeft: carriedOnTheLeft)
         }
         return NotchLayout.bodyLength(cellCount: cellCount, edge: edge,
                                spacing: cellSpacing(cellCount: cellCount))

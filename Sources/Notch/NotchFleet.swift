@@ -456,6 +456,13 @@ final class NotchFleet {
         }
     }
 
+    /// Only open a notch for a size preview if the setting can resize it.
+    func previewSize() {
+        for controller in controllers.values where !controller.model.mergesWithCutout {
+            controller.peek(for: 1.2, focusing: nil)
+        }
+    }
+
     /// Shows a usage reset notification modal on every panel.
     /// Returns whether at least one notch had somewhere to show the card. With
     /// every notch hidden the alert would otherwise vanish without a trace.
