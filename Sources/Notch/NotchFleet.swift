@@ -31,6 +31,8 @@ final class NotchFleet {
     private var edge: NotchEdge
     private var visibility: NotchVisibility = .onHover
     private var keepOpen: NotchKeepOpen = .off
+    private var hoverSize: NotchSize?
+    private var readingsBeforeMerge = false
     private var toggleWhenActive: (() -> Void)?
     private var toggleAlways: (() -> Void)?
     /// The preference is on and any provider has a session busy or waiting on you.
@@ -224,14 +226,15 @@ final class NotchFleet {
             .store(in: &cancellables)
 
         preferences.$keepOpenWhileSessionActive
-            .combineLatest(preferences.$alwaysKeepOpen)
-            .map { enabled, always -> NotchKeepOpen in
-                enabled ? (always ? .always : .whenActive) : .off
-            }
-            .removeDuplicates()
-            .sink { [weak self] mode in
-                self?.keepOpen = mode
-                self?.applyHolds()
+            .combineLatest(preferences.$alwaysKeepOpen, preferences.$changeSizeOnHover, preferences.$hoverSize)
+            .combineLatest(preferences.$notchJoinsCutout)
+            .sink { [weak self, weak preferences] choices, _ in
+                guard let self else { return }
+                let (enabled, always, changeSize, size) = choices
+                keepOpen = enabled ? (always ? .always : .whenActive) : .off
+                hoverSize = enabled && changeSize ? size : nil
+                readingsBeforeMerge = hoverSize != nil && preferences?.readingsBeforeMerge == true
+                applyHolds()
             }
             .store(in: &cancellables)
     }
@@ -486,7 +489,7 @@ final class NotchFleet {
 
     /// Only open a notch for a size preview if the setting can resize it.
     func previewSize() {
-        for controller in controllers.values where !controller.model.mergesWithCutout {
+        for controller in controllers.values where !controller.model.baseMergesWithCutout {
             controller.peek(for: 1.2, focusing: nil)
         }
     }
@@ -527,7 +530,8 @@ final class NotchFleet {
     private func applyHolds() {
         let active = sessionActive
         for controller in controllers.values {
-            controller.apply(keepOpen: keepOpen, sessionActive: active)
+            controller.apply(keepOpen: keepOpen, sessionActive: active,
+                             hoverSize: hoverSize, readingsBeforeMerge: readingsBeforeMerge)
         }
     }
 
@@ -680,7 +684,8 @@ final class NotchFleet {
         controller.model.sessions = sessions
         controller.model.now = Date()
         controller.apply(visibility)
-        controller.apply(keepOpen: keepOpen, sessionActive: sessionActive)
+        controller.apply(keepOpen: keepOpen, sessionActive: sessionActive,
+                         hoverSize: hoverSize, readingsBeforeMerge: readingsBeforeMerge)
         controller.show()
         return controller
     }

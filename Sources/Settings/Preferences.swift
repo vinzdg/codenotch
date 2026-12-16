@@ -462,6 +462,16 @@ final class Preferences: ObservableObject {
         didSet { defaults.set(notchJoinsCutout, forKey: Keys.notchJoinsCutout) }
     }
 
+    @Published var changeSizeOnHover: Bool {
+        didSet { defaults.set(changeSizeOnHover, forKey: Keys.changeSizeOnHover) }
+    }
+
+    @Published var hoverSize: NotchSize {
+        didSet { defaults.set(hoverSize.rawValue, forKey: Keys.hoverSize) }
+    }
+
+    var readingsBeforeMerge: Bool { defaults.bool(forKey: Keys.showsNotchReadingsBeforeMerge) }
+
     /// A merged bar pays for readings by shrinking its rings, so hide them on
     /// entry. Keep the earlier choice across relaunches, and restore it on exit
     /// without undoing readings switched on while merged. The top nudge changes
@@ -903,6 +913,8 @@ final class Preferences: ObservableObject {
         static let ringOrder = "ringOrder"
         static let hideDepletedAccounts = "hideDepletedAccounts"
         static let keepOpenWhileSessionActive = "keepOpenWhileSessionActive"
+        static let changeSizeOnHover = "changeSizeOnHover"
+        static let hoverSize = "hoverSize"
         static let alwaysKeepOpen = "alwaysKeepOpen"
         static let claudeDailyPaceRing = "claudeDailyPaceRing"
         static let weeklyHeadline = "weeklyHeadline"
@@ -1420,6 +1432,8 @@ final class Preferences: ObservableObject {
                 : defaults.bool(forKey: Keys.autoOrderByRemaining) ? .remaining : .manual)
         self.hideDepletedAccounts = defaults.bool(forKey: Keys.hideDepletedAccounts)
         self.keepOpenWhileSessionActive = defaults.bool(forKey: Keys.keepOpenWhileSessionActive)
+        self.changeSizeOnHover = defaults.bool(forKey: Keys.changeSizeOnHover)
+        self.hoverSize = defaults.string(forKey: Keys.hoverSize).flatMap(NotchSize.init(rawValue:)) ?? .medium
         self.alwaysKeepOpen = defaults.bool(forKey: Keys.alwaysKeepOpen)
 
         self.weeklyRing = defaults.string(forKey: Keys.weeklyRing)

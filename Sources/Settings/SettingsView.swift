@@ -1450,6 +1450,28 @@ struct SettingsView: View {
                     .animation(NotchMotion.respectingReduceMotion(NotchMotion.unfold, reduceMotion)) { content in
                         content.opacity(preferences.keepOpenWhileSessionActive ? 1 : 0.4)
                     }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Toggle(L10n.t("Change size on hover"), isOn: $preferences.changeSizeOnHover)
+                        Picker(L10n.t("Hover size"), selection: $preferences.hoverSize) {
+                            ForEach(NotchSize.allCases) { Text($0.title).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .disabled(!preferences.changeSizeOnHover)
+                        .animation(NotchMotion.respectingReduceMotion(NotchMotion.unfold, reduceMotion)) {
+                            $0.opacity(preferences.keepOpenWhileSessionActive && !preferences.changeSizeOnHover ? 0.4 : 1)
+                        }
+                        Text(L10n.t("The notch never gets smaller on hover."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.leading, 20)
+                    .disabled(!preferences.keepOpenWhileSessionActive)
+                    .animation(NotchMotion.respectingReduceMotion(NotchMotion.unfold, reduceMotion)) {
+                        $0.opacity(preferences.keepOpenWhileSessionActive ? 1 : 0.4)
+                    }
                 }
 
                 Picker(L10n.t("Auto-hide"), selection: $preferences.autoHideMode) {

@@ -198,7 +198,7 @@ final class NotchViewModel: ObservableObject {
         willSet {
             // A slider can send dozens of values while the hardware owns the
             // scale. Save them without invalidating the entire drawn notch.
-            if !mergesWithCutout && newValue != requestedScale { objectWillChange.send() }
+            if !baseMergesWithCutout && newValue != requestedScale { objectWillChange.send() }
         }
     }
 
@@ -221,7 +221,7 @@ final class NotchViewModel: ObservableObject {
     /// documents: one that is missed draws a shape at one scale with its
     /// contents laid out at another.
     var sizeScale: CGFloat {
-        get { mergedScale ?? requestedScale }
+        get { mergedScale ?? barScale }
         set { requestedScale = newValue }
     }
     /// Mirrors the persisted Appearance choice so the separate notch window
@@ -322,16 +322,38 @@ final class NotchViewModel: ObservableObject {
     var plainBarLength: CGFloat {
         NotchLayout.shapeLength(cellCount: snapshots.count, edge: edge, flare: flare,
                                 spacing: cellSpacing(cellCount: snapshots.count))
-            * requestedScale
+            * barScale
     }
 
     /// How close the display's own hole is, or nil when there is none in reach.
     /// Set by `adopt(screen:)` and read by everything that has to know the
     /// notch is joined to something at its leading end.
-    @Published var cutout: CutoutProximity? {
-        didSet {
-            if !mergesWithCutout { reservedCutoutScale = nil }
+    @Published private var baseCutout: CutoutProximity?
+    var cutout: CutoutProximity? {
+        get { hoveringOverHousing ? nil : baseCutout }
+        set {
+            baseCutout = newValue
+            if !baseMergesWithCutout { reservedCutoutScale = nil }
         }
+    }
+
+    var baseMergesWithCutout: Bool { baseCutout?.joined == true }
+    @Published var hoverSize: NotchSize?
+    @Published var isHoverSized = false
+    @Published var readingsBeforeMerge = false
+    var dragScale: CGFloat?
+    var dragShowsReading: Bool?
+
+    // Measuring either endpoint must not publish a temporary change to SwiftUI.
+    private var measuringHover: Bool?
+    private var presentingHover: Bool { measuringHover ?? isHoverSized }
+    private var hoveringOverHousing: Bool { presentingHover && baseMergesWithCutout }
+    var morphsFromHousing: Bool { hoverSize != nil && baseMergesWithCutout }
+
+    private var barScale: CGFloat {
+        if let dragScale { return dragScale }
+        guard presentingHover, let hoverSize else { return requestedScale }
+        return max(hoverSize.scale, hardwareScale ?? requestedScale)
     }
 
     /// **Whether the top edge's notch takes the display's own hole at all** —
@@ -353,10 +375,15 @@ final class NotchViewModel: ObservableObject {
     var splitsCellsAcrossCutout: Bool { mergesWithCutout && snapshots.count > 1 }
 
     /// The display's own hole while the notch is drawn *out of* it rather than
-    /// joined to it — `nil` on every other edge, on a display without one, and
-    /// whenever `joinsCutout` is on. Its depth is the band the contents have to
-    /// clear, because nothing drawn in it is on screen.
-    @Published var looseHole: HardwareNotch?
+    /// joined to it, including the temporary bar on hover. Its depth is the
+    /// band the contents must clear to stay on screen.
+    @Published private var baseLooseHole: HardwareNotch?
+    private var hoverHole: HardwareNotch?
+    var looseHole: HardwareNotch? { presentingHover ? hoverHole : baseLooseHole }
+
+    // A joined offset measures burial in a wall. The loose bar starts at the
+    // centre, just as it would after turning off Merge into Notch.
+    var presentationOffset: CGFloat { hoveringOverHousing ? 0 : alongOffset }
 
     /// Where a ring's centre falls along the panel, on a given copy of the bar.
     func ringAlong(index: Int, in wing: Wing, spacing: CGFloat? = nil) -> CGFloat {
@@ -433,10 +460,24 @@ final class NotchViewModel: ObservableObject {
         // Asked only for a loose top edge: the other edges never consult the
         // hardware, and a screen stood in for by a test may not answer.
         let hole = !joinsCutout && edge == .top ? screen.hardwareNotch : nil
-        let overlapsHole = abs(alongOffset) < ((hole?.width ?? 0) + plainBarLength) / 2
-        let loose = overlapsHole ? hole : nil
-        if looseHole != loose { looseHole = loose }
-        guard cutout != near else { return }
+        func overlap(at scale: CGFloat) -> HardwareNotch? {
+            guard let hole else { return nil }
+            let length = NotchLayout.shapeLength(cellCount: snapshots.count, edge: edge, flare: flare,
+                                                 spacing: cellSpacing)
+            return abs(alongOffset) < (hole.width + length * scale) / 2 ? hole : nil
+        }
+        let loose = overlap(at: dragScale ?? requestedScale)
+        if baseLooseHole != loose { baseLooseHole = loose }
+        if let hoverSize {
+            // A carried bar already has a dip. Adding the loose layout's
+            // housing band as well puts its rings outside that outline.
+            if let near, near.joined {
+                hoverHole = HardwareNotch(width: near.width, height: near.depth)
+            } else {
+                hoverHole = overlap(at: dragScale ?? max(requestedScale, hoverSize.scale))
+            }
+        }
+        guard baseCutout != near else { return }
 
         // **The one change worth animating is taking the hole or letting go of
         // it**, and nothing else here is that.
@@ -453,9 +494,9 @@ final class NotchViewModel: ObservableObject {
         // easing anything while it moves is easing across the distance it
         // moved. Between two states the window is the same in, the depth, the
         // size and both ends ease together, which is the movement this is for.
-        let joins = (cutout?.joined ?? false) != (near?.joined ?? false)
-        let stillWindow = cutout != nil && near != nil && reservedCutoutScale == nil
-        guard settled, joins, stillWindow else {
+        let joins = (baseCutout?.joined ?? false) != (near?.joined ?? false)
+        let stillWindow = baseCutout != nil && near != nil && reservedCutoutScale == nil
+        guard settled, joins, stillWindow, !isHoverSized else {
             cutout = near
             return
         }
@@ -490,8 +531,12 @@ final class NotchViewModel: ObservableObject {
     /// that is switched off comes straight off the ring.
     var contentDepth: CGFloat {
         guard mergesWithCutout else { return NotchLayout.bodyDepth(for: edge) }
-        return 2 * NotchLayout.ringMargin(for: edge)
-            + (showsCellReading ? NotchLayout.cellExtent : NotchLayout.ringDiameter)
+        return mergedContentDepth
+    }
+
+    private var mergedContentDepth: CGFloat {
+        2 * NotchLayout.ringMargin(for: edge)
+            + (showsNotchReadings && snapshots.count != 1 ? NotchLayout.cellExtent : NotchLayout.ringDiameter)
     }
 
     /// **The scale at which the notch is exactly the Mac's own notch.**
@@ -507,9 +552,11 @@ final class NotchViewModel: ObservableObject {
     /// The bezel bleed is in it because the shape is pushed that far past the top
     /// of the screen: the row that has to land on the hole's bottom edge is that
     /// much further down the shape.
-    var mergedScale: CGFloat? {
-        guard let cutout, cutout.joined, contentDepth > 0 else { return nil }
-        return (cutout.depth + NotchRootView.bezelBleed) / contentDepth
+    var mergedScale: CGFloat? { mergesWithCutout ? hardwareScale : nil }
+
+    private var hardwareScale: CGFloat? {
+        guard let baseCutout, baseCutout.joined else { return nil }
+        return (baseCutout.depth + NotchRootView.bezelBleed) / mergedContentDepth
     }
 
     /// How much of the shape's leading end is buried in the hole, in the
@@ -657,7 +704,7 @@ final class NotchViewModel: ObservableObject {
         guard let cutout else { return shapeLength(cellCount: cellCount) * sizeScale }
         let plain = NotchLayout.shapeLength(cellCount: cellCount, edge: edge, flare: flare,
                                             spacing: cellSpacing(cellCount: cellCount))
-        let reach = plain * (reservedCutoutScale ?? requestedScale)
+        let reach = plain * (presentingHover || dragScale != nil ? barScale : reservedCutoutScale ?? requestedScale)
             + 2 * NotchGeometry.cutoutDeepest - NotchGeometry.cutoutOverlap
         // AppKit rounds the frame to whole points. Round the origin first so
         // the panel centre stays on the housing, even on a narrow display.
@@ -675,6 +722,9 @@ final class NotchViewModel: ObservableObject {
     #if DEBUG
     // Counts make repeated layout evaluation testable without timing assertions.
     // They are absent from Release builds and never cache model values.
+    var layerForTesting: ((String, Wing, SideNotchShape, CGFloat) -> Void)?
+    var glassSampleForTesting: Color?
+    var bodyEvaluatedForTesting: (() -> Void)?
     var cellAppearedForTesting: ((String) -> Void)?
     private(set) var wingEvaluationCount = 0
     private(set) var cardHeightEvaluationCount = 0
@@ -693,7 +743,7 @@ final class NotchViewModel: ObservableObject {
         let depth = notchDepth(looseLayout: looseLayout)
         guard let cutout else {
             let centre = slack + shapeLength * sizeScale / 2
-            let restingCentre = centre - (looseHole == nil ? 0 : alongOffset)
+            let restingCentre = centre - (looseHole == nil ? 0 : presentationOffset)
             return [Wing(id: 0, lead: (open ? centre : restingCentre) - drawn / 2,
                          onTheLeft: false, cellIndices: snapshots.indices,
                          length: drawn, depth: depth)]
@@ -980,7 +1030,7 @@ final class NotchViewModel: ObservableObject {
         }
         return slack(cellCount: snapshots.count, looseLayout: looseLayout)
             + (shapeLength - restingLength) * sizeScale / 2
-            - (looseHole == nil ? 0 : alongOffset)
+            - (looseHole == nil ? 0 : presentationOffset)
     }
 
     /// How far the drawn notch reaches along the panel, from the first copy's
@@ -1011,8 +1061,13 @@ final class NotchViewModel: ObservableObject {
     /// the copies' — the notch stretching across the hole, one shape the whole
     /// way. Folded, it eases back into the hole and fades with it.
     var mergedSpan: (lead: CGFloat, length: CGFloat, depth: CGFloat)? {
+        guard cutout != nil else { return nil }
+        return mergedSpan(in: wings)
+    }
+
+    private func mergedSpan(in wings: [Wing]) -> (lead: CGFloat, length: CGFloat, depth: CGFloat)? {
         guard edge == .top, !floats, let cutout, cutout.width > 0 else { return nil }
-        let bar = cellWing
+        let bar = cellWing(in: wings)
         let drawn = wings.filter { $0.length > 0 }
         guard mergesWithCutout, !holdsOffTheCutout else {
             // Unseen until it joins — but already over everything that is
@@ -1032,6 +1087,56 @@ final class NotchViewModel: ObservableObject {
             return (middle - cutout.width / 2, cutout.width, bar.depth)
         }
         return (first.lead, last.lead + last.length - first.lead, bar.depth)
+    }
+
+    // The surface and the shared mask must keep one identity through the
+    // entire morph. Cell assignment still uses the actual wings.
+    func surfaces(in wings: [Wing]) -> [Wing] {
+        guard morphsFromHousing else { return wings }
+        if let span = mergedSpan(in: wings) {
+            return [Wing(id: 0, lead: span.lead, onTheLeft: false, cellIndices: snapshots.indices,
+                         length: span.length, depth: span.depth)]
+        }
+        var bar = cellWing(in: wings)
+        bar.depth *= sizeScale / surfaceScale
+        return [bar]
+    }
+
+    // Keeping the transform fixed at the hardware scale preserves the original
+    // pixel rounding. Only the outline dimensions interpolate, so their product
+    // with a growing scale cannot bulge wider than either endpoint.
+    var surfaceScale: CGFloat { morphsFromHousing ? hardwareScale ?? sizeScale : sizeScale }
+
+    var morphShape: SideNotchShape? {
+        guard morphsFromHousing else { return nil }
+        var shape = mergedShape
+        let ratio = sizeScale / surfaceScale
+        shape.cornerRadius *= ratio
+        shape.filletRadius = flare * ratio
+        shape.bezelHidden = NotchRootView.bezelBleed / surfaceScale
+        return shape
+    }
+
+    // Equal and opposite offsets inside and outside the scale cancel at rest.
+    // Between endpoints their product describes a quadratic arc, so the rings
+    // drop before crossing the housing. SwiftUI interpolates both transforms
+    // on the same spring, including when it reverses. No display link is needed.
+    func hoverArc(index: Int) -> CGSize {
+        guard hoveringOverHousing, let cutout = baseCutout, let base = hardwareScale else { return .zero }
+        let growth = max(0.2, sizeScale - base)
+        let padding = NotchLayout.padStart(for: edge)
+        let left = snapshots.count == 1 ? cutout.atTrailingEnd : index < leftCellCount(of: snapshots.count)
+        let outer = left ? 0 : snapshots.count - 1
+        // The bend peaks at a quarter of the sweep. Spend at most half the
+        // outer rim's clearance at the smaller scale so a reversal has room.
+        let overhang = ringOverhang(at: outer)
+        let room = max(0, padding - overhang)
+        // The inner ring needs a wider turn past the camera, but can only
+        // borrow three quarters of the gap between the two painted rims.
+        let gap = index == outer ? 0 : max(0, NotchLayout.cellSpacing - overhang - ringOverhang(at: index))
+        let sweep = min(cutout.width / 2, (2 * room + 3 * gap) * base)
+        return CGSize(width: (left ? sweep : -sweep) / growth,
+                      height: -cutout.depth * 0.65 / growth)
     }
 
     /// The outline `mergedSpan` is drawn with: the notch's plain shape, the one
@@ -1204,7 +1309,8 @@ final class NotchViewModel: ObservableObject {
     /// is a trade to offer rather than to make, and there is no floor under it:
     /// asked for, it is drawn, however small the strip leaves it.
     var showsCellReading: Bool {
-        showsNotchReadings && !readsAcrossTheCutout
+        if let dragShowsReading { return dragShowsReading }
+        return (showsNotchReadings || (hoveringOverHousing && readingsBeforeMerge)) && !readsAcrossTheCutout
     }
 
     /// **Whether the one ring's percentage is on the other side of the Mac's
@@ -1228,8 +1334,8 @@ final class NotchViewModel: ObservableObject {
     /// a side as long as the ring's, a short one like "9%" floated half a side
     /// from the notch with as much again beyond it.
     var readingAcrossRun: ClosedRange<CGFloat> {
-        let scale = max(sizeScale, 0.0001)
-        let wall = (cutout?.overlap ?? NotchGeometry.cutoutOverlap) / scale
+        let scale = max(surfaceScale, 0.0001)
+        let wall = (baseCutout?.overlap ?? NotchGeometry.cutoutOverlap) / scale
         let from = wall + NotchLayout.ringMargin(for: edge)
         return from...(from + readingAcrossTextWidth)
     }
@@ -1428,10 +1534,11 @@ final class NotchViewModel: ObservableObject {
                       height: back * (edge.alongDirection.y + inward.y))
     }
 
-    /// The whole row hangs from its widest stroke. The bleed is already in
-    /// screen points, so it is divided by the scale the row is drawn at.
+    /// The whole row hangs from its widest stroke. The surface keeps the
+    /// hardware scale through a hover, so the percentage on the opposite
+    /// wall stays put as it fades. The bleed is already in screen points.
     var mergedRingAcross: CGFloat {
-        NotchLayout.ringDiameter / 2 + ringOverhang + NotchRootView.bezelBleed / max(sizeScale, 0.0001)
+        NotchLayout.ringDiameter / 2 + ringOverhang + NotchRootView.bezelBleed / max(surfaceScale, 0.0001)
     }
 
     private var readingLift: CGFloat {
@@ -1605,7 +1712,7 @@ final class NotchViewModel: ObservableObject {
     }
 
     func travelSize(on edge: NotchEdge) -> TravelSize {
-        let scale = requestedScale
+        let scale = barScale
         let count = snapshots.count
         let spacing = cellSpacing(cellCount: count, on: edge)
         let inset = edge == .top && looseHole != nil ? looseBodyInset : 0
@@ -1622,6 +1729,75 @@ final class NotchViewModel: ObservableObject {
                 ? (NotchLayout.cellExtent - NotchLayout.ringDiameter) / 2 * scale : 0)
     }
 
+    // A single fixed window contains both independently clamped frames. Only
+    // their origins along the bezel need translating into the common space.
+    private struct HoverReservation {
+        let size: CGSize
+        let baseSlack: CGFloat
+        let hoverSlack: CGFloat
+        let wakeRect: CGRect
+        let baseRect: CGRect
+        let costRows: [Int]
+        let readingWing: Wing?
+    }
+    private var reservation: HoverReservation?
+    var readingWing: Wing? { reservation?.readingWing }
+    var foldedWakeRect: CGRect? { reservation?.wakeRect }
+    var baseHoverRect: CGRect? { isHoverSized ? reservation?.baseRect : nil }
+
+    func reservedCostRows(at index: Int) -> Int {
+        guard let rows = reservation?.costRows, rows.indices.contains(index) else { return 0 }
+        return rows[index]
+    }
+
+    func reservePanel(on screen: ScreenDescribing, cellCount: Int?, dragging: Bool) -> CGRect {
+        reservation = nil
+        func measure() -> (frame: CGRect, slack: CGFloat) {
+            let layout = looseLayoutMetrics
+            let size = panelSize(cellCount: cellCount ?? snapshots.count, looseLayout: layout)
+            let margin = slack(cellCount: snapshots.count, looseLayout: layout)
+            let frame = NotchGeometry.panelFrame(
+                for: screen, panelSize: size, edge: edge, alongOffset: presentationOffset,
+                slack: margin,
+                // The carried bar has to reach the corner before it turns.
+                trailingExtent: dragging ? 0 : trailingExtent,
+                leadingExtent: dragging ? 0 : leadingExtent,
+                heldBar: holdsOffTheCutout ? plainBarLength : nil,
+                joinsCutout: joinsCutout && !hoveringOverHousing)
+            return (frame, margin)
+        }
+        guard hoverSize != nil, !dragging else { return measure().frame }
+        defer { measuringHover = nil }
+        measuringHover = true
+        let hover = measure()
+        measuringHover = false
+        let base = measure()
+        let frame = base.frame.union(hover.frame)
+        func inset(_ rect: CGRect) -> CGFloat {
+            edge.isVertical ? frame.maxY - rect.maxY : rect.minX - frame.minX
+        }
+        func local(_ rect: CGRect, in endpoint: CGRect) -> CGRect {
+            rect.offsetBy(dx: endpoint.minX - frame.minX, dy: frame.maxY - endpoint.maxY)
+        }
+        let placement = NotchPlacement(edge: edge, panelSize: base.frame.size)
+        let open = CursorGeometry(model: self, placement: placement, expanded: true)
+        let wake = CursorGeometry(model: self, placement: placement, expanded: false).pillRect
+        // The opposite percentage is attached to a physical wall even while
+        // the surface moves. Reserve its original host in panel coordinates.
+        var reading: Wing?
+        if readsAcrossTheCutout {
+            reading = open.readingWing
+            reading?.lead += inset(base.frame)
+        }
+        reservation = HoverReservation(size: frame.size,
+                                       baseSlack: base.slack + inset(base.frame),
+                                       hoverSlack: hover.slack + inset(hover.frame),
+                                       wakeRect: local(wake, in: base.frame),
+                                       baseRect: local(open.liveRect(gripRevealed: false), in: base.frame),
+                                       costRows: snapshots.map(costRows(for:)), readingWing: reading)
+        return frame
+    }
+
     var panelSize: CGSize { panelSize(cellCount: snapshots.count) }
 
     /// How stack space maps onto the panel right now.
@@ -1632,15 +1808,16 @@ final class NotchViewModel: ObservableObject {
     /// back to the hole even when a nudge separates their centres. Reserving
     /// this in both states lets the shape fold without a window-frame jump.
     private var looseTargetSlack: CGFloat {
-        guard let looseHole else { return 0 }
-        return abs(alongOffset) + max(0, (looseHole.width - plainBarLength) / 2)
+        guard cutout == nil, let looseHole else { return 0 }
+        return abs(presentationOffset) + max(0, (looseHole.width - plainBarLength) / 2)
     }
 
     /// Room at each end of the stack, for this edge.
     var slack: CGFloat { slack(cellCount: snapshots.count) }
 
     func slack(cellCount: Int, looseLayout: LooseLayoutMetrics? = nil) -> CGFloat {
-        NotchLayout.slack(for: edge,
+        if let reservation { return presentingHover ? reservation.hoverSlack : reservation.baseSlack }
+        return NotchLayout.slack(for: edge,
                           maxCardHeight: maxCardHeight(cellCount: cellCount, looseLayout: looseLayout),
                           notchScale: sizeScale) + looseTargetSlack
     }
@@ -1838,6 +2015,7 @@ final class NotchViewModel: ObservableObject {
     /// whole panel instead left the card cropped at the small end, where the
     /// panel had shrunk around a card that had not.
     func panelSize(cellCount: Int, looseLayout: LooseLayoutMetrics? = nil) -> CGSize {
+        if let reservation { return reservation.size }
         let looseLayout = looseLayout ?? looseLayoutMetrics
         let card = maxCardHeight(cellCount: cellCount, looseLayout: looseLayout)
         return NotchPlacement.panelSize(

@@ -117,6 +117,10 @@ final class NotchWindowController {
     /// The standing visibility choice, so a peek never overrides Hidden.
     private var visibility: NotchVisibility = .onHover
     private var keepOpen: NotchKeepOpen = .off
+    private var hoverSize: NotchSize?
+    private var hoverMotion: Animation? {
+        NotchMotion.respectingReduceMotion(NotchMotion.hoverSize, reduceMotion())
+    }
     /// Set by the fleet when a session is busy or waiting.
     private var sessionActive = false
     /// Only "Show on hover" honours it. The other two modes already decide.
@@ -248,7 +252,7 @@ final class NotchWindowController {
                 let overTooltip = model.hoveredIndex
                     .flatMap(tooltipRect(index:))
                     .map { model.isExpanded && $0.contains(local) } ?? false
-                if liveRect.contains(local) || overTooltip {
+                if keepsHover(at: local, using: cursorGeometry) || overTooltip {
                     return
                 }
             }
@@ -262,17 +266,47 @@ final class NotchWindowController {
     /// visible until the spring has finished. A second fold may interrupt a
     /// reopening before the first completion arrives.
     private var foldsInFlight = 0
+    private var resizesInFlight = 0
+    private var deferredFrame: (screen: ScreenDescribing, count: Int?)?
+    private var foldedBounds: CGRect?
+    private var placedEdge: NotchEdge?
+    private var placedDisplay: CGRect?
+    private weak var placedScreen: NSScreen?
+
+    // A refresh triggered by looking at a ring can change the card budget.
+    // Leave the frame alone until even an interrupted spring has been removed.
+    private func resizeForHover(_ hovering: Bool) {
+        resizesInFlight += 1
+        let motion = hoverMotion
+        withAnimation(motion, completionCriteria: .removed) {
+            // A nil explicit spring alone still lets the view's implicit
+            // expansion animation start when opening from folded.
+            withTransaction(\.disablesAnimations, motion == nil) {
+                model.isHoverSized = hovering
+                if hovering && !model.isExpanded { model.isExpanded = true }
+            }
+        } completion: { [weak self] in
+            guard let self else { return }
+            self.resizesInFlight -= 1
+            self.finishDeferredSize()
+        }
+    }
 
     private func fold() {
         guard model.isExpanded else {
             if model.hoveredIndex != nil { model.hoveredIndex = nil }
             return
         }
+        noticeVisit = nil
         foldsInFlight += 1
-        withAnimation(NotchMotion.respectingReduceMotion(NotchMotion.unfold, reduceMotion()),
-                      completionCriteria: .removed) {
-            model.isExpanded = false
-            model.hoveredIndex = nil
+        let spring = model.isHoverSized ? NotchMotion.hoverSize : NotchMotion.unfold
+        let motion = NotchMotion.respectingReduceMotion(spring, reduceMotion())
+        withAnimation(motion, completionCriteria: .removed) {
+            withTransaction(\.disablesAnimations, model.hoverSize != nil && motion == nil) {
+                model.isExpanded = false
+                if model.isHoverSized { model.isHoverSized = false }
+                model.hoveredIndex = nil
+            }
         } completion: { [weak self] in
             guard let self else { return }
             self.foldsInFlight -= 1
@@ -281,6 +315,12 @@ final class NotchWindowController {
     }
 
     private func finishDeferredSize() {
+        guard foldsInFlight == 0, resizesInFlight == 0 else { return }
+        if let pending = deferredFrame {
+            deferredFrame = nil
+            relocate(on: pending.screen, cellCount: pending.count)
+            return
+        }
         guard !model.isExpanded, model.reservedCutoutScale != nil else { return }
         model.reservedCutoutScale = nil
         if panel != nil { relocate() }
@@ -296,6 +336,10 @@ final class NotchWindowController {
 
     private func openForHold() {
         guard !model.isExpanded || foldWork != nil || model.handlesTuckedAway else { return }
+        if model.isHoverSized, foldWork != nil {
+            if model.handlesTuckedAway { model.handlesTuckedAway = false }
+            return
+        }
         cancelHoverFold()
         guard !model.isExpanded else { return }
         withAnimation(holdMotion) { model.isExpanded = true }
@@ -304,6 +348,7 @@ final class NotchWindowController {
 
     /// Immediately folds the notch and clears pending hover timers when a full-screen app takes focus.
     func foldForFullScreen() {
+        if model.hoverSize != nil, isOptionDragging || (TodoStore.shared.editing && panel?.isKeyWindow == true) { return }
         if let peekUntil, peekUntil > Date() { return }
         foldWork?.cancel()
         foldWork = nil
@@ -574,27 +619,29 @@ final class NotchWindowController {
         relocate(on: screen, cellCount: cellCount)
     }
 
-    func relocate(on screen: NSScreen, cellCount: Int? = nil) {
+    func relocate(on screen: ScreenDescribing, cellCount: Int? = nil, immediate: Bool = false) {
+        // Defer content changes only. A faded edge move or a replacement
+        // display establishes a new coordinate space immediately, invalidating
+        // any pending work for the old one.
+        if !immediate, model.hoverSize != nil, !isOptionDragging, model.dragScale == nil,
+           resizesInFlight > 0 || foldsInFlight > 0,
+           placedEdge == model.edge, placedDisplay == screen.frameValue,
+           placedScreen === (screen as? NSScreen), panel?.alphaValue != 0 {
+            deferredFrame = (screen, cellCount)
+            return
+        }
+        placedEdge = model.edge
+        placedDisplay = screen.frameValue
+        placedScreen = screen as? NSScreen
+        deferredFrame = nil
         model.adopt(screen: screen)
         if !model.isExpanded && foldsInFlight == 0 { model.reservedCutoutScale = nil }
-        let looseLayout = model.looseLayoutMetrics
-        let size = model.panelSize(cellCount: cellCount ?? model.snapshots.count, looseLayout: looseLayout)
-        let frame = NotchGeometry.panelFrame(
-            for: screen, panelSize: size, edge: model.edge,
-            alongOffset: model.alongOffset,
-            slack: model.slack(cellCount: model.snapshots.count, looseLayout: looseLayout),
-            // In the hand, right up to the screen's end: the room kept for the
-            // handles past the notch's ends held it short of each corner, and
-            // the passage round the corner — drawn from the corner — started a
-            // step away from where the notch had stopped.
-            trailingExtent: isOptionDragging ? 0 : model.trailingExtent,
-            leadingExtent: isOptionDragging ? 0 : model.leadingExtent,
-            heldBar: model.holdsOffTheCutout ? model.plainBarLength : nil,
-            joinsCutout: model.joinsCutout
-        )
+        let frame = model.reservePanel(on: screen, cellCount: cellCount,
+                                       dragging: isOptionDragging || model.dragScale != nil)
 
         if let panel {
             if panel.frame != frame {
+                noticeVisit = nil
                 #if DEBUG
                 panelFrameSetCount += 1
                 #endif
@@ -656,7 +703,8 @@ final class NotchWindowController {
         // Use the actual panel origin: near a corner its transparent padding
         // can extend offscreen, while the tooltip itself must stay visible.
         if let panel {
-            let visible = panel.frame.intersection(screen.frame)
+            let visible = panel.frame.intersection(screen.frameValue)
+            foldedBounds = model.foldedWakeRect?.insetBy(dx: -1, dy: -1)
             let range: ClosedRange<CGFloat> = model.edge.isVertical
                 ? (panel.frame.maxY - visible.maxY)...(panel.frame.maxY - visible.minY)
                 : (visible.minX - panel.frame.minX)...(visible.maxX - panel.frame.minX)
@@ -666,7 +714,7 @@ final class NotchWindowController {
         // The frame AppKit actually gave us, which is what the flush right-hand
         // edge depends on.
         if let panel {
-            Log.usage.debug("panel \(NSStringFromRect(panel.frame), privacy: .public) on screen \(NSStringFromRect(screen.frame), privacy: .public)")
+            Log.usage.debug("panel \(NSStringFromRect(panel.frame), privacy: .public) on screen \(NSStringFromRect(screen.frameValue), privacy: .public)")
         }
         updateInteractiveRects()
     }
@@ -695,6 +743,7 @@ final class NotchWindowController {
 
     private func beginOptionDrag() {
         guard !isOptionDragging, !settling else { return }
+        noticeVisit = nil
         isOptionDragging = true
         dragStartEdge = model.edge
         defer {
@@ -825,7 +874,7 @@ final class NotchWindowController {
         // Set down: the hand lets go.
         setCursor(nil)
         // Back inside the room kept for the handles, now it is not in the hand.
-        if !model.holdsOffTheCutout { relocate() }
+        if !model.holdsOffTheCutout && model.dragScale == nil { relocate() }
         putDown()
         cursorMoved()
     }
@@ -1101,7 +1150,7 @@ final class NotchWindowController {
         } else {
             model.alongOffset = offset
         }
-        relocate()
+        placeDrag(on: screen)
         updateInteractiveRects()
     }
 
@@ -1340,6 +1389,14 @@ final class NotchWindowController {
 
     // MARK: - The notch in the hand
 
+    private func placeDrag(on screen: ScreenDescribing?) {
+        if model.hoverSize != nil, let target = screen ?? currentScreen() {
+            relocate(on: target, immediate: true)
+        } else {
+            relocate()
+        }
+    }
+
     /// The hole on the screen the notch is on, if it is on the one edge that
     /// has one and takes it. Loose placement keeps the ordinary offset all
     /// the way through the gesture, so neither pickup nor landing may convert it.
@@ -1357,16 +1414,24 @@ final class NotchWindowController {
     /// pointer — and it lets go of the hole on the fold's spring. The window is
     /// the same before and after, which is the only reason that may be eased.
     func pickUp(on screen: ScreenDescribing? = nil) {
+        if model.hoverSize != nil {
+            model.dragScale = model.sizeScale
+            model.dragShowsReading = model.showsCellReading
+        }
         guard let cutout = heldCutout(on: screen), !model.holdsOffTheCutout else { return }
-        let free = NotchGeometry.freeOffset(fromStanding: model.alongOffset,
-                                            width: cutout.width, bar: model.plainBarLength)
+        // A hovered loose bar is already centred under the camera. Pick it up
+        // there, without first moving it back to the saved wall.
+        let free = model.isHoverSized && model.baseMergesWithCutout
+            ? NotchGeometry.cutoutOverlap - (cutout.width + model.plainBarLength) / 2
+            : NotchGeometry.freeOffset(fromStanding: model.alongOffset,
+                                       width: cutout.width, bar: model.plainBarLength)
         let wasJoined = model.mergesWithCutout
         heldPointer = free
         let lift = {
             self.model.revealsTheOtherCopy = false
             self.model.holdsOffTheCutout = true
             self.model.alongOffset = free
-            self.relocate()
+            self.placeDrag(on: screen)
         }
         // Picking up after a deferred Size change also changes the panel's
         // origin. Commit the free bar and its new frame in the same step.
@@ -1390,11 +1455,17 @@ final class NotchWindowController {
     ///
     /// Put down out of reach, it stays exactly where it was put.
     func putDown(on screen: ScreenDescribing? = nil) {
+        // The free offset measures the leading tip. Its conversion back to
+        // either wall needs the length in the hand, including a frozen scale.
+        let frozen = model.dragScale != nil
+        let bar = model.plainBarLength
+        model.dragScale = nil
+        model.dragShowsReading = nil
         guard let cutout = heldCutout(on: screen), model.holdsOffTheCutout else {
+            if frozen { placeDrag(on: screen) }
             onReposition?(model.alongOffset)
             return
         }
-        let bar = model.plainBarLength
         guard let target = NotchGeometry.cutoutLanding(alongOffset: model.alongOffset,
                                                        width: cutout.width, bar: bar)
         else {
@@ -1402,7 +1473,7 @@ final class NotchWindowController {
             model.holdsOffTheCutout = false
             model.alongOffset = NotchGeometry.standingOffset(fromFree: model.alongOffset,
                                                              width: cutout.width, bar: bar)
-            relocate()
+            placeDrag(on: screen)
             updateInteractiveRects()
             onReposition?(model.alongOffset)
             return
@@ -1416,11 +1487,13 @@ final class NotchWindowController {
         // landing again. The end at the wall closes up by where it is, not on
         // the clock (see `SideNotchShape.Dip.closes`), so there is nothing
         // left to wait for.
-        withAnimation(NotchMotion.unfold) {
+        withAnimation(frozen ? nil : NotchMotion.unfold) {
+            // The next cursor evaluation owns the return to the split row.
+            // Releasing on the housing must not visit that row for one frame.
             model.revealsTheOtherCopy = false
             model.holdsOffTheCutout = false
             model.alongOffset = target
-            relocate()
+            placeDrag(on: screen)
         }
         updateInteractiveRects()
         onReposition?(model.alongOffset)
@@ -1439,7 +1512,48 @@ final class NotchWindowController {
     }
 
     private var notchRect: CGRect { cursorGeometry.notchRect }
-    private var liveRect: CGRect { cursorGeometry.liveRect(gripRevealed: gripRevealed) }
+
+    private enum Notice: Equatable {
+        case update(String), reset(UsageResetEvent)
+    }
+
+    // A notice can move out from under the pointer that grew the bar.
+    // Remember only a real entry, and forget it on the first exit. The
+    // previous point prevents a shrinking card from waking itself again.
+    private var noticeVisit: (notice: Notice, point: CGPoint, entered: CGRect?)?
+
+    private func overNotice(at point: CGPoint, using geometry: CursorGeometry) -> Bool {
+        let notice: Notice
+        if let prompt = model.updatePrompt {
+            notice = .update(prompt.version)
+        } else if model.hoveredIndex == nil, let event = model.activeResetAlert {
+            notice = .reset(event)
+        } else {
+            if noticeVisit != nil { noticeVisit = nil }
+            return false
+        }
+        guard let rect = geometry.visibleCardRect.map(geometry.cardClickRect) else { return false }
+        let previous = noticeVisit?.notice == notice ? noticeVisit : nil
+        let inside = rect.contains(point)
+        var entered = previous?.entered
+        if entered?.contains(point) == false { entered = nil }
+        if !model.isHoverSized, inside, previous?.point != point { entered = rect }
+        if previous?.point != point || entered != previous?.entered {
+            noticeVisit = (notice, point, entered)
+        }
+        return entered != nil || (model.isHoverSized && inside)
+    }
+
+    // The original wings still count for hover after they move away from the
+    // pointer. Only the current geometry is passed to the panel for clicks.
+    private func keepsHover(at point: CGPoint, using geometry: CursorGeometry) -> Bool {
+        if model.hoverSize != nil, model.isExpanded {
+            if overNotice(at: point, using: geometry) { return true }
+            if model.baseHoverRect?.contains(point) == true { return true }
+        }
+        return geometry.liveRect(gripRevealed: gripRevealed).contains(point)
+    }
+
     private func isOverHandle(_ local: CGPoint) -> Bool { cursorGeometry.isOverHandle(local) }
     private func isOverGrip(_ local: CGPoint) -> Bool { cursorGeometry.isOverGrip(local) }
     private func tooltipRect(index: Int) -> CGRect? { cursorGeometry.tooltipRect(index: index) }
@@ -1452,7 +1566,7 @@ final class NotchWindowController {
     /// open until it is answered — see `UpdateCard`.
     func apply(updatePrompt: UpdatePrompt?) {
         let arriving = model.updatePrompt == nil && updatePrompt != nil
-        withAnimation(.spring(response: 0.4, dampingFraction: 0.82)) {
+        withAnimation(model.hoverSize == nil ? NotchMotion.prompt : hoverMotion) {
             model.updatePrompt = updatePrompt
         }
         if arriving, visibility != .hidden, panel != nil {
@@ -1467,12 +1581,16 @@ final class NotchWindowController {
     private func updateInteractiveRects(using evaluation: CursorGeometry? = nil) {
         let geometry = evaluation ?? cursorGeometry
         var rects = [geometry.clickRect(gripRevealed: gripRevealed)]
-        if let card = geometry.updateCardRect { rects.append(card) }
-        if model.isExpanded, let event = model.activeResetAlert, let card = geometry.resetCardRect(event: event) {
-            rects.append(card)
-        }
-        if model.isExpanded, let index = model.hoveredIndex, let card = geometry.tooltipRect(index: index) {
-            rects.append(card)
+        if model.hoverSize == nil {
+            if let card = geometry.updateCardRect { rects.append(card) }
+            if model.isExpanded, let event = model.activeResetAlert, let card = geometry.resetCardRect(event: event) {
+                rects.append(card)
+            }
+            if model.isExpanded, let index = model.hoveredIndex, let card = geometry.tooltipRect(index: index) {
+                rects.append(card)
+            }
+        } else if let card = geometry.visibleCardRect {
+            rects.append(geometry.cardClickRect(card))
         }
         hostingView?.interactiveRects = rects
         if let panel {
@@ -1620,7 +1738,7 @@ final class NotchWindowController {
     /// Panel-local input also lets tests exercise the real callback without
     /// moving the system pointer or posting mouse events.
     func cursorMoved(at local: CGPoint) {
-        guard let panel, !isOptionDragging else { return }
+        guard let panel, !isOptionDragging, visibility != .hidden || hoverSize == nil else { return }
         // Typing in the tasks card: the pointer's wanderings do not fold it.
         // Reaching for another ring is not a wandering, though: that ends the
         // typing and the other card comes up as it always does.
@@ -1636,31 +1754,35 @@ final class NotchWindowController {
         if pointerIsAway(from: panel, at: local) { return }
         var geometry = cursorGeometry
         let wasExpanded = model.isExpanded
-        let overTooltip = model.hoveredIndex
+        let allowsTooltip = model.hoverSize == nil || model.updatePrompt == nil
+        let overTooltip = allowsTooltip && (model.hoveredIndex
             .flatMap(geometry.tooltipRect(index:))
-            .map { model.isExpanded && $0.contains(local) } ?? false
+            .map { model.isExpanded && $0.contains(local) } ?? false)
         // The fold setting gates this check as surely as the one in
         // handleActiveSpaceOrAppChange: left ungated, the hover fold out-votes
         // "Always show" under a full-screen app while the other path keeps
         // restoring it — the notch ends up folding on every poll.
-        let inWake = geometry.liveRect(gripRevealed: gripRevealed).contains(local)
+        let inWake = keepsHover(at: local, using: geometry)
         let onPill = model.isExpanded || geometry.restingRect.contains(local)
         if !inWake || onPill { resetBand() }
         let wakes = inWake && (onPill || bandDwellElapsed())
         let overCell = wasExpanded && geometry.cellIndex(at: local) != nil
-        setExpanded(wakes || overTooltip || overCell,
+        let wasHoverSized = model.isHoverSized
+        setExpanded(wakes || overTooltip || overCell, pointer: true,
                     ignoreAlwaysOn: shouldFoldForActiveAppOrWindow)
         // Opening calls onLook, which may change content, scale or placement
         // synchronously. Never carry the folded evaluation across that call.
         // Staying folded calls nothing and changes nothing the evaluation
         // read, so it is kept: rebuilt on every event, a pointer passing a
         // folded notch measured it twice.
-        if !wasExpanded && model.isExpanded { geometry = cursorGeometry }
+        if (!wasExpanded && model.isExpanded) || wasHoverSized != model.isHoverSized {
+            geometry = cursorGeometry
+        }
 
         var target: Int?
-        if model.isExpanded, let cell = geometry.cellIndex(at: local) {
+        if allowsTooltip, model.isExpanded, noticeVisit?.entered == nil, let cell = geometry.cellIndex(at: local) {
             target = cell
-        } else if model.isExpanded, let current = model.hoveredIndex,
+        } else if allowsTooltip, model.isExpanded, let current = model.hoveredIndex,
                   let card = geometry.tooltipRect(index: current),
                   card.contains(local) {
             target = current
@@ -1697,7 +1819,7 @@ final class NotchWindowController {
             clearHoverWork?.cancel()
             clearHoverWork = nil
             if model.hoveredIndex != target {
-                withAnimation(.spring(response: 0.18, dampingFraction: 0.85)) {
+                withAnimation(model.hoverSize == nil ? NotchMotion.selectCell : hoverMotion) {
                     model.hoveredIndex = target
                 }
                 // The hovered-index subscriber also calls onLook synchronously.
@@ -1741,9 +1863,15 @@ final class NotchWindowController {
         else { return false }
         // A point of slack, so a region a hair past the panel's edge in
         // floating point is never skipped.
+        if let foldedBounds { return !foldedBounds.contains(local) }
         return !CGRect(origin: .zero, size: panel.frame.size)
             .insetBy(dx: -1, dy: -1)
             .contains(local)
+    }
+
+    private var holdsOpen: Bool {
+        model.isPinned || holdsForSession || model.updatePrompt != nil
+            || (peekUntil.map { $0 > Date() } ?? false)
     }
 
     /// Opens on contact, folds shut after a pause — unless it has been pinned
@@ -1752,24 +1880,27 @@ final class NotchWindowController {
     /// `ignoreAlwaysOn` is only read when it can change the outcome — a fold
     /// about to be scheduled on a notch that "Always show" would otherwise
     /// hold open — because answering it asks WindowServer.
-    private func setExpanded(_ wanted: Bool, ignoreAlwaysOn: @autoclosure () -> Bool = false) {
+    private func setExpanded(_ wanted: Bool, pointer: Bool = false, ignoreAlwaysOn: @autoclosure () -> Bool = false) {
         if wanted {
             foldWork?.cancel()
             foldWork = nil
             // Back before it folded: the arcs come out again.
             if model.handlesTuckedAway { model.handlesTuckedAway = false }
-            guard !model.isExpanded else { return }
-            withAnimation(NotchMotion.unfold) { model.isExpanded = true }
-            onLook?()
+            let opening = !model.isExpanded
+            let resize = pointer && model.hoverSize != nil && !model.isHoverSized
+            guard opening || resize else { return }
+            if resize {
+                resizeForHover(true)
+            } else {
+                withAnimation(model.hoverSize == nil ? NotchMotion.unfold : holdMotion) { model.isExpanded = true }
+            }
+            if opening { onLook?() }
             return
         }
 
-        // An update offered holds it open until it is answered.
-        if model.updatePrompt != nil { return }
-        // A peek holds the notch open for its own duration; only after that
-        // does the pointer get a say again.
-        if let peekUntil, peekUntil > Date() { return }
-        guard model.isExpanded, foldWork == nil, !model.isPinned, !holdsForSession else { return }
+        guard model.isExpanded, foldWork == nil else { return }
+        let held = holdsOpen
+        guard !held || model.isHoverSized else { return }
         // Pinned is settled above; what is left to decide is whether "Always
         // show" holds it, and only a frontmost full-screen app overrules that.
         let ignoresAlwaysOn = model.isAlwaysOn && ignoreAlwaysOn()
@@ -1777,9 +1908,13 @@ final class NotchWindowController {
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                let stillHoldsOpen = self.model.isPinned || self.holdsForSession || (self.model.isAlwaysOn && !ignoresAlwaysOn)
-                guard !stillHoldsOpen else {
+                let held = self.model.hoverSize == nil ? (self.model.isPinned || self.holdsForSession) : self.holdsOpen
+                if held || (self.model.isAlwaysOn && !ignoresAlwaysOn) {
                     self.foldWork = nil
+                    if self.model.isHoverSized {
+                        self.resizeForHover(false)
+                        self.updateInteractiveRects()
+                    }
                     return
                 }
                 self.fold()
@@ -1799,14 +1934,15 @@ final class NotchWindowController {
         let turnBack: TimeInterval = fromHandle ? SettingsOrb.turnsBack : 0
         // The arcs start home, while the notch is still open to go into — it
         // folds once they are in.
-        if turnBack > 0 {
+        if !held && turnBack > 0 {
             DispatchQueue.main.asyncAfter(deadline: .now() + turnBack) { [weak self] in
                 MainActor.assumeIsolated {
                     guard let self, self.foldWork === work else { return }
+                    if self.model.hoverSize != nil && (self.model.isPinned || self.holdsForSession) { return }
                     self.model.handlesTuckedAway = true
                 }
             }
-        } else {
+        } else if !held {
             model.handlesTuckedAway = true
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + foldGrace + turnBack, execute: work)
@@ -1980,7 +2116,7 @@ final class NotchWindowController {
         // user makes while the notch is merged — and the value still governs
         // every other edge it might be moved to.
         guard model.requestedScale != scale else { return }
-        if model.mergesWithCutout {
+        if model.baseMergesWithCutout {
             pendingRelocate?.cancel()
             pendingRelocate = nil
             if model.isExpanded || foldsInFlight > 0 {
@@ -2076,7 +2212,7 @@ final class NotchWindowController {
         let change = edgeChange
 
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = Self.edgeCrossfade
+            context.duration = model.hoverSize != nil && reduceMotion() ? 0 : Self.edgeCrossfade
             panel.animator().alphaValue = 0
         } completionHandler: { [weak self] in
             MainActor.assumeIsolated {
@@ -2085,9 +2221,10 @@ final class NotchWindowController {
                 // Land folded, and at full strength: the opening *is* the
                 // animation, and fading in underneath it would be two at once.
                 self.model.edge = edge
+                if self.model.isHoverSized { self.model.isHoverSized = false }
                 self.model.isExpanded = false
                 self.applyPanelStyle()
-                self.relocate()
+                if let screen = self.currentScreen() { self.relocate(on: screen, immediate: true) }
                 self.updateInteractiveRects()
                 panel.alphaValue = 1
 
@@ -2097,7 +2234,7 @@ final class NotchWindowController {
                 // notch arrives at full size having animated nothing.
                 DispatchQueue.main.asyncAfter(deadline: .now() + Self.arrivalBeat) {
                     MainActor.assumeIsolated {
-                        guard change == self.edgeChange else { return }
+                        guard change == self.edgeChange, self.visibility != .hidden || self.hoverSize == nil else { return }
                         withAnimation(NotchMotion.unfold) { self.model.isExpanded = true }
                         // The panel too. The relocate above ran while the notch
                         // was folded, and opening it here without another one
@@ -2172,6 +2309,13 @@ final class NotchWindowController {
     /// The pin is a consequence of the saved choices. Leaving hover mode
     /// suspends it without changing what the next visit will restore.
     private func updateHolds() {
+        let effective = visibility == .onHover && keepOpen != .off ? hoverSize : nil
+        if model.hoverSize != effective {
+            noticeVisit = nil
+            if effective == nil, model.isHoverSized { model.isHoverSized = false }
+            model.hoverSize = effective
+            if panel != nil { relocate() }
+        }
         let pinned = visibility == .onHover && keepOpen == .always
         if model.isPinned != pinned { model.isPinned = pinned }
         holdsForSession = wantsSessionHold && !shouldFoldForActiveAppOrWindow
@@ -2179,13 +2323,19 @@ final class NotchWindowController {
 
     /// Opens the notch when a hold starts and lets the hover fold close it
     /// once the last hold ends. A no-op outside "Show on hover".
-    func apply(keepOpen: NotchKeepOpen, sessionActive: Bool) {
-        guard self.keepOpen != keepOpen || self.sessionActive != sessionActive else { return }
+    func apply(keepOpen: NotchKeepOpen, sessionActive: Bool,
+               hoverSize: NotchSize? = nil, readingsBeforeMerge: Bool = false) {
+        let readingsChanged = model.readingsBeforeMerge != readingsBeforeMerge
+        guard self.keepOpen != keepOpen || self.sessionActive != sessionActive
+            || self.hoverSize != hoverSize || readingsChanged else { return }
+        self.hoverSize = hoverSize
+        if readingsChanged { model.readingsBeforeMerge = readingsBeforeMerge }
         let wasHeld = model.isPinned || holdsForSession
         self.keepOpen = keepOpen
         self.sessionActive = sessionActive
         guard visibility == .onHover else { return }
         updateHolds()
+        if readingsChanged && model.morphsFromHousing && panel != nil { relocate() }
         if model.isPinned || holdsForSession {
             openForHold()
         } else if wasHeld {
@@ -2238,7 +2388,14 @@ final class NotchWindowController {
                 guard !stillHoldsOpen else { return }
                 // Left open if the peek did its job and the pointer is already
                 // there; the ordinary hover fold takes it from here.
-                guard !self.liveRect.contains(self.localCursor(in: panel.frame)) else { return }
+                let local = self.localCursor(in: panel.frame)
+                let geometry = self.cursorGeometry
+                guard !self.keepsHover(at: local, using: geometry) else { return }
+                if self.model.hoverSize != nil {
+                    guard self.model.hoveredIndex.flatMap(geometry.tooltipRect(index:))?.contains(local) != true,
+                          !self.isOptionDragging, !(TodoStore.shared.editing && panel.isKeyWindow),
+                          self.model.updatePrompt == nil else { return }
+                }
                 self.fold()
                 self.setPointing(false)
                 self.updateInteractiveRects()
