@@ -28,7 +28,12 @@ final class AntigravityActivityMonitor: AgentActivityMonitor {
     /// How recently a transcript must have been written to count as live.
     /// Generous, because a model can think for a while between two lines.
     private let staleAfter: TimeInterval
+    private let completionGrace: TimeInterval
     private var timer: Timer?
+    /// First time each previously-busy session was seen in a completed state,
+    /// keyed by session id. Held for `completionGrace` before publishing
+    /// completion so brief inter-step gaps do not pop the notch open (#584).
+    private var pendingCompletions: [String: Date] = [:]
 
     /// How long a step in flight is believed through transcript silence. A
     /// hard-killed `agy` leaves its row at 2 or 8 for good (SIGTERM was seen to
@@ -36,19 +41,28 @@ final class AntigravityActivityMonitor: AgentActivityMonitor {
     /// month, three were longer than ten minutes.
     static let liveStepWindow: TimeInterval = 600
 
+    /// How long a previously-busy session must remain in `.success`/`.idle`
+    /// before reporting completion. Prevents normal inter-step thinking gaps
+    /// in a multi-step tool loop from firing repeated session-end popups.
+    static let completionGrace: TimeInterval = 4
+
     init(roots: [URL] = AntigravityActivity.transcriptRoots,
          interval: TimeInterval = 2,
-         staleAfter: TimeInterval = 45) {
+         staleAfter: TimeInterval = 45,
+         completionGrace: TimeInterval = AntigravityActivityMonitor.completionGrace) {
         self.roots = roots
         self.interval = interval
         self.staleAfter = staleAfter
+        self.completionGrace = completionGrace
     }
 
     convenience init(profile: AntigravityProfile,
                      interval: TimeInterval = 2,
-                     staleAfter: TimeInterval = 45) {
+                     staleAfter: TimeInterval = 45,
+                     completionGrace: TimeInterval = AntigravityActivityMonitor.completionGrace) {
         let roots = profile.slug == nil ? AntigravityActivity.transcriptRoots : [profile.brainDirectory]
-        self.init(roots: roots, interval: interval, staleAfter: staleAfter)
+        self.init(roots: roots, interval: interval, staleAfter: staleAfter,
+                  completionGrace: completionGrace)
     }
 
     func start() {
@@ -64,12 +78,70 @@ final class AntigravityActivityMonitor: AgentActivityMonitor {
     func stop() {
         timer?.invalidate()
         timer = nil
+        pendingCompletions.removeAll()
     }
 
-    private func poll() {
-        let found = Self.read(roots: roots, staleAfter: staleAfter)
+    private func poll(now: Date = Date()) {
+        let raw = Self.read(roots: roots, staleAfter: staleAfter, now: now)
+        let found = Self.debounced(
+            raw,
+            previous: sessions,
+            pendingCompletions: &pendingCompletions,
+            grace: completionGrace,
+            now: now
+        )
         guard found != sessions else { return }
         sessions = found
+    }
+
+    /// Holds a `.busy` -> `.success`/`.idle` transition as `.busy` until the
+    /// session remains completed for `grace` seconds.
+    ///
+    /// If work resumes before `grace` elapses (the next tool call or step is
+    /// written), the pending completion is dropped and the session stays `.busy`
+    /// continuously, preventing `SessionCompletionWatcher` from announcing a
+    /// false session end mid-task.
+    static func debounced(
+        _ incoming: [AgentSession],
+        previous: [AgentSession],
+        pendingCompletions: inout [String: Date],
+        grace: TimeInterval = completionGrace,
+        now: Date = Date()
+    ) -> [AgentSession] {
+        guard grace > 0 else {
+            pendingCompletions.removeAll()
+            return incoming
+        }
+
+        let previousByID = Dictionary(uniqueKeysWithValues: previous.map { ($0.id, $0) })
+        var nextPending: [String: Date] = [:]
+
+        let stabilized = incoming.map { session -> AgentSession in
+            guard session.state == .success || session.state == .idle else {
+                return session
+            }
+            guard let prev = previousByID[session.id], prev.state == .busy else {
+                return session
+            }
+
+            let firstSeen = pendingCompletions[session.id] ?? now
+            if now.timeIntervalSince(firstSeen) < grace {
+                nextPending[session.id] = firstSeen
+                return AgentSession(
+                    id: session.id,
+                    name: session.name,
+                    detail: L10n.t("Working"),
+                    state: .busy,
+                    waitingFor: nil,
+                    since: prev.since,
+                    processID: session.processID
+                )
+            }
+            return session
+        }
+
+        pendingCompletions = nextPending
+        return stabilized
     }
 
     /// The most recent turn across every install — the same reasoning as
@@ -173,29 +245,35 @@ final class AntigravityActivityMonitor: AgentActivityMonitor {
 
     static func parseState(inTail data: Data) -> (state: AgentSession.State, waitingFor: String?) {
         let lines = data.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: true)
-        
-        var isTurnOver = false
+
         // A record newer than the newest model answer: a tool result or a system
         // message. Held rather than answered at once, because what it means depends
         // on the call before it — after `finish` it closes the turn, after anything
         // else the turn is still running.
         var sawLaterRecord = false
+        var parsedAnyRecord = false
 
         for line in lines.reversed() {
             guard let json = (try? JSONSerialization.jsonObject(with: Data(line))) as? [String: Any],
                   let type = json["type"] as? String else { continue }
+            parsedAnyRecord = true
 
             if type == "USER_INPUT" {
-                return isTurnOver ? (.idle, nil) : (.busy, nil)
+                return (.busy, nil)
             } else if type == "PLANNER_RESPONSE" {
                 let toolCalls = json["tool_calls"] as? [[String: Any]] ?? []
                 if toolCalls.contains(where: { $0["name"] as? String == "finish" }) {
                     // How a sub-agent hands back: a tool call, so it looked like work in progress.
-                    isTurnOver = true
-                } else if sawLaterRecord && !isTurnOver {
+                    return (.idle, nil)
+                } else if sawLaterRecord {
                     return (.busy, nil)
                 } else if toolCalls.isEmpty {
-                    isTurnOver = true
+                    // A turn is only complete when the latest PLANNER_RESPONSE
+                    // has no tool_calls and is DONE (or omits status).
+                    if let status = json["status"] as? String, status != "DONE" {
+                        return (.busy, nil)
+                    }
+                    return (.idle, nil)
                 } else {
                     for call in toolCalls {
                         guard let name = call["name"] as? String else { continue }
@@ -203,23 +281,29 @@ final class AntigravityActivityMonitor: AgentActivityMonitor {
                             return (.waiting, L10n.t("Question"))
                         }
                         if name.contains("multi_replace_file_content") || name.contains("write_to_file") || name.contains("replace_file_content") {
-                            if let args = call["arguments"] as? [String: Any],
-                               let meta = args["ArtifactMetadata"] as? [String: Any],
+                            let args = (call["arguments"] as? [String: Any]) ?? (call["args"] as? [String: Any])
+                            if let meta = args?["ArtifactMetadata"] as? [String: Any],
                                meta["RequestFeedback"] as? Bool == true {
                                 return (.waiting, L10n.t("Approval"))
                             }
                         }
                     }
-                    if !isTurnOver { return (.busy, nil) }
+                    return (.busy, nil)
                 }
             } else if type == "EPHEMERAL_MESSAGE" || type == "CONVERSATION_HISTORY" || type == "KNOWLEDGE_ARTIFACTS" || type == "CHECKPOINT" {
                 continue
-            } else if !isTurnOver {
+            } else {
                 sawLaterRecord = true
             }
         }
 
-        return sawLaterRecord && !isTurnOver ? (.busy, nil) : (.idle, nil)
+        // If the tail was non-empty but contained no complete JSON line (e.g. a
+        // trailing tool result or response larger than the 64 KB read window),
+        // treat it as active output rather than a finished turn.
+        if !parsedAnyRecord && !lines.isEmpty {
+            return (.busy, nil)
+        }
+        return sawLaterRecord ? (.busy, nil) : (.idle, nil)
     }
 
     /// Only a transcript written within the window counts. An older one is a
