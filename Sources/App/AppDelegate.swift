@@ -711,16 +711,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 .sink { [weak statusItem] in statusItem?.activityStyle = $0 }
                 .store(in: &cancellables)
 
-            preferences.$notchVisibility
-                .receive(on: RunLoop.main)
-                .sink { [weak fleet] in fleet?.apply($0) }
-                .store(in: &cancellables)
-
-            preferences.$keepOpenWhileSessionActive
-                .receive(on: RunLoop.main)
-                .sink { [weak fleet] in fleet?.apply(keepOpenWhileSessionActive: $0) }
-                .store(in: &cancellables)
-
             preferences.$autoHideMode
                 .receive(on: RunLoop.main)
                 .sink { [weak fleet] in fleet?.apply(autoHideMode: $0) }
@@ -1295,7 +1285,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fleet.apply(showsRemainingInNotch: preferences.showsRemainingInNotch)
         fleet.apply(shutRingsWhenSpent: preferences.shutRingsWhenSpent)
         fleet.apply(autoHideMode: preferences.autoHideMode)
-        fleet.apply(keepOpenWhileSessionActive: preferences.keepOpenWhileSessionActive)
+        fleet.bindVisibility(to: preferences)
         fleet.apply(surfaceStyle:preferences.notchSurfaceStyle)
         fleet.apply(deepSeekPricingEnabled: preferences.deepSeekPricingEnabled)
         fleet.apply(deepSeekPricingSchedule: preferences.deepSeekPricingSchedule)
