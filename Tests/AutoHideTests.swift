@@ -219,11 +219,56 @@ final class AutoHideTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(0.8))
     }
 
+    func testSessionHoldChecksOverlapBeforeTheFirstDraw() {
+        for overlaps in [true, false] {
+            let controller = NotchWindowController()
+            defer { controller.stop() }
+            controller.autoHideMode = .onOverlap
+            controller.isFullScreenActive = { false }
+            var checkedPanel = false
+            controller.isWindowOverlapActive = { [weak controller] in
+                checkedPanel = controller?.panelFrameForTesting != nil
+                return checkedPanel && overlaps
+            }
+
+            // A final folded state alone would miss an unwanted opening at launch.
+            var opened = false
+            let observation = controller.model.$isExpanded.sink { if $0 { opened = true } }
+            controller.apply(keepOpen: .whenActive, sessionActive: true)
+            controller.show()
+            observation.cancel()
+            XCTAssertTrue(checkedPanel)
+            XCTAssertEqual(opened, !overlaps)
+            XCTAssertEqual(controller.model.isExpanded, !overlaps)
+
+            controller.isWindowOverlapActive = { false }
+            controller.handleActiveSpaceOrAppChange()
+            XCTAssertTrue(controller.model.isExpanded)
+        }
+    }
+
+    func testHoldRestoresHandlesDuringAPeekAfterFolding() {
+        let controller = NotchWindowController()
+        defer { controller.stop() }
+        controller.relocate(on: SyntheticNSScreen(number: 928))
+        controller.apply(keepOpen: .always, sessionActive: false)
+        controller.apply(keepOpen: .off, sessionActive: false)
+        waitPastFoldGrace()
+        XCTAssertFalse(controller.model.isExpanded)
+
+        controller.peek(for: 2, focusing: nil)
+        XCTAssertTrue(controller.model.isExpanded)
+        XCTAssertTrue(controller.model.handlesTuckedAway)
+        controller.apply(keepOpen: .always, sessionActive: false)
+        XCTAssertTrue(controller.model.isPinned)
+        XCTAssertFalse(controller.model.handlesTuckedAway)
+    }
+
     func testActiveSessionOpensTheNotchAndHoldsItAgainstThePointerLeaving() {
         let controller = hoverController()
         defer { controller.stop() }
 
-        controller.apply(sessionActive: true)
+        controller.apply(keepOpen: .whenActive, sessionActive: true)
         XCTAssertTrue(controller.model.isExpanded, "An active session must open the notch in hover mode")
 
         controller.cursorMoved(at: CGPoint(x: -500, y: -500))
@@ -235,8 +280,8 @@ final class AutoHideTests: XCTestCase {
         let controller = hoverController()
         defer { controller.stop() }
 
-        controller.apply(sessionActive: true)
-        controller.apply(sessionActive: false)
+        controller.apply(keepOpen: .whenActive, sessionActive: true)
+        controller.apply(keepOpen: .whenActive, sessionActive: false)
         controller.cursorMoved(at: CGPoint(x: -500, y: -500))
         waitPastFoldGrace()
         XCTAssertFalse(controller.model.isExpanded, "Once no session is active the notch folds like ordinary hover")
@@ -247,17 +292,48 @@ final class AutoHideTests: XCTestCase {
         defer { controller.stop() }
 
         controller.apply(.hidden)
-        controller.apply(sessionActive: true)
+        controller.apply(keepOpen: .whenActive, sessionActive: true)
         XCTAssertFalse(controller.model.isExpanded, "Hidden stays hidden whatever the sessions are doing")
+    }
+
+    func testReleaseDefersToHoverAndRestoringAHoldCancelsTheFold() throws {
+        let controller = NotchWindowController()
+        defer { controller.stop() }
+        // Build the panel without starting a timer that would sample the real pointer.
+        controller.relocate(on: SyntheticNSScreen(number: 925))
+        let size = try XCTUnwrap(controller.panelFrameForTesting).size
+        let placement = NotchPlacement(edge: controller.model.edge, panelSize: size)
+        controller.apply(keepOpen: .always, sessionActive: false)
+        let rect = CursorGeometry(model: controller.model, placement: placement).notchRect
+        controller.apply(keepOpen: .off, sessionActive: false)
+        XCTAssertTrue(controller.model.isExpanded)
+        controller.cursorMoved(at: CGPoint(x: rect.midX, y: rect.midY))
+        waitPastFoldGrace()
+        XCTAssertTrue(controller.model.isExpanded)
+
+        controller.cursorMoved(at: CGPoint(x: -500, y: -500))
+        XCTAssertTrue(controller.model.handlesTuckedAway)
+        controller.apply(keepOpen: .always, sessionActive: false)
+        XCTAssertFalse(controller.model.handlesTuckedAway)
+        waitPastFoldGrace()
+        XCTAssertTrue(controller.model.isExpanded)
+        controller.apply(keepOpen: .off, sessionActive: false)
+        XCTAssertTrue(controller.model.isExpanded)
+        waitPastFoldGrace()
+        XCTAssertFalse(controller.model.isExpanded)
+
+        controller.apply(keepOpen: .always, sessionActive: false)
+        XCTAssertTrue(controller.model.isExpanded)
+        XCTAssertFalse(controller.model.handlesTuckedAway)
     }
 
     func testSessionEndingDoesNotUndoAManualPin() {
         let controller = hoverController()
         defer { controller.stop() }
 
-        controller.apply(sessionActive: true)
-        controller.model.isPinned = true
-        controller.apply(sessionActive: false)
+        controller.apply(keepOpen: .whenActive, sessionActive: true)
+        controller.apply(keepOpen: .always, sessionActive: true)
+        controller.apply(keepOpen: .always, sessionActive: false)
         waitPastFoldGrace()
         XCTAssertTrue(controller.model.isPinned)
         XCTAssertTrue(controller.model.isExpanded, "A pin made by hand outlives the session")

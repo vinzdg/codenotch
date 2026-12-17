@@ -687,15 +687,20 @@ struct ProviderReading: View {
     /// Which end of that room it sits at — the Mac's notch's.
     var acrossAlignment: Alignment = .leading
 
-    /// A running focus ticks every second, straight from its store, rather
-    /// than waiting for the next provider poll.
-    @ObservedObject private var focus = FocusStore.shared
+    // Only a focus clock needs the one-second tick. Other readings can stay
+    // mounted through a morph without subscribing to the timer.
+    private struct FocusLabel: View {
+        let reading: ProviderReading
+        @ObservedObject private var focus = FocusStore.shared
 
-    private var isFocusClock: Bool { snapshot.headlineID == "focus" && focus.isActive }
+        var body: some View { reading.label }
+    }
+
+    private var isFocusClock: Bool { snapshot.headlineID == "focus" && FocusStore.shared.isActive }
 
     /// A dash, not "0%": nothing read is not the same as nothing used.
     var text: String {
-        if isFocusClock { return FocusStore.clock(focus.elapsed) }
+        if isFocusClock { return FocusStore.clock(FocusStore.shared.elapsed) }
         guard snapshot.hasReading else { return "—" }
         guard let weekly = weeklyReading else { return snapshot.headlineText(showingRemaining: showsRemaining) }
         // The second number flips with the first: in remaining mode both ends
@@ -769,6 +774,11 @@ struct ProviderReading: View {
     }
 
     var body: some View {
+        if snapshot.headlineID == "focus" { FocusLabel(reading: self) }
+        else { label }
+    }
+
+    @ViewBuilder private var label: some View {
         if let width = across {
             Text(text)
                 .font(isPair ? Typography.percentPairAcross(scale: typographyScale) : Typography.percentAcross(scale: typographyScale))

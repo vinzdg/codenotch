@@ -2,6 +2,11 @@ import AppKit
 import Combine
 import SwiftUI
 
+/// The child only takes effect while its parent is enabled. Both choices stay saved.
+enum NotchKeepOpen {
+    case off, whenActive, always
+}
+
 /// One notch per display: owns a `NotchWindowController` for each screen the
 /// scope asks for and fans every reading, session and setting out to all of
 /// them.
@@ -25,10 +30,14 @@ final class NotchFleet {
     private(set) var scope: NotchScreenScope
     private var edge: NotchEdge
     private var visibility: NotchVisibility = .onHover
-    private var keepsOpenWhileSessionActive = false
+    private var keepOpen: NotchKeepOpen = .off
+    private var hoverSize: NotchSize?
+    private var readingsBeforeMerge = false
+    private var toggleWhenActive: (() -> Void)?
+    private var toggleAlways: (() -> Void)?
     /// The preference is on and any provider has a session busy or waiting on you.
     private var sessionActive: Bool {
-        keepsOpenWhileSessionActive && sessions.values.joined().contains { $0.state == .busy || $0.state == .waiting }
+        keepOpen == .whenActive && sessions.values.joined().contains { $0.state == .busy || $0.state == .waiting }
     }
 
     private var snapshots: [ProviderSnapshot] = []
@@ -77,6 +86,10 @@ final class NotchFleet {
         set { autoHideMode = newValue ? .onFullscreen : .never }
     }
     private var surfaceStyle: NotchSurfaceStyle = .glass
+    /// Whether the top edge's notch takes the display's own hole — see
+    /// `NotchViewModel.joinsCutout`.
+    private var joinsCutout = true
+    private var cutoutOddSide: NotchCutoutOddSide = .right
     private var deepSeekPricingEnabled = true
     private var deepSeekPricingSchedule = DeepSeekPricing.Schedule.current
     /// The ⌥-drag nudge along the current edge. One value for the whole
@@ -196,12 +209,34 @@ final class NotchFleet {
         }
     }
 
-    func apply(keepOpenWhileSessionActive: Bool) {
-        keepsOpenWhileSessionActive = keepOpenWhileSessionActive
-        let active = sessionActive
+    /// Existing and future panels share the same switches. Published sends
+    /// before storage changes, so use both emitted values even when only
+    /// one switch moved.
+    func bindVisibility(to preferences: Preferences) {
+        toggleWhenActive = { [weak preferences] in preferences?.keepOpenWhileSessionActive.toggle() }
+        toggleAlways = { [weak preferences] in preferences?.alwaysKeepOpen.toggle() }
         for controller in controllers.values {
-            controller.apply(sessionActive: active)
+            controller.onToggleWhenActive = toggleWhenActive
+            controller.onToggleAlways = toggleAlways
         }
+
+        preferences.$notchVisibility
+            .removeDuplicates()
+            .sink { [weak self] in self?.apply($0) }
+            .store(in: &cancellables)
+
+        preferences.$keepOpenWhileSessionActive
+            .combineLatest(preferences.$alwaysKeepOpen, preferences.$changeSizeOnHover, preferences.$hoverSize)
+            .combineLatest(preferences.$notchJoinsCutout)
+            .sink { [weak self, weak preferences] choices, _ in
+                guard let self else { return }
+                let (enabled, always, changeSize, size) = choices
+                keepOpen = enabled ? (always ? .always : .whenActive) : .off
+                hoverSize = enabled && changeSize ? size : nil
+                readingsBeforeMerge = hoverSize != nil && preferences?.readingsBeforeMerge == true
+                applyHolds()
+            }
+            .store(in: &cancellables)
     }
 
     /// Only `.mainDisplay` has a single, unassigned controller for this to
@@ -334,6 +369,20 @@ final class NotchFleet {
         }
     }
 
+    func apply(cutoutOddSide: NotchCutoutOddSide) {
+        self.cutoutOddSide = cutoutOddSide
+        for controller in controllers.values {
+            controller.model.cutoutOddSide = cutoutOddSide
+        }
+    }
+
+    func apply(joinsCutout: Bool) {
+        self.joinsCutout = joinsCutout
+        for controller in controllers.values {
+            controller.model.joinsCutout = joinsCutout
+        }
+    }
+
     func apply(deepSeekPricingEnabled: Bool) {
         self.deepSeekPricingEnabled = deepSeekPricingEnabled
         for model in models {
@@ -438,6 +487,13 @@ final class NotchFleet {
         }
     }
 
+    /// Only open a notch for a size preview if the setting can resize it.
+    func previewSize() {
+        for controller in controllers.values where !controller.model.baseMergesWithCutout {
+            controller.peek(for: 1.2, focusing: nil)
+        }
+    }
+
     /// Shows a usage reset notification modal on every panel.
     /// Returns whether at least one notch had somewhere to show the card. With
     /// every notch hidden the alert would otherwise vanish without a trace.
@@ -468,9 +524,14 @@ final class NotchFleet {
             }
             controller.model.now = now
         }
+        applyHolds()
+    }
+
+    private func applyHolds() {
         let active = sessionActive
         for controller in controllers.values {
-            controller.apply(sessionActive: active)
+            controller.apply(keepOpen: keepOpen, sessionActive: active,
+                             hoverSize: hoverSize, readingsBeforeMerge: readingsBeforeMerge)
         }
     }
 
@@ -591,9 +652,13 @@ final class NotchFleet {
         controller.model.showsRemainingInNotch = showsRemainingInNotch
         controller.model.shutRingsWhenSpent = shutRingsWhenSpent
         controller.model.surfaceStyle = surfaceStyle
+        controller.model.joinsCutout = joinsCutout
+        controller.model.cutoutOddSide = cutoutOddSide
         controller.model.deepSeekPricingEnabled = deepSeekPricingEnabled
         controller.model.deepSeekPricingSchedule = deepSeekPricingSchedule
 
+        controller.onToggleWhenActive = toggleWhenActive
+        controller.onToggleAlways = toggleAlways
         controller.onRefresh = onRefresh
         controller.onLook = { [weak self] in self?.onLook?() }
         controller.onRefreshProvider = onRefreshProvider
@@ -618,8 +683,9 @@ final class NotchFleet {
         controller.model.refreshing = refreshing
         controller.model.sessions = sessions
         controller.model.now = Date()
-        controller.apply(sessionActive: sessionActive)
         controller.apply(visibility)
+        controller.apply(keepOpen: keepOpen, sessionActive: sessionActive,
+                         hoverSize: hoverSize, readingsBeforeMerge: readingsBeforeMerge)
         controller.show()
         return controller
     }

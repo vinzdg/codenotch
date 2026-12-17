@@ -22,6 +22,29 @@ enum NotchMotion {
     /// into. See its `animatableData`.
     static let unfold = Animation.spring(response: 0.62, dampingFraction: 0.72)
 
+    /// One critically damped movement keeps the rings inside the changing outline.
+    static let hoverSize = Animation.spring(response: 0.46, dampingFraction: 1)
+
+    // Interpolate the same unit distance as the geometry. Applying the slope
+    // afterwards keeps the spring's velocity independent of the fade window
+    // when a fold interrupts a return.
+    struct ReadingFade: ViewModifier, Animatable {
+        var animatableData: Double
+        let slope: Double
+
+        init(visible: Bool, slope: Double) {
+            animatableData = visible ? 1 : 0
+            self.slope = slope
+        }
+
+        func body(content: Content) -> some View {
+            content.opacity(min(1, max(0, 1 - slope * (1 - animatableData))))
+        }
+    }
+
+    static let prompt = Animation.spring(response: 0.4, dampingFraction: 0.82)
+    static let selectCell = Animation.spring(response: 0.18, dampingFraction: 0.85)
+
     /// **The joined notch stretching across the camera** once it is let go
     /// onto the hole. Looser than `unfold`: the ends reach a touch past the
     /// copies and draw back, which is what makes one body of black read as

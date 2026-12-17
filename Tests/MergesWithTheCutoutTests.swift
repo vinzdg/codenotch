@@ -21,7 +21,7 @@ final class MergesWithTheCutoutTests: XCTestCase {
     private struct Notched: ScreenDescribing {
         var frameValue = CGRect(x: 0, y: 0, width: 1800, height: 1169)
         var visibleFrameValue = CGRect(x: 0, y: 0, width: 1800, height: 1169)
-        var hardwareNotch: HardwareNotch? { HardwareNotch(width: 220, height: 38) }
+        var hardwareNotch: HardwareNotch? = HardwareNotch(width: 220, height: 38)
         var displayIdentifier: String? { nil }
     }
     private struct Plain: ScreenDescribing {
@@ -31,12 +31,12 @@ final class MergesWithTheCutoutTests: XCTestCase {
     }
 
     private func model(_ screen: ScreenDescribing, scale: CGFloat = 1,
-                       open: Bool = true, offset: CGFloat = 0) -> NotchViewModel {
+                       open: Bool = true, offset: CGFloat = 0, count: Int = 4) -> NotchViewModel {
         let m = NotchViewModel()
         m.edge = .top
         m.sizeScale = scale
         m.alongOffset = offset
-        m.snapshots = (0..<3).map {
+        m.snapshots = (0..<count).map {
             ProviderSnapshot(id: "p\($0)", displayName: "P", glyph: .claude,
                              fidelity: .official, status: .ok, windows: [])
         }
@@ -370,10 +370,9 @@ final class MergesWithTheCutoutTests: XCTestCase {
     func testItFoldsTowardTheHoleRatherThanItsOwnCentre() throws {
         let m = model(Notched())
         func joinedEnds(_ m: NotchViewModel) -> [CGFloat] {
-            let drawn = m.notchLength * m.sizeScale
             // The end of each copy that meets the hole: the far end of the one
             // on the left, the near end of the one on the right.
-            return m.wings.map { $0.onTheLeft ? $0.lead + drawn : $0.lead }
+            return m.wings.map { $0.onTheLeft ? $0.lead + $0.length : $0.lead }
         }
         let open = joinedEnds(m)
         XCTAssertEqual(open.count, 2, "joined, it is drawn either side of the hole")
@@ -391,9 +390,8 @@ final class MergesWithTheCutoutTests: XCTestCase {
                        "a notch with no hole should still fold to its own centre line")
     }
 
-    /// **The copy that carries the readings is always identity 0**, whether it
-    /// is a lone bar, in the hand, or one of a joined pair — and it is never
-    /// flipped, because nothing is.
+    /// Identity 0 survives pickup and landing. Joined, both copies carry cells;
+    /// the handles and the geometry of the carried bar keep their identity.
     ///
     /// The bar being dragged has to *be* the bar that lands, or the landing is
     /// one view vanishing and another appearing: a swap, not a movement. And
@@ -407,8 +405,8 @@ final class MergesWithTheCutoutTests: XCTestCase {
         let onTheLeft = model(Notched(), offset: -2 * NotchGeometry.cutoutTravel)
         for m in [plain, joined, onTheLeft] {
             XCTAssertEqual(m.cellWing.id, 0, "the carrying copy changed identity")
-            XCTAssertEqual(m.wings.filter(\.carriesCells).count, 1,
-                           "exactly one copy carries the readings")
+            XCTAssertEqual(m.wings.filter(\.carriesCells).count, m.mergesWithCutout ? 2 : 1,
+                           "joined, both wings carry their share; free, one carries everything")
             XCTAssertEqual(Set(m.wings.map(\.id)).count, m.wings.count,
                            "two copies share an identity")
         }
@@ -432,9 +430,8 @@ final class MergesWithTheCutoutTests: XCTestCase {
             for: screen, panelSize: m.panelSize, edge: .top,
             alongOffset: m.alongOffset, slack: m.slack,
             trailingExtent: m.trailingExtent, leadingExtent: m.leadingExtent)
-        let bar = m.shapeLength * m.sizeScale
         let left = frame.minX + (m.wings.first?.lead ?? 0)
-        let right = frame.minX + (m.wings.last?.lead ?? 0) + bar
+        let right = frame.minX + (m.wings.last.map { $0.lead + $0.length } ?? 0)
         XCTAssertEqual(hole.wall - right, left - hole.left, accuracy: 1.5,
                        "the two reach the same distance either side of the hole")
 
@@ -449,8 +446,7 @@ final class MergesWithTheCutoutTests: XCTestCase {
         let merged = model(Notched())
         XCTAssertEqual(merged.cutoutBleed * merged.sizeScale,
                        NotchGeometry.cutoutOverlap, accuracy: 0.001)
-        XCTAssertEqual(merged.cellsLeadIn - merged.cutoutBleed, model(Plain()).cellsLeadIn,
-                       accuracy: 0.001, "the first ring moved relative to the visible start")
+        XCTAssertEqual(merged.cellsLeadIn, merged.cutoutBleed, accuracy: 0.001)
     }
 
     // MARK: - One thickness
@@ -517,6 +513,7 @@ final class MergesWithTheCutoutTests: XCTestCase {
             let m = model(screen, scale: scale)
             XCTAssertEqual(m.requestedScale, scale, accuracy: 0.001,
                            "the setting itself must survive — it governs every other edge")
+            XCTAssertEqual(m.travelSize(on: .top).length, m.plainBarLength, accuracy: 0.001)
             XCTAssertEqual(m.sizeScale, reference.sizeScale, accuracy: 0.001,
                            "scale \(scale): the notch is drawn at the setting, not at the "
                            + "size of the Mac's notch")
@@ -530,6 +527,267 @@ final class MergesWithTheCutoutTests: XCTestCase {
 
         // And on a display with no hole the setting is all there is.
         XCTAssertEqual(model(Plain(), scale: 1.5).sizeScale, 1.5, accuracy: 0.001)
+    }
+
+    func testPanelReservationAtRequestedScale() {
+        for count in [3, 4] {
+            for scale in [CGFloat(0.8), 1, 1.5] {
+                let screen = Notched()
+                let m = model(screen, scale: scale, count: count)
+                let frame = panel(m, screen)
+                let plain = NotchLayout.shapeLength(cellCount: count, edge: .top)
+                let previous = 220 - 2 * NotchGeometry.cutoutOverlap
+                    + 2 * (plain * scale + 2 * NotchGeometry.cutoutDeepest + m.slack)
+                XCTAssertEqual(frame.width, previous, accuracy: 1)
+                XCTAssertLessThanOrEqual(frame.width, ceil(previous))
+                XCTAssertEqual(frame.midX, screen.frameValue.midX)
+            }
+        }
+    }
+
+    func testHousingWakesWithoutSelectingARing() {
+        for hole in [HardwareNotch(width: 185, height: 32), HardwareNotch(width: 220, height: 38)] {
+            let m = model(Notched(hardwareNotch: hole))
+            m.weeklyRing = .outside
+            m.snapshots = (0..<4).map { ring($0, week: $0 == 1) }
+            let left = (m.panelSize.width - hole.width) / 2
+            let right = left + hole.width
+            // A frame reported during a reorder must not override the housing.
+            m.renderedCellFrames["p0"] = CGRect(x: left, y: 0, width: hole.width, height: hole.height)
+            for open in [false, true] {
+                m.isExpanded = open
+                let g = CursorGeometry(model: m, placement: m.placement)
+                let live = g.liveRect(gripRevealed: false)
+                for x in stride(from: left + 0.25, to: right, by: 0.5) {
+                    let point = CGPoint(x: x, y: hole.height / 2)
+                    XCTAssertTrue(live.contains(point))
+                    XCTAssertNil(g.cellIndex(along: x))
+                    XCTAssertNil(g.cellIndex(at: point))
+                }
+                if open {
+                    for (x, index) in [(left - 0.25, 1), (right + 0.25, 2)] {
+                        XCTAssertEqual(g.cellIndex(along: x), index)
+                        XCTAssertEqual(g.cellIndex(at: CGPoint(x: x, y: hole.height / 2)), index)
+                    }
+                }
+            }
+        }
+    }
+
+    func testQuickPresetsEachShake() {
+        let controller = NotchWindowController()
+        controller.reduceMotion = { false }
+        controller.mouseButtonHeld = { false }
+        let m = controller.model
+        m.edge = .top
+        m.adopt(screen: Notched())
+        m.isExpanded = true
+        for scale in [CGFloat(0.8), 1, 1.25] { controller.apply(scale: scale) }
+        XCTAssertEqual(m.sizeShake.count, 3)
+        controller.mouseButtonHeld = { true }
+        controller.sizePressCount = { 4 }
+        controller.apply(scale: 1.26)
+        controller.apply(scale: 1.27)
+        XCTAssertEqual(m.sizeShake.count, 4)
+    }
+
+    func testMergedSizeChangeOnlyRequestsOneShakeDuringADrag() {
+        let controller = NotchWindowController()
+        controller.reduceMotion = { false }
+        let m = controller.model
+        m.edge = .top
+        m.snapshots = model(Notched()).snapshots
+        m.adopt(screen: Notched())
+        m.isExpanded = true
+        controller.prime(scale: 0.8)
+        controller.apply(scale: 0.8)
+        XCTAssertEqual(m.sizeShake.count, 0)
+        let panel = m.panelSize
+        let wings = m.wings
+        let evaluations = m.wingEvaluationCount
+        let heights = m.cardHeightEvaluationCount
+        var changes = 0
+        let subscription = m.objectWillChange.sink { changes += 1 }
+        defer { subscription.cancel() }
+        var press: UInt32 = 1
+        controller.mouseButtonHeld = { true }
+        controller.sizePressCount = { press }
+        controller.apply(scale: 1.25)
+        RunLoop.main.run(until: Date().addingTimeInterval(SizeShake.duration + 0.05))
+        for tick in 1...25 { controller.apply(scale: 1.25 + CGFloat(tick) / 100) }
+        XCTAssertEqual(m.sizeShake.count, 1)
+        press += 1
+        controller.apply(scale: 1.49)
+        controller.apply(scale: 1.5)
+        XCTAssertEqual(m.sizeShake.count, 2)
+        XCTAssertEqual(changes, 0)
+        XCTAssertEqual(m.wingEvaluationCount, evaluations)
+        XCTAssertEqual(m.cardHeightEvaluationCount, heights)
+        XCTAssertEqual(m.panelSize, panel)
+        XCTAssertEqual(m.wings, wings)
+        XCTAssertEqual(m.requestedScale, 1.5)
+        m.joinsCutout = false
+        m.adopt(screen: Notched())
+        XCTAssertEqual(m.sizeScale, 1.5)
+        XCTAssertEqual(m.travelSize(on: .top).length, m.plainBarLength, accuracy: 0.001)
+    }
+
+    func testSizeFeedbackRespectsFoldingAndReduceMotionAndLeavesPlainDisplaysFreeToResize() {
+        for folded in [false, true] {
+            let controller = NotchWindowController()
+            let m = controller.model
+            m.edge = .top
+            m.adopt(screen: Notched())
+            m.isExpanded = !folded
+            controller.reduceMotion = { !folded }
+            controller.apply(scale: 1.25)
+            XCTAssertEqual(m.requestedScale, 1.25)
+            XCTAssertEqual(m.sizeShake.count, 0)
+            XCTAssertEqual(m.isExpanded, !folded)
+        }
+        let plain = NotchWindowController()
+        defer { plain.stop() }
+        let m = plain.model
+        m.edge = .right
+        m.isExpanded = true
+        plain.reduceMotion = { false }
+        // Across the edge the panel grows by the notch's share alone. Along it
+        // the card's budget depends on the display, and a short one sheds a
+        // row as the notch grows.
+        let width = m.panelSize.width
+        plain.apply(scale: 1.25)
+        XCTAssertEqual(m.sizeScale, 1.25)
+        XCTAssertEqual(m.panelSize.width - width,
+                       NotchLayout.bodyDepth(for: .right) * 0.25, accuracy: 0.001)
+        XCTAssertEqual(m.sizeShake.count, 0)
+    }
+
+    func testFleetSizePreviewOnlyOpensAnUnmergedNotch() throws {
+        let fleet = NotchFleet(scope: .mainDisplay, edge: .top)
+        fleet.reconcileForTesting()
+        defer { fleet.stop() }
+        let m = try XCTUnwrap(fleet.controllersForTesting.first).model
+        m.adopt(screen: Notched())
+        m.isExpanded = false
+        fleet.previewSize()
+        XCTAssertFalse(m.isExpanded)
+        fleet.peek(for: 1.2, focusing: nil)
+        XCTAssertTrue(m.isExpanded)
+        m.isExpanded = false
+        m.adopt(screen: Plain())
+        fleet.previewSize()
+        XCTAssertTrue(m.isExpanded)
+    }
+
+    func testDeferredSizeAppliesAfterFoldingAndImmediatelyWhileFolded() throws {
+        guard let screen = NSScreen.screens.first(where: { $0.hardwareNotch != nil }) else {
+            throw XCTSkip("Needs a display with a notch")
+        }
+        let controller = NotchWindowController()
+        controller.assignedScreen = screen
+        defer { controller.stop() }
+        let m = controller.model
+        m.edge = .top
+        m.snapshots = model(Notched(), count: 3).snapshots
+        controller.prime(scale: 0.8)
+        controller.relocate(on: screen)
+        m.isExpanded = true
+        let frame = try XCTUnwrap(controller.panelFrameForTesting)
+        let sets = controller.panelFrameSetCount
+        controller.apply(scale: 1.25)
+        controller.relocate(on: screen)
+        XCTAssertEqual(controller.panelFrameSetCount, sets)
+        XCTAssertEqual(controller.panelFrameForTesting, frame)
+        controller.foldForFullScreen()
+        let deadline = Date().addingTimeInterval(2)
+        while m.reservedCutoutScale != nil && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertNil(m.reservedCutoutScale)
+        XCTAssertEqual(controller.panelFrameSetCount, sets + 1)
+        XCTAssertGreaterThan(try XCTUnwrap(controller.panelFrameForTesting).width, frame.width)
+        controller.apply(scale: 0.8)
+        XCTAssertEqual(controller.panelFrameForTesting, frame)
+        XCTAssertEqual(controller.panelFrameSetCount, sets + 2)
+    }
+
+    func testSharedSizeShakeReachesTheHostedNotchWithoutMovingHits() throws {
+        guard let screen = NSScreen.screens.first(where: { $0.hardwareNotch != nil }) else {
+            throw XCTSkip("Needs a display with a notch")
+        }
+        let controller = NotchWindowController()
+        controller.assignedScreen = screen
+        controller.reduceMotion = { false }
+        controller.mouseButtonHeld = { false }
+        defer { controller.stop() }
+        let m = controller.model
+        m.edge = .top
+        m.surfaceStyle = .solid
+        m.snapshots = model(Notched()).snapshots
+        m.isExpanded = true
+        var triggers: [Int] = []
+        m.sizeShake.onRenderForTesting = { triggers.append($0.trigger) }
+        controller.relocate(on: screen)
+        let container = try XCTUnwrap(controller.panelContentViewForTesting)
+        container.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        let frames = m.renderedCellFrames
+        let hits = CursorGeometry(model: m, placement: m.placement).clickRect(gripRevealed: true)
+        XCTAssertEqual(frames.count, 4)
+        XCTAssertEqual(triggers.last, 0)
+        for (i, scale) in [CGFloat(1.25), 1.5].enumerated() {
+            controller.apply(scale: scale)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+            XCTAssertEqual(triggers.last, i + 1)
+            XCTAssertEqual(m.renderedCellFrames, frames)
+            let geometry = CursorGeometry(model: m, placement: m.placement)
+            XCTAssertEqual(geometry.clickRect(gripRevealed: true), hits)
+            XCTAssertEqual(controller.panelFrameSetCount, 0)
+        }
+        controller.pickUp(on: screen)
+        XCTAssertNil(m.reservedCutoutScale)
+        XCTAssertEqual(m.sizeScale, 1.5)
+        let held = try XCTUnwrap(controller.panelFrameForTesting)
+        XCTAssertLessThanOrEqual(m.cellWing.lead + m.cellWing.length, held.width)
+        controller.putDown(on: screen)
+        XCTAssertTrue(m.mergesWithCutout)
+        XCTAssertEqual(controller.panelFrameForTesting?.width, held.width)
+    }
+
+    func testPickupAndLandingUseTheSavedSizeOnEitherSide() {
+        let screen = Notched()
+        for offset in [CGFloat(0), -2 * NotchGeometry.cutoutTravel] {
+            for scale in [CGFloat(0.5), 1.5] {
+                let controller = NotchWindowController()
+                let m = controller.model
+                m.edge = .top
+                m.snapshots = model(screen, count: 6).snapshots
+                m.alongOffset = offset
+                m.adopt(screen: screen)
+                m.isExpanded = true
+                controller.apply(scale: scale)
+                let travel = m.travelSize(on: .top)
+                XCTAssertEqual(travel.length, m.plainBarLength, accuracy: 0.001)
+                m.holdsOffTheCutout = true
+                m.alongOffset = NotchGeometry.freeOffset(fromStanding: offset, width: 220, bar: travel.length)
+                m.adopt(screen: screen)
+                XCTAssertNil(m.reservedCutoutScale)
+                XCTAssertEqual(m.cellWing.length, travel.length, accuracy: 0.001)
+                let held = panel(m, screen)
+                XCTAssertGreaterThanOrEqual(m.cellWing.lead, 0)
+                XCTAssertLessThanOrEqual(m.cellWing.lead + travel.length, held.width)
+                m.holdsOffTheCutout = false
+                m.alongOffset = offset
+                m.adopt(screen: screen)
+                XCTAssertEqual(panel(m, screen).width, held.width)
+                XCTAssertEqual(panel(m, screen).midX, screen.frameValue.midX)
+                XCTAssertTrue(m.wings.allSatisfy { $0.lead >= 0 && $0.lead + $0.length <= held.width })
+                m.joinsCutout = false
+                m.adopt(screen: screen)
+                XCTAssertEqual(m.cellWing.length, travel.length, accuracy: 0.001)
+                XCTAssertLessThanOrEqual(m.cellWing.lead + travel.length, m.panelSize.width)
+            }
+        }
     }
 
     /// **Every proportion in it is the design's**, which is what taking one
@@ -822,7 +1080,7 @@ final class MergesWithTheCutoutTests: XCTestCase {
         m.holdsOffTheCutout = false
         m.alongOffset = landing
         m.adopt(screen: screen)
-        let arrived = try XCTUnwrap(m.wings.first { !$0.carriesCells })
+        let arrived = try XCTUnwrap(m.wings.first { $0.id == 1 })
         XCTAssertGreaterThan(arrived.length, 0, "joining did not widen the notch")
         XCTAssertEqual(arrived.id, waiting.id)
         XCTAssertEqual(arrived.onTheLeft, waiting.onTheLeft, "the other copy changed sides")
@@ -891,7 +1149,7 @@ final class MergesWithTheCutoutTests: XCTestCase {
             let m = model(screen, offset: offset)
             XCTAssertTrue(m.mergesWithCutout)
             let carrying = m.cellWing
-            let other = try XCTUnwrap(m.wings.first { !$0.carriesCells })
+            let other = try XCTUnwrap(m.wings.first { $0.id == 1 })
             let a = m.notchShape(for: carrying), b = m.notchShape(for: other)
             XCTAssertEqual(a.cornerRadius, b.cornerRadius, accuracy: 0.001,
                            "the two sides turn different corners")
@@ -972,7 +1230,7 @@ final class MergesWithTheCutoutTests: XCTestCase {
         let hole = try hole(screen)
         for scale in [0.5, 1.0, 1.5] as [CGFloat] {
             let m = model(screen, scale: scale)
-            let widening = try XCTUnwrap(m.wings.first { !$0.carriesCells })
+            let widening = try XCTUnwrap(m.wings.first { $0.id == 1 })
             XCTAssertEqual(widening.depth * m.sizeScale - NotchRootView.bezelBleed,
                            hole.depth, accuracy: 0.001,
                            "scale \(scale): the notch widened to a different depth")
@@ -1316,13 +1574,13 @@ final class MergesWithTheCutoutTests: XCTestCase {
         return m
     }
 
-    private func render(_ m: NotchViewModel) -> NSBitmapImageRep? {
+    private func render(_ m: NotchViewModel, scale: CGFloat = 1) -> NSBitmapImageRep? {
         let size = m.panelSize
         let renderer = ImageRenderer(content: NotchRootView(model: m)
             .frame(width: size.width, height: size.height)
             .environment(\.codenotchHeadlessGlass, true)
             .environment(\.colorScheme, .dark))
-        renderer.scale = 1
+        renderer.scale = scale
         return renderer.cgImage.map(NSBitmapImageRep.init(cgImage:))
     }
 
@@ -1354,7 +1612,468 @@ final class MergesWithTheCutoutTests: XCTestCase {
         return count
     }
 
+    func testFourRingsSplitInReadingOrderIncludingAfterReordering() {
+        for offset in [CGFloat(0), -2 * NotchGeometry.cutoutTravel] {
+            let m = model(Notched(), offset: offset)
+            for reversed in [false, true] {
+                if reversed { m.snapshots.reverse() }
+                XCTAssertEqual(m.wings.map { Array($0.cellIndices) }, [[0, 1], [2, 3]])
+                let centres = m.snapshots.indices.map {
+                    m.ringAlong(index: $0, in: m.cellWing(index: $0))
+                }
+                XCTAssertEqual(centres, centres.sorted())
+                XCTAssertEqual(m.wings.flatMap { wing in
+                    wing.cellIndices.map { m.snapshots[$0].id }
+                }, m.snapshots.map(\.id))
+                for side in NotchCutoutOddSide.allCases {
+                    m.cutoutOddSide = side
+                    XCTAssertEqual(m.wings.map { $0.cellIndices.count }, [2, 2])
+                }
+            }
+        }
+    }
+
+    func testSortingRepartitionsTheRowWithoutReversingTheLeftWing() {
+        let m = model(Notched())
+        let readings = [0.1, 0.7, 0.4, 0.9].enumerated().map { index, fraction in
+            ProviderSnapshot(id: "p\(index)", displayName: "P", glyph: .claude,
+                             fidelity: .official, status: .ok,
+                             windows: [LimitWindow(id: "w", label: "Session", usedFraction: fraction)],
+                             headlineID: "w")
+        }
+        m.updateSnapshots(readings)
+        m.hoveredIndex = 1
+        m.updateSnapshots(ProviderOrder.byRemainingUsage(readings))
+        XCTAssertEqual(m.snapshots.map(\.id), ["p0", "p2", "p1", "p3"])
+        XCTAssertEqual(m.hoveredIndex, 2, "the hovered provider must follow its new index across the hole")
+        XCTAssertEqual(m.wings.map { wing in wing.cellIndices.map { m.snapshots[$0].id } },
+                       [["p0", "p2"], ["p1", "p3"]])
+        let centres = m.snapshots.indices.map { m.ringAlong(index: $0, in: m.cellWing(index: $0)) }
+        XCTAssertEqual(centres, centres.sorted())
+    }
+
+    /// Geometry cannot detect a remount, so host the actual provider layer.
+    /// Sorting, parity and pickup must preserve each cell's spin and activity
+    /// state even when its assigned wing changes under the shared parent.
+    func testCellsStayMountedAcrossWingsParityAndPickup() {
+        let screen = Notched()
+        let m = model(screen, count: 4)
+        m.surfaceStyle = .solid
+        // With readings the frame's centre and the ring's centre differ.
+        m.showsNotchReadings = true
+        var appearances: [String: Int] = [:]
+        m.cellAppearedForTesting = { appearances[$0, default: 0] += 1 }
+        let host = NSHostingView(rootView: NotchRootView(model: m)
+            .environment(\.codenotchHeadlessGlass, true))
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: m.panelSize),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        // Hosted as the controller hosts it: inside a plain container, so
+        // SwiftUI never negotiates the window's frame. As the content view
+        // itself it would, and the constraint pass throws on the loop.
+        let container = NSView(frame: CGRect(origin: .zero, size: m.panelSize))
+        host.frame = container.bounds
+        host.autoresizingMask = [.width, .height]
+        container.addSubview(host)
+        window.contentView = container
+        func settle() {
+            window.setContentSize(m.panelSize)
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        }
+        settle()
+        let frames = m.renderedCellFrames
+        XCTAssertEqual(frames.count, 4)
+        let cursor = CursorGeometry(model: m, placement: m.placement)
+        let cellY = m.cellAcross(looseLayout: m.looseLayoutMetrics) * m.sizeScale - NotchRootView.bezelBleed
+        let ringY = m.ringAcross * m.sizeScale - NotchRootView.bezelBleed
+        for (index, snapshot) in m.snapshots.enumerated() {
+            let centre = m.ringAlong(index: index, in: m.cellWing(index: index))
+            XCTAssertEqual(frames[snapshot.id]?.midX ?? -1, centre, accuracy: 0.001)
+            XCTAssertEqual(frames[snapshot.id]?.midY ?? -1, cellY, accuracy: 0.001)
+            for y in [0.5, ringY] {
+                let point = CGPoint(x: centre, y: y)
+                XCTAssertTrue(frames[snapshot.id]?.contains(point) == true)
+                XCTAssertEqual(cursor.cellIndex(at: point), index)
+            }
+        }
+        XCTAssertEqual(appearances, ["p0": 1, "p1": 1, "p2": 1, "p3": 1])
+        m.snapshots.swapAt(1, 2)
+        settle()
+        m.cutoutOddSide = .left
+        let extra = ProviderSnapshot(id: "p4", displayName: "P", glyph: .claude,
+                                     fidelity: .official, status: .ok, windows: [])
+        m.snapshots.append(extra)
+        settle()
+        m.holdsOffTheCutout = true
+        m.adopt(screen: screen)
+        settle()
+        m.holdsOffTheCutout = false
+        m.adopt(screen: screen)
+        settle()
+        XCTAssertEqual(appearances, ["p0": 1, "p1": 1, "p2": 1, "p3": 1, "p4": 1])
+        window.contentView = nil
+    }
+
+    func testBothWingsActuallyDrawTheirAssignedRings() throws {
+        for count in [3, 4] {
+            let m = model(Notched(), count: count)
+            m.surfaceStyle = .solid
+            m.snapshots = (0..<count).map {
+                ProviderSnapshot(id: "p\($0)", displayName: "P", glyph: .claude,
+                                 fidelity: .official, status: .ok,
+                                 windows: [LimitWindow(id: "w", label: "Session", usedFraction: 0.42)],
+                                 headlineID: "w")
+            }
+            for side in NotchCutoutOddSide.allCases {
+                m.cutoutOddSide = side
+                let rep = try XCTUnwrap(render(m))
+                for index in m.snapshots.indices {
+                    let centre = m.ringAlong(index: index, in: m.cellWing(index: index))
+                    let halfGlyph: CGFloat = 7 * m.sizeScale
+                    XCTAssertGreaterThan(whitePixels(rep, from: centre - halfGlyph, to: centre + halfGlyph,
+                                                      depth: m.notchDrawnDepth), 0,
+                                         "ring \(index), count \(count), odd side \(side)")
+                }
+            }
+        }
+    }
+
+    func testThreeRingsPutTheExtraOnTheChosenSideAndSizeEachWing() {
+        for offset in [CGFloat(0), -2 * NotchGeometry.cutoutTravel] {
+            let m = model(Notched(), offset: offset, count: 3)
+            XCTAssertEqual(m.cutoutOddSide, .right)
+            for side in NotchCutoutOddSide.allCases {
+                m.cutoutOddSide = side
+                let counts = side == .left ? [2, 1] : [1, 2]
+                XCTAssertEqual(m.wings.map { $0.cellIndices.count }, counts)
+                XCTAssertEqual(m.wings.flatMap { Array($0.cellIndices) }, [0, 1, 2])
+                for wing in m.wings {
+                    let n = wing.cellIndices.count
+                    let body = NotchLayout.bodyLength(cellCount: n, edge: .top)
+                    let joinEnd = m.cutoutBleed - NotchLayout.padStart(for: .top)
+                    XCTAssertEqual(wing.length / m.sizeScale, body + m.flare + joinEnd, accuracy: 0.001)
+                }
+                XCTAssertEqual(m.wings[0].length > m.wings[1].length, side == .left)
+            }
+        }
+    }
+
+    private func ring(_ index: Int, week: Bool, fraction: Double = 0.95) -> ProviderSnapshot {
+        var windows = [LimitWindow(id: "session", label: "Session", usedFraction: fraction)]
+        if week { windows.append(LimitWindow(id: "week", label: "Week", usedFraction: fraction)) }
+        return ProviderSnapshot(id: "p\(index)", displayName: "P", glyph: .claude,
+                                fidelity: .official, status: .ok, windows: windows,
+                                headlineID: "session", weeklyID: week ? "week" : nil)
+    }
+
+    func testEachInnerRimMeetsItsWallWithoutChangingPitchOrFarPadding() throws {
+        for count in 1...6 {
+            for offset in [CGFloat(0), -2 * NotchGeometry.cutoutTravel] {
+                let m = model(Notched(), offset: offset, count: count)
+                m.weeklyRing = .outside
+                for side in NotchCutoutOddSide.allCases {
+                    m.cutoutOddSide = side
+                    for readings in [false, true] {
+                        m.showsNotchReadings = readings
+                        for evenHasWeek in [false, true] {
+                            m.snapshots = (0..<count).map { ring($0, week: $0.isMultiple(of: 2) == evenHasWeek) }
+                            for wing in m.wings where wing.carriesCells {
+                                let indices = wing.cellIndices
+                                let inner = try XCTUnwrap(wing.onTheLeft ? indices.last : indices.first)
+                                let direction: CGFloat = wing.onTheLeft ? -1 : 1
+                                let wall = m.panelSize.width / 2 + direction * 110
+                                let radius = m.snapshots[inner].weeklyFraction == nil
+                                    ? NotchLayout.ringDiameter / 2
+                                    : NotchLayout.weeklyOutsideRadius + NotchLayout.weeklyRingStroke / 2
+                                for index in indices {
+                                    let distance = direction * (m.ringAlong(index: index, in: wing) - wall)
+                                    XCTAssertEqual(distance / m.sizeScale,
+                                                   radius + CGFloat(abs(inner - index)) * m.cellPitch,
+                                                   accuracy: 0.001)
+                                }
+                                let far = wing.onTheLeft ? wing.lead : wing.lead + wing.length
+                                let outer = wing.onTheLeft ? indices.lowerBound : indices.upperBound - 1
+                                let end = direction * (far - m.ringAlong(index: outer, in: wing)) / m.sizeScale
+                                XCTAssertEqual(end - NotchLayout.ringDiameter / 2,
+                                               m.flare + NotchLayout.padEnd(for: .top), accuracy: 0.001)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    func testOutermostPaintTouchesTheBezel() throws {
+        for hole in [HardwareNotch(width: 185, height: 32), HardwareNotch(width: 220, height: 38)] {
+            for count in 1...4 {
+                let m = model(Notched(hardwareNotch: hole), count: count)
+                m.surfaceStyle = .solid
+                // Without a coloured arc the faint track alone must reach the bezel.
+                m.weeklyRing = .outside
+                try assertPaintAtBezel(m, hole: hole)
+                for week in [false, true] {
+                    m.snapshots = (0..<count).map { ring($0, week: week, fraction: 0) }
+                    try assertPaintAtBezel(m, hole: hole)
+                }
+                var cases: [(WeeklyRing, Int, Bool)] = [
+                    (.off, count, false), (.inside, count, false), (.outside, 0, false),
+                    (.outside, count, false), (.outside, count, true)
+                ]
+                if count > 1 { cases.append((.outside, count / 2, false)) }
+                for (mode, weeks, dashed) in cases {
+                    m.weeklyRing = mode
+                    m.weeklyRingDashed = dashed
+                    m.snapshots = (0..<count).map { ring($0, week: $0 < weeks) }
+                    for readings in [false, true] {
+                        m.showsNotchReadings = readings
+                        try assertPaintAtBezel(m, hole: hole)
+                    }
+                }
+            }
+        }
+    }
+
+    private func assertPaintAtBezel(_ m: NotchViewModel, hole: HardwareNotch) throws {
+        // Keep the strip behind the bezel in the bitmap. The first visible
+        // row alone would also pass if the top of the ring were cut off.
+        let bleed = NotchRootView.bezelBleed
+        let size = m.panelSize
+        let renderer = ImageRenderer(content: NotchRootView(model: m)
+            .frame(width: size.width, height: size.height)
+            .environment(\.colorScheme, .dark)
+            .padding(.top, bleed))
+        renderer.scale = 2
+        let rep = NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
+        let weekly = NotchLayout.weeklyOutsideRadius + NotchLayout.weeklyRingStroke / 2
+        let provider = NotchLayout.ringDiameter / 2
+        let radii = m.snapshots.map {
+            m.weeklyRing == .outside && $0.hasReading && $0.weeklyFraction != nil ? weekly : provider
+        }
+        let rowRadius = try XCTUnwrap(radii.max())
+        XCTAssertEqual(m.ringAcross * m.sizeScale - bleed, rowRadius * m.sizeScale, accuracy: 0.001)
+        let cursor = CursorGeometry(model: m, placement: m.placement)
+        for i in m.snapshots.indices {
+            let x = m.ringAlong(index: i, in: m.cellWing(index: i))
+            let radius = radii[i]
+            let context = "\(hole), \(m.weeklyRing), dashed \(m.weeklyRingDashed), "
+                + "readings \(m.showsNotchReadings), \(i) of \(m.snapshots.count)"
+            let column = Int(x * 2)
+            let first = try XCTUnwrap((0..<Int(hole.height * 2)).first { y in
+                (column - 3...column + 3).contains { u in
+                    guard let c = rep.colorAt(x: u, y: y)?.usingColorSpace(.deviceRGB) else { return false }
+                    return c.alphaComponent > 0.5 && c.brightnessComponent > 0.05
+                }
+            }, context)
+            let top = CGFloat(first) / 2 - bleed
+            XCTAssertEqual(top, (rowRadius - radius) * m.sizeScale, accuracy: radius == rowRadius ? 0 : 0.5, context)
+            let centre = top + radius * m.sizeScale
+            XCTAssertEqual(m.ringAcross * m.sizeScale - bleed, centre, accuracy: 0.5, context)
+            XCTAssertEqual(cursor.cellIndex(at: CGPoint(x: x, y: centre)), i, context)
+        }
+    }
+
+    func testOnlyTheJoinedRowHangsFromTheBezel() {
+        let screen = Notched()
+        let m = model(screen, count: 2)
+        m.snapshots = [ring(0, week: true), ring(1, week: false)]
+        m.weeklyRing = .outside
+        m.showsNotchReadings = true
+        let radius = NotchLayout.weeklyOutsideRadius + NotchLayout.weeklyRingStroke / 2
+        func top() -> CGFloat { (m.ringAcross - radius) * m.sizeScale - NotchRootView.bezelBleed }
+        for joined in [true, false, true] {
+            m.joinsCutout = joined
+            m.adopt(screen: screen)
+            for open in [false, true] {
+                m.isExpanded = open
+                XCTAssertEqual(top(), joined ? 0 : 38, accuracy: 0.001)
+            }
+        }
+        m.holdsOffTheCutout = true
+        m.adopt(screen: screen)
+        XCTAssertEqual(m.ringAcross, NotchLayout.ringMargin(for: .top) + NotchLayout.ringDiameter / 2,
+                       accuracy: 0.001)
+        XCTAssertEqual(m.travelSize(on: .top).ringAcross, m.contentDepth / 2 * m.sizeScale, accuracy: 0.001)
+        m.holdsOffTheCutout = false
+        m.adopt(screen: screen)
+        XCTAssertEqual(top(), 0, accuracy: 0.001)
+    }
+
+    func testFirstPaintedRingPixelTouchesEachHousingWall() throws {
+        for hole in [HardwareNotch(width: 185, height: 32), HardwareNotch(width: 220, height: 38)] {
+            let m = model(Notched(hardwareNotch: hole), count: 2)
+            m.surfaceStyle = .solid
+            m.accentColor = .blue
+            let cases: [(WeeklyRing, Bool, Bool)] = [
+                (.off, false, true), (.inside, false, true), (.outside, false, true),
+                (.outside, true, true), (.outside, false, false)
+            ]
+            for (mode, dashed, week) in cases {
+                m.weeklyRing = mode
+                m.weeklyRingDashed = dashed
+                for readings in [false, true] {
+                    m.showsNotchReadings = readings
+                    for offset in [CGFloat(0), -2 * NotchGeometry.cutoutTravel] {
+                        m.alongOffset = offset
+                        m.adopt(screen: Notched(hardwareNotch: hole))
+                        let pair = [ring(0, week: week), ring(1, week: week)]
+                        for row in [pair, [pair[0]]] {
+                            m.snapshots = row
+                            try assertPaintAtWall(m, hole: hole)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func assertPaintAtWall(_ m: NotchViewModel, hole: HardwareNotch) throws {
+        let rep = try XCTUnwrap(render(m, scale: 2))
+        let centre = Int((m.ringAcross * m.sizeScale - NotchRootView.bezelBleed) * 2)
+        // The main track extends beyond the coloured arc. Both the grey
+        // track and weekly ink stand out against solid black.
+        func painted(_ x: Int) -> Bool {
+            (centre - 4...centre + 4).contains { y in
+                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { return false }
+                return c.alphaComponent > 0.5 && c.brightnessComponent > 0.05
+            }
+        }
+        for wing in m.wings where wing.carriesCells {
+            let context = "\(hole), \(m.weeklyRing), dashed \(m.weeklyRingDashed), "
+                + "readings \(m.showsNotchReadings), \(wing)"
+            let wall = rep.pixelsWide / 2 + (wing.onTheLeft ? -1 : 1) * Int(hole.width)
+            XCTAssertTrue(painted(wing.onTheLeft ? wall - 1 : wall), context)
+            XCTAssertFalse(painted(wing.onTheLeft ? wall : wall - 1), context)
+        }
+    }
+
+    func testWideReadingMovesOutwardsWithoutMovingTheRing() throws {
+        let m = model(Notched(), count: 2)
+        m.surfaceStyle = .solid
+        m.showsNotchReadings = true
+        m.typographyScale = FontSizeOption.extraLarge.scale
+        m.snapshots = [ring(0, week: false, fraction: 1), ring(1, week: false, fraction: 1)]
+        let rep = try XCTUnwrap(render(m, scale: 2))
+        let left = rep.pixelsWide / 2 - 220
+        let right = rep.pixelsWide / 2 + 220
+        let labelTop = Int((m.ringAcross + NotchLayout.ringDiameter / 2) * m.sizeScale * 2)
+        func hasLabel(_ x: Int) -> Bool {
+            (labelTop..<76).contains { y in
+                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { return false }
+                return c.alphaComponent > 0.5 && c.brightnessComponent > 0.5
+            }
+        }
+        XCTAssertFalse((left..<right).contains(where: hasLabel))
+        let diameter = NotchLayout.ringDiameter * m.sizeScale * 2
+        for wing in m.wings {
+            let columns = (Int(wing.lead * 2)..<Int((wing.lead + wing.length) * 2)).filter(hasLabel)
+            let width = try XCTUnwrap(columns.last) - XCTUnwrap(columns.first) + 1
+            XCTAssertGreaterThan(CGFloat(width), diameter)
+            let index = try XCTUnwrap(wing.cellIndices.first)
+            let centre = m.ringAlong(index: index, in: wing) * 2
+            XCTAssertEqual(centre, wing.onTheLeft ? CGFloat(left) - diameter / 2 : CGFloat(right) + diameter / 2,
+                           accuracy: 0.001)
+        }
+    }
+
+    func testHoverAndCardsFollowTheRingOnEitherWing() throws {
+        let m = model(Notched())
+        m.weeklyRing = .outside
+        m.snapshots = (0..<4).map { ring($0, week: $0.isMultiple(of: 2)) }
+        let geometry = CursorGeometry(model: m, placement: m.placement)
+        for index in m.snapshots.indices {
+            let wing = m.cellWing(index: index)
+            let centre = m.ringAlong(index: index, in: wing)
+            XCTAssertEqual(geometry.cellIndex(along: centre), index)
+            XCTAssertEqual(m.tooltipAlong(index: index, length: NotchLayout.cardWidth), centre, accuracy: 0.001)
+            let card = try XCTUnwrap(geometry.tooltipRect(index: index))
+            XCTAssertEqual(card.midX, centre, accuracy: 0.001)
+            let event = UsageResetEvent(providerID: m.snapshots[index].id, providerName: "P",
+                                       windowLabel: "Session", glyph: .claude,
+                                       previousFraction: 0.9, currentFraction: 0, resetsAt: m.now)
+            XCTAssertEqual(try XCTUnwrap(geometry.resetCardRect(event: event)).midX, centre, accuracy: 0.001)
+        }
+        m.updatePrompt = UpdatePrompt(version: "99", notes: "New", phase: .available)
+        XCTAssertEqual(try XCTUnwrap(geometry.updateCardRect).midX, m.notchMiddleAlong, accuracy: 0.001)
+        XCTAssertEqual(m.handleWing.id, 0)
+    }
+
+    func testExpandedOverlapFootprintIncludesBothWingsEvenWhileFolded() {
+        let controller = NotchWindowController()
+        let m = controller.model
+        m.edge = .top
+        m.snapshots = model(Notched(), count: 3).snapshots
+        m.adopt(screen: Notched())
+        for side in NotchCutoutOddSide.allCases {
+            m.cutoutOddSide = side
+            m.isExpanded = true
+            let expected = CursorGeometry(model: m, placement: m.placement).notchRect
+            XCTAssertEqual(controller.expandedNotchRect, expected)
+            m.isExpanded = false
+            XCTAssertEqual(controller.expandedNotchRect.minX, expected.minX, accuracy: 0.001)
+            XCTAssertEqual(controller.expandedNotchRect.width, expected.width, accuracy: 0.001)
+        }
+    }
+
+    func testSplitFoldsIntoBothWallsAndPickupCarriesAllCells() {
+        let m = model(Notched(), count: 3)
+        let open = m.wings
+        m.isExpanded = false
+        for (before, after) in zip(open, m.wings) {
+            XCTAssertGreaterThan(before.length, after.length)
+            let beforeWall = before.onTheLeft ? before.lead + before.length : before.lead
+            let afterWall = after.onTheLeft ? after.lead + after.length : after.lead
+            XCTAssertEqual(beforeWall, afterWall, accuracy: 0.001)
+        }
+        m.isExpanded = true
+        m.holdsOffTheCutout = true
+        m.adopt(screen: Notched())
+        XCTAssertFalse(m.splitsCellsAcrossCutout)
+        XCTAssertEqual(m.cellWing.cellIndices, 0..<3)
+        XCTAssertEqual(m.cellWing.length, m.plainBarLength, accuracy: 0.001)
+        XCTAssertEqual(m.wings.filter { $0.id == 1 }.first?.length, 0)
+        m.holdsOffTheCutout = false
+        m.adopt(screen: Notched())
+        XCTAssertEqual(m.wings.map { $0.cellIndices.count }, [1, 2])
+    }
+
+    func testOneRingAndUnmergedLayoutsIgnoreOddSide() {
+        let single = oneRing(Notched(), offset: 0, readings: true)
+        let before = single.wings
+        single.cutoutOddSide = .left
+        XCTAssertEqual(single.wings, before)
+        XCTAssertTrue(single.readsAcrossTheCutout)
+        XCTAssertEqual(single.wings.filter(\.carriesCells).count, 1)
+        for edge in NotchEdge.allCases {
+            for plain in [false, true] {
+                for joins in [false, true] {
+                    if edge == .top && !plain && joins { continue }
+                    let m = model(plain ? Plain() : Notched())
+                    m.edge = edge
+                    m.joinsCutout = joins
+                    m.adopt(screen: plain ? Plain() : Notched())
+                    let before = m.wings
+                    m.cutoutOddSide = .left
+                    XCTAssertEqual(m.wings, before)
+                    XCTAssertEqual(m.wings.count, 1)
+                    XCTAssertEqual(m.cellWing.cellIndices, 0..<4)
+                }
+            }
+        }
+    }
+
     /// No hole, no join — on a plain display and on the other three edges.
+    func testEmptyMergedRowHasNoCellsAndKeepsFiniteGeometry() {
+        for open in [true, false] {
+            let m = model(Notched(), open: open, count: 0)
+            XCTAssertTrue(m.wings.allSatisfy { $0.cellIndices.isEmpty })
+            XCTAssertEqual(m.leftCellCount(of: 0), 0)
+            XCTAssertTrue(m.panelSize.width.isFinite)
+            XCTAssertTrue(m.panelSize.height.isFinite)
+            XCTAssertTrue(m.wings.allSatisfy { $0.lead.isFinite && $0.length >= 0 })
+        }
+    }
+
     func testOnlyTheTopEdgeOfANotchedDisplayMerges() {
         XCTAssertNil(model(Plain()).cutout)
         for edge in [NotchEdge.right, .left, .bottom] {
@@ -1475,5 +2194,449 @@ extension MergesWithTheCutoutTests {
         XCTAssertFalse(path.contains(at(far + 0.5, foot)), "no sharp corner at the end")
         XCTAssertTrue(path.contains(at(far + r, neck.holeDepth - r)), "the end is filled up to its curve")
         XCTAssertTrue(path.contains(at(-(r + 1) + 0.5, foot)), "the foot runs on to the corner's start")
+    }
+}
+
+/// **The notch grown out of the hole rather than joined to it** — the
+/// Appearance choice `NotchViewModel.joinsCutout` switched off. The hole is
+/// left alone, and the top edge draws the bar every other edge draws, at the
+/// chosen size. The hole's band replaces the upper margin so that the outermost
+/// strokes hang from the camera housing, with the reading's lower margin intact.
+@MainActor
+final class GrowsOutOfTheCutoutTests: XCTestCase {
+    private struct Notched: ScreenDescribing {
+        var frameValue = CGRect(x: 0, y: 0, width: 1800, height: 1169)
+        var visibleFrameValue = CGRect(x: 0, y: 0, width: 1800, height: 1169)
+        var holeHeight: CGFloat = 32
+        var hardwareNotch: HardwareNotch? { HardwareNotch(width: 220, height: holeHeight) }
+        var displayIdentifier: String? { nil }
+    }
+    private struct Plain: ScreenDescribing {
+        var frameValue = CGRect(x: 0, y: 0, width: 1800, height: 1169)
+        var visibleFrameValue = CGRect(x: 0, y: 0, width: 1800, height: 1169)
+        var displayIdentifier: String? { nil }
+    }
+
+    private var ringModes: [(name: String, ring: WeeklyRing, dashed: Bool, hasWeek: Bool)] {
+        [("outside dashed", .outside, true, true),
+         ("outside solid", .outside, false, true),
+         ("inside", .inside, true, true),
+         ("off", .off, false, true),
+         ("no weekly data", .outside, true, false)]
+    }
+
+    private func model(_ screen: ScreenDescribing, edge: NotchEdge = .top,
+                       joins: Bool = false, scale: CGFloat = 1,
+                       hasWeek: Bool = false, empty: Bool = false) -> NotchViewModel {
+        let m = NotchViewModel()
+        m.edge = edge
+        m.joinsCutout = joins
+        m.sizeScale = scale
+        m.showsNotchReadings = true
+        m.snapshots = (0..<3).map {
+            let windows = [LimitWindow(id: "session", label: "Session", usedFraction: 0.42)]
+                + (hasWeek ? [LimitWindow(id: "week", label: "Week", usedFraction: 0.61)] : [])
+            return ProviderSnapshot(id: "p\($0)", displayName: "P", glyph: .claude,
+                                    fidelity: .official, status: .ok, windows: empty ? [] : windows,
+                                    headlineID: "session", weeklyID: hasWeek ? "week" : nil)
+        }
+        m.adopt(screen: screen)
+        m.isExpanded = true
+        return m
+    }
+
+    /// **Folded, both settings are exactly the Mac's own notch** — #556's rule,
+    /// whichever way the notch unfolds. Merged, both copies draw back into the
+    /// hole and nothing is drawn beside it; grown out of the hole, the one bar
+    /// folds back up to exactly the hole's outline. Either way the hole is what
+    /// wakes it, from the bezel down to the hole's foot, and no further out
+    /// than the bezel bleed the merged shape is drawn with.
+    func testFoldedBothSettingsAreExactlyTheMacsNotch() throws {
+        for height: CGFloat in [32, 38] {
+            let screen = Notched(holeHeight: height)
+            let left = screen.frameValue.midX - 110, wall = screen.frameValue.midX + 110
+            for joins in [true, false] {
+                for scale: CGFloat in [1, 1.5] {
+                    let m = model(screen, joins: joins, scale: scale)
+                    m.isExpanded = false
+                    let context = "joins \(joins) hole \(height) scale \(scale)"
+                    XCTAssertEqual(m.mergesWithCutout, joins, context)
+                    let frame = NotchGeometry.panelFrame(
+                        for: screen, panelSize: m.panelSize, edge: .top,
+                        alongOffset: m.alongOffset, slack: m.slack,
+                        trailingExtent: m.trailingExtent, leadingExtent: m.leadingExtent,
+                        joinsCutout: joins)
+
+                    // Nothing drawn outside the hole's outline.
+                    for wing in m.wings where wing.length > 0 {
+                        XCTAssertGreaterThanOrEqual(frame.minX + wing.lead, left - 0.5, context)
+                        XCTAssertLessThanOrEqual(frame.minX + wing.lead + wing.length, wall + 0.5, context)
+                    }
+
+                    // And the hole is what wakes it.
+                    let wake = CursorGeometry(model: m, placement: m.placement).pillRect
+                    XCTAssertEqual(frame.minX + wake.minX, left, accuracy: 0.5, context)
+                    XCTAssertEqual(frame.minX + wake.maxX, wall, accuracy: 0.5, context)
+                    XCTAssertEqual(wake.minY, 0, accuracy: 0.001, context)
+                    XCTAssertGreaterThanOrEqual(wake.height, height - 0.001, context)
+                    XCTAssertLessThanOrEqual(wake.height, height + NotchRootView.bezelBleed + 0.001, context)
+                }
+            }
+        }
+    }
+
+    /// 1.29 skips measuring a folded notch for any pointer event out past its
+    /// panel, which is only sound while everything the folded notch wakes on
+    /// or takes clicks on is inside the panel. Hold both settings to that:
+    /// the loose bar at the hole and nudged off it, and merged rows split
+    /// either way across the hole.
+    func testFoldedHitRegionsStayInsideThePanelInBothSettings() {
+        for height: CGFloat in [32, 38] {
+            let screen = Notched(holeHeight: height)
+            for joins in [true, false] {
+                for scale: CGFloat in [1, 1.5] {
+                    for count in [0, 1, 3, 4] {
+                        for side in [NotchCutoutOddSide.left, .right] {
+                            for offset: CGFloat in joins ? [0] : [0, -48, 120, 400] {
+                                let m = model(screen, joins: joins, scale: scale)
+                                m.snapshots = Array(m.snapshots.prefix(count))
+                                m.cutoutOddSide = side
+                                m.alongOffset = offset
+                                m.adopt(screen: screen)
+                                m.isExpanded = false
+                                let g = CursorGeometry(model: m, placement: m.placement)
+                                let panel = CGRect(origin: .zero, size: m.panelSize)
+                                let label = "joins \(joins) hole \(height) scale \(scale) rings \(count) \(side) offset \(offset)"
+                                XCTAssertTrue(panel.contains(g.pillRect), label)
+                                XCTAssertTrue(panel.contains(g.restingRect), label)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #if DEBUG
+    /// And the saving itself, on the real top edge of this Mac's display in
+    /// both settings: a pointer out past the folded panel measures nothing,
+    /// and one inside it but clear of the notch measures it once.
+    func testAPointerAwayFromTheFoldedTopNotchDoesNotMeasureIt() throws {
+        guard let notched = NSScreen.screens.first(where: { $0.hardwareNotch != nil }) else {
+            throw XCTSkip("Needs a display with a notch")
+        }
+        for joins in [true, false] {
+            let controller = NotchWindowController()
+            defer { controller.stop() }
+            controller.assignedScreen = notched
+            controller.foldsForFullScreen = false
+            controller.model.joinsCutout = joins
+            controller.model.snapshots = model(Notched(), joins: joins).snapshots
+            controller.apply(edge: .top)
+            controller.show()
+            controller.relocate(on: notched)
+            let m = controller.model
+            XCTAssertFalse(m.isExpanded)
+            XCTAssertEqual(m.looseHole != nil, !joins, "joins \(joins)")
+            let frame = try XCTUnwrap(controller.panelFrameForTesting)
+
+            controller.cursorMoved(at: CGPoint(x: frame.width + 300, y: frame.height + 300))
+            var before = m.wingEvaluationCount
+            controller.cursorMoved(at: CGPoint(x: frame.width + 400, y: frame.height + 400))
+            controller.cursorMoved(at: CGPoint(x: -400, y: -400))
+            XCTAssertFalse(m.isExpanded)
+            XCTAssertEqual(m.wingEvaluationCount - before, 0, "joins \(joins): measured while away")
+
+            let near = CGPoint(x: frame.width - 2, y: frame.height - 2)
+            controller.cursorMoved(at: near)
+            before = m.wingEvaluationCount
+            controller.cursorMoved(at: near)
+            XCTAssertFalse(m.isExpanded)
+            XCTAssertEqual(m.wingEvaluationCount - before, 1, "joins \(joins): measured more than once")
+        }
+    }
+    #endif
+
+    /// Switched off, there is no join: nothing of `cutout`, one copy of the
+    /// bar, and the hole remembered only for its band.
+    func testLeftLooseItDoesNotTakeTheHole() {
+        let m = model(Notched())
+        XCTAssertNil(m.cutout)
+        XCTAssertFalse(m.mergesWithCutout)
+        XCTAssertEqual(m.wings.count, 1)
+        XCTAssertEqual(m.looseHole, HardwareNotch(width: 220, height: 32))
+        XCTAssertEqual(m.looseBand, 32)
+    }
+
+    /// The housing meets whichever stroke extends furthest. The whole row moves
+    /// together, with no extra overhang charged below the label. Dashed strokes
+    /// have the same envelope as solid ones, and absent weekly data costs nothing.
+    func testTheOutermostStrokeHangsFromTheHoleInEveryRingMode() {
+        for holeHeight: CGFloat in [32, 34, 38] {
+            for scale: CGFloat in [1, 1.25, 1.5] {
+                for mode in ringModes {
+                    for readings in [true, false] {
+                        let m = model(Notched(holeHeight: holeHeight), scale: scale, hasWeek: mode.hasWeek)
+                        m.weeklyRing = mode.ring
+                        m.weeklyRingDashed = mode.dashed
+                        m.showsNotchReadings = readings
+                        let overhang = mode.ring == .outside && mode.hasWeek
+                            ? NotchLayout.weeklyOutsideRadius + NotchLayout.weeklyRingStroke / 2
+                                - NotchLayout.ringDiameter / 2 : 0
+                        let bleed = NotchRootView.bezelBleed
+                        let ringTop = (m.ringAcross - NotchLayout.ringDiameter / 2) * scale - bleed
+                        let barBottom = m.notchDepth * scale - bleed
+                        let context = "\(mode.name), scale \(scale), readings \(readings)"
+                        XCTAssertEqual(m.ringOverhang, overhang, accuracy: 0.001, context)
+                        XCTAssertEqual(ringTop - overhang * scale, holeHeight, accuracy: 0.001, context)
+                        XCTAssertEqual(m.ringAcross,
+                                       m.looseBand + NotchLayout.ringDiameter / 2 + overhang + bleed / scale,
+                                       accuracy: 0.001, context)
+                        if readings {
+                            let labelBottom = ringTop + NotchLayout.cellExtent * scale
+                            XCTAssertEqual(labelBottom + NotchLayout.ringMargin(for: .top) * scale,
+                                           barBottom, accuracy: 0.001, context)
+                        }
+                        XCTAssertEqual(m.notchDrawnDepth, m.notchDepth * scale, accuracy: 0.001)
+                        XCTAssertEqual(m.tooltipInset - m.notchDrawnDepth, NotchLayout.tailGap,
+                                       accuracy: 0.001)
+                        // The handle stays beside the housing, independent of the cell's shift.
+                        XCTAssertGreaterThan(m.shapeLength * scale, 220)
+                        XCTAssertEqual(m.orbInset, NotchLayout.orbInsetFromEdge, accuracy: 0.001)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Hiding the reading still leaves an E-high cell with a centred ring.
+    /// Moving that cell up by Q keeps the ring at the housing when the reading
+    /// is hidden. At the larger sizes this needs a negative inset, not a clamp.
+    func testWithoutReadingsTheRingStaysFlushInItsCentredCell() {
+        let q = (NotchLayout.cellExtent - NotchLayout.ringDiameter) / 2
+        for scale: CGFloat in [1, 1.25, 1.5] {
+            let m = model(Notched(), scale: scale)
+            let depth = m.notchDepth
+            let labelledCentre = m.ringAcross
+            m.showsNotchReadings = false
+            let ringTop = (m.ringAcross - NotchLayout.ringDiameter / 2) * scale
+                - NotchRootView.bezelBleed
+            let ringBottom = ringTop + NotchLayout.ringDiameter * scale
+            let barBottom = m.notchDepth * scale - NotchRootView.bezelBleed
+            XCTAssertFalse(m.showsCellReading)
+            XCTAssertEqual(ringTop, 32, accuracy: 0.001)
+            XCTAssertEqual(m.ringAcross, labelledCentre, accuracy: 0.001)
+            XCTAssertEqual(m.notchDepth, depth - q, accuracy: 0.001)
+            if scale == 1.5 { XCTAssertLessThan(m.looseBodyInset, 0) }
+            XCTAssertEqual(barBottom - ringBottom,
+                           (NotchLayout.ringMargin(for: .top) + q) * scale, accuracy: 0.001)
+        }
+    }
+
+    /// One week anywhere in the row reserves its envelope for the whole row.
+    /// Removing that reading gives the room back without changing the setting.
+    func testOnlyDrawnWeeklyRingsReserveTheEnvelope() {
+        let m = model(Notched())
+        m.weeklyRing = .outside
+        let depth = m.notchDepth
+        XCTAssertEqual(m.ringOverhang, 0)
+        let populated = model(Notched(), hasWeek: true)
+        m.snapshots[2] = populated.snapshots[2]
+        let overhang = NotchLayout.weeklyOutsideRadius + NotchLayout.weeklyRingStroke / 2
+            - NotchLayout.ringDiameter / 2
+        XCTAssertEqual(m.ringOverhang, overhang, accuracy: 0.001)
+        XCTAssertEqual(m.notchDepth, depth + overhang, accuracy: 0.001)
+        m.snapshots[2].windows = []
+        XCTAssertEqual(m.ringOverhang, 0)
+        XCTAssertEqual(m.notchDepth, depth, accuracy: 0.001)
+    }
+
+    /// The model's centres alone cannot catch a stack still drawn at the
+    /// bezel. Measure the stroke in its annulus, excluding the glyph and label.
+    /// Track grey is deliberately faint, especially with an empty reading, so
+    /// a bright-ink threshold alone would miss the very rim being measured.
+    func testTheDrawnCellMovesBelowTheBand() throws {
+        func ringInkBounds(_ m: NotchViewModel) throws -> ClosedRange<CGFloat> {
+            m.surfaceStyle = .solid
+            m.accentColor = .blue
+            let size = m.panelSize
+            let renderer = ImageRenderer(content: NotchRootView(model: m)
+                .frame(width: size.width, height: size.height)
+                .environment(\.colorScheme, .dark))
+            let sampling: CGFloat = 2
+            renderer.scale = sampling
+            let rep = NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
+            let centreX = m.ringAlong(index: 0, in: m.cellWing)
+            let centreY = m.ringAcross * m.sizeScale - NotchRootView.bezelBleed
+            let radius = (NotchLayout.ringDiameter / 2 + m.ringOverhang) * m.sizeScale
+            let stroke = (m.ringOverhang > 0 ? NotchLayout.weeklyRingStroke
+                          : NotchLayout.trackStroke) * m.sizeScale
+            let columns = Int((centreX - radius - 1) * sampling)...Int((centreX + radius + 1) * sampling)
+            let rows = (0..<Int(m.notchDrawnDepth * sampling)).filter { y in
+                columns.contains { x in
+                    let dx = (CGFloat(x) + 0.5) / sampling - centreX
+                    let dy = (CGFloat(y) + 0.5) / sampling - centreY
+                    let distance = hypot(dx, dy)
+                    guard distance >= radius - stroke - 1 / sampling,
+                          distance <= radius + 1 / sampling else { return false }
+                    guard let colour = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB)
+                    else { return false }
+                    let high = max(colour.redComponent, colour.greenComponent, colour.blueComponent)
+                    let low = min(colour.redComponent, colour.greenComponent, colour.blueComponent)
+                    let track = high - low < 0.02 && (0.025...0.25).contains(high)
+                    let arc = colour.saturationComponent > 0.25 && high > 0.05
+                    return colour.alphaComponent > 0.5 && (track || arc)
+                }
+            }
+            let top = try CGFloat(XCTUnwrap(rows.first)) / sampling
+            let bottom = try CGFloat(XCTUnwrap(rows.last) + 1) / sampling
+            return top...bottom
+        }
+        for holeHeight: CGFloat in [32, 34, 38] {
+            for scale: CGFloat in [1, 1.25, 1.5] {
+                for mode in ringModes {
+                    for readings in [true, false] {
+                        // Keep an empty-reading case too: its dimmed track must still register.
+                        for empty in [false, true] {
+                            let plainModel = model(Plain(), scale: scale, hasWeek: mode.hasWeek, empty: empty)
+                            let looseModel = model(Notched(holeHeight: holeHeight), scale: scale, hasWeek: mode.hasWeek, empty: empty)
+                            for m in [plainModel, looseModel] {
+                                m.weeklyRing = mode.ring
+                                m.weeklyRingDashed = mode.dashed
+                                m.showsNotchReadings = readings
+                            }
+                            let plain = try ringInkBounds(plainModel)
+                            let loose = try ringInkBounds(looseModel)
+                            let q = (NotchLayout.cellExtent - NotchLayout.ringDiameter) / 2
+                            let shift = holeHeight + NotchRootView.bezelBleed
+                                + (looseModel.ringOverhang - NotchLayout.ringMargin(for: .top)
+                                              - (readings ? 0 : q)) * scale
+                            let context = "\(mode.name), scale \(scale), readings \(readings), empty \(empty)"
+                            XCTAssertEqual(loose.lowerBound - plain.lowerBound, shift, accuracy: 1, context)
+                            XCTAssertEqual(loose.upperBound - plain.upperBound, shift, accuracy: 1, context)
+                            XCTAssertEqual(loose.lowerBound, holeHeight, accuracy: 1, context)
+                            XCTAssertEqual(loose.upperBound - loose.lowerBound,
+                                           (NotchLayout.ringDiameter + 2 * looseModel.ringOverhang) * scale,
+                                           accuracy: 1, context)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The size setting is the notch's own again: the hole's band is fixed
+    /// by the hardware, and the body below it follows the setting.
+    func testTheSizeSettingChangesIt() {
+        let small = model(Notched(), scale: 1)
+        let large = model(Notched(), scale: 1.5)
+        let body = NotchLayout.bodyDepth(for: .top) - NotchLayout.ringMargin(for: .top)
+        let bleed = NotchRootView.bezelBleed
+        XCTAssertEqual(small.notchDepth * small.sizeScale, 32 + bleed + body, accuracy: 0.001)
+        XCTAssertEqual(large.notchDepth * large.sizeScale, 32 + bleed + 1.5 * body, accuracy: 0.001)
+        for m in [small, large] {
+            XCTAssertGreaterThanOrEqual(m.panelSize(cellCount: 3).height,
+                                        m.notchDepth * m.sizeScale,
+                                        "the panel has to hold the band and the body")
+        }
+    }
+
+    /// Folded away it is the hole exactly, so nothing of the app shows at
+    /// rest, and the hole is what the hand reaches for.
+    func testItFoldsAwayToTheHole() {
+        for holeHeight: CGFloat in [32, 34, 38] {
+            for scale: CGFloat in [1, 1.25, 1.5] {
+                let m = model(Notched(holeHeight: holeHeight), scale: scale)
+                let ring = m.ringAcross
+                let tail = m.tooltipInset
+                let depth = m.notchDepth
+                m.isExpanded = false
+                XCTAssertEqual(m.restingLength * scale, 220, accuracy: 0.001)
+                XCTAssertEqual(m.restingDepth * scale, holeHeight, accuracy: 0.001)
+                XCTAssertEqual(m.notchDepth, m.restingDepth, accuracy: 0.001)
+                XCTAssertEqual(m.wakeDepth, holeHeight, accuracy: 0.001)
+                // The shape conceals the cell as it folds; the cell and the tail
+                // keep their open geometry rather than following the shrinking depth.
+                XCTAssertEqual(m.ringAcross, ring, accuracy: 0.001)
+                XCTAssertEqual(m.tooltipInset, tail, accuracy: 0.001)
+                m.isExpanded = true
+                XCTAssertEqual(m.notchDepth, depth, accuracy: 0.001)
+            }
+        }
+    }
+
+    /// Test screen positions rather than only local lengths: a hole-sized
+    /// shape in the wrong place is still a visible tab beside the hardware.
+    func testNudgedLooseBarFoldsAtThePhysicalHoleAndWakesOnlyThere() throws {
+        for height: CGFloat in [32, 34, 38] {
+            let screen = Notched(holeHeight: height)
+            for count in [0, 3] {
+                for offset: CGFloat in [0, -48, 120, 400] {
+                    let m = model(screen)
+                    m.snapshots = Array(m.snapshots.prefix(count))
+                    m.alongOffset = offset
+                    m.adopt(screen: screen)
+                    let overlaps = abs(offset) < (220 + m.plainBarLength) / 2
+                    XCTAssertEqual(m.looseHole != nil, overlaps)
+                    let size = m.panelSize
+                    let frame = NotchGeometry.panelFrame(for: screen, panelSize: size, edge: .top,
+                        alongOffset: offset, slack: m.slack, heldBar: m.plainBarLength, joinsCutout: false)
+                    let expanded = try XCTUnwrap(m.wings.first)
+                    XCTAssertEqual(frame.minX + expanded.lead + expanded.length / 2,
+                                   screen.frameValue.midX + offset, accuracy: 1)
+                    let travel = m.travelSize(on: .top)
+                    XCTAssertEqual(travel.depth, m.notchDepth * m.sizeScale, accuracy: 0.001)
+                    m.isExpanded = false
+                    XCTAssertEqual(m.panelSize, size, "folding must not move the window")
+                    let folded = try XCTUnwrap(m.wings.first)
+                    let expectedCentre = screen.frameValue.midX + (overlaps ? 0 : offset)
+                    XCTAssertEqual(frame.minX + folded.lead + folded.length / 2, expectedCentre, accuracy: 1)
+                    XCTAssertGreaterThanOrEqual(folded.lead, 0)
+                    XCTAssertLessThanOrEqual(folded.lead + folded.length, size.width)
+                    let cursor = CursorGeometry(model: m, placement: m.placement)
+                    XCTAssertEqual(frame.minX + cursor.pillRect.midX, expectedCentre, accuracy: 1)
+                    if overlaps {
+                        XCTAssertEqual(folded.length, 220, accuracy: 0.001)
+                        XCTAssertEqual(m.wakeDepth, height, accuracy: 0.001)
+                        XCTAssertFalse(cursor.liveRect(gripRevealed: false).contains(
+                            CGPoint(x: cursor.pillRect.midX, y: height + 0.5)))
+                    } else {
+                        XCTAssertEqual(m.looseBand, 0)
+                        XCTAssertEqual(m.restingLength, NotchLayout.pillHeight)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Every other edge, and a display without a hole, are exactly as before:
+    /// the band is zero and the choice is never consulted.
+    func testNothingElseIsTouchedByTheChoice() {
+        for edge in [NotchEdge.left, .right, .bottom] {
+            let loose = model(Notched(), edge: edge)
+            let joined = model(Notched(), edge: edge, joins: true)
+            XCTAssertNil(loose.looseHole, "\(edge) has no hole to grow out of")
+            XCTAssertEqual(loose.notchDepth, joined.notchDepth, accuracy: 0.001)
+            XCTAssertEqual(loose.ringAcross, joined.ringAcross, accuracy: 0.001)
+        }
+        let plain = model(Plain())
+        XCTAssertNil(plain.looseHole)
+        XCTAssertEqual(plain.notchDepth, NotchLayout.bodyDepth(for: .top), accuracy: 0.001)
+    }
+
+    /// Switching the choice on takes the hole again, with everything the join
+    /// measures; switching it off lets go. The window follows on relocate.
+    func testTheChoiceCanBeChangedUnderARunningNotch() {
+        let m = model(Notched(), joins: true)
+        XCTAssertTrue(m.mergesWithCutout)
+        XCTAssertNil(m.looseHole)
+        m.joinsCutout = false
+        m.adopt(screen: Notched())
+        XCTAssertNil(m.cutout)
+        XCTAssertNotNil(m.looseHole)
+        m.joinsCutout = true
+        m.adopt(screen: Notched())
+        XCTAssertTrue(m.mergesWithCutout)
+        XCTAssertNil(m.looseHole)
     }
 }

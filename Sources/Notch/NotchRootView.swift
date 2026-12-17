@@ -9,11 +9,19 @@ struct NotchRootView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        #if DEBUG
+        let _ = model.bodyEvaluatedForTesting?()
+        #endif
         // Measured rather than assumed: the panel's real size is whatever
         // AppKit settled on, and the notch has to sit flush against *that*
         // edge, not against the size we asked for.
         GeometryReader { proxy in
             let place = NotchPlacement(edge: model.edge, panelSize: proxy.size)
+            let looseLayout = model.looseLayoutMetrics
+            let wings = model.wings(looseLayout: looseLayout)
+            let handleWing = model.cellWing(in: wings)
+            let surfaces = model.surfaces(in: wings)
+            let outline = model.morphShape
 
             ZStack(alignment: .topLeading) {
                 Color.clear
@@ -29,16 +37,18 @@ struct NotchRootView: View {
                 // The joined notch's black, as one shape across the hole — see
                 // `NotchViewModel.mergedSpan`. Under the copies, which carry only
                 // their content while it shows.
-                if let span = model.mergedSpan {
+                if !model.morphsFromHousing, let span = model.mergedSpan {
                     mergedNotch(place, span: span)
                 }
-                ForEach(model.wings) { wing in
-                    notch(place, wing: wing)
+                ForEach(surfaces) { wing in
+                    notch(place, wing: wing, shape: outline ?? model.notchShape(for: wing), looseLayout: looseLayout)
                         // The side carrying the percentage across the Mac's
                         // notch is as long as the number: "9%" to "10%" eases
                         // it longer rather than stepping.
                         .animation(motion(NotchMotion.reading), value: model.readingAcrossTextWidth)
                 }
+
+                cells(place, wings: wings, surfaces: surfaces, outline: outline, looseLayout: looseLayout)
 
                 // A floating slab has no flare for the handles to hang off —
                 // see `NotchViewModel.showsHandles`.
@@ -55,7 +65,7 @@ struct NotchRootView: View {
                         // Swelling to meet the pointer, quick and springy.
                         .animation(motion(Self.gripHover), value: model.isHoveringMove)
                         .scaleEffect(model.sizeScale)
-                        .position(orbCentre(place))
+                        .position(orbCentre(place, wing: handleWing))
                         // Carried, the handle's end is `CarriedHandle`, from the
                         // moment it is taken hold of.
                         .opacity(model.carry == nil ? 1 : 0)
@@ -104,7 +114,7 @@ struct NotchRootView: View {
                             // to hug. Here it scales the orb about its own centre,
                             // which is what `orbCentre` then places.
                             .scaleEffect(model.sizeScale * model.orbScale)
-                            .position(orbCentre(place))
+                            .position(orbCentre(place, wing: handleWing))
                             // In and out of the notch as goo, both ways — see
                             // `arcSeparation`. Full strength the whole way: the
                             // arc is back in the notch's black before this reaches
@@ -128,17 +138,21 @@ struct NotchRootView: View {
                                   arcRadius: model.orbArcRadiusInOrbSpace,
                                   gripShift: gripShift)
                         .scaleEffect(model.sizeScale * model.orbScale)
-                        .position(orbCentre(place))
+                        .position(orbCentre(place, wing: handleWing))
                 }
-
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .coordinateSpace(name: Self.panelSpace)
+            .modifier(ObserveSizeShake(counter: model.sizeShake))
+            .overlay(alignment: .topLeading) {
                 if let prompt = model.updatePrompt, model.isExpanded {
                     // An update offered, or installing — ahead of anything
                     // else the notch would show here, until it is answered.
                     UpdateCard(prompt: prompt,
                                direction: model.edge.tooltipDirection,
-                               tailOffset: model.notchMiddleAlong - updateCardAlong,
+                               tailOffset: model.notchMiddleAlong(in: wings) - updateCardAlong(in: wings),
                                onChoice: { model.onUpdateChoice?($0) })
-                        .position(updateCardCentre(place))
+                        .position(updateCardCentre(place, wings: wings, looseLayout: looseLayout))
                         .transition(.opacity.combined(with: .offset(
                             x: model.edge.outward.x * Design.px(24),
                             y: model.edge.outward.y * Design.px(24)
@@ -151,14 +165,14 @@ struct NotchRootView: View {
                     UsageResetCard(
                         event: resetEvent,
                         direction: model.edge.tooltipDirection,
-                        tailOffset: tooltipTailOffset(index: index, snapshot: snapshot),
+                        tailOffset: tooltipTailOffset(index: index, snapshot: snapshot, wings: wings, looseLayout: looseLayout),
                         onDismiss: {
                             withAnimation(.easeOut(duration: 0.18)) {
                                 model.activeResetAlert = nil
                             }
                         }
                     )
-                    .position(resetCardCentre(place, index: index))
+                    .position(resetCardCentre(place, index: index, wings: wings, looseLayout: looseLayout))
                     .transition(.opacity.combined(with: .offset(
                         x: model.edge.outward.x * Design.px(24),
                         y: model.edge.outward.y * Design.px(24)
@@ -170,12 +184,12 @@ struct NotchRootView: View {
                         activity: model.activity(for: snapshot),
                         now: model.now,
                         direction: model.edge.tooltipDirection,
-                        sessionCap: model.sessionCap,
+                        sessionCap: model.sessionCap(cellCount: model.snapshots.count, looseLayout: looseLayout),
                         costRows: model.costRows(for: snapshot),
                         resetTimeFormat: model.resetTimeFormat,
                         deepSeekPricingEnabled: model.deepSeekPricingEnabled,
                         deepSeekPricingSchedule: model.deepSeekPricingSchedule,
-                        tailOffset: tooltipTailOffset(index: index, snapshot: snapshot),
+                        tailOffset: tooltipTailOffset(index: index, snapshot: snapshot, wings: wings, looseLayout: looseLayout),
                         onFocusSession: model.onFocusSession
                     )
                         // Deliberately *no* `.id` here: the card is one object
@@ -183,7 +197,7 @@ struct NotchRootView: View {
                         // far better than one card leaving and another arriving.
                         // What must not interpolate is its contents — see
                         // `TooltipCard`.
-                        .position(tooltipCentre(place, index: index, snapshot: snapshot))
+                        .position(tooltipCentre(place, index: index, snapshot: snapshot, wings: wings, looseLayout: looseLayout))
                         // Swapping cards is a movement like any other — and it
                         // is the card's movement alone. This used to sit on the
                         // whole panel, so every change that happened alongside a
@@ -193,17 +207,17 @@ struct NotchRootView: View {
                         // half-second glide while the drag stepped under them.
                         // Layers moving on two clocks at once is how a smooth
                         // shape shows a point for a frame or two.
-                        .animation(motion(NotchMotion.glide), value: model.hoveredIndex)
+                        .animation(motion(model.isHoverSized ? NotchMotion.hoverSize : NotchMotion.glide),
+                                   value: model.hoveredIndex)
                         .transition(.opacity.combined(with: .offset(
                             x: model.edge.outward.x * Design.px(24),
                             y: model.edge.outward.y * Design.px(24)
                         )))
                 }
             }
-            .frame(width: proxy.size.width, height: proxy.size.height)
-            .coordinateSpace(name: Self.panelSpace)
         }
-        .animation(motion(NotchMotion.unfold), value: model.isExpanded)
+        .animation(motion(model.hoverSize == nil ? NotchMotion.unfold : NotchMotion.hoverSize),
+                   value: model.isExpanded)
         .tint(model.accentColor.color)
         .environment(\.codenotchAccentColor, model.accentColor.color)
         // The drawn style, not the chosen one: on the top edge the dock style
@@ -304,9 +318,8 @@ struct NotchRootView: View {
 
 
     @ViewBuilder
-    private func notch(_ place: NotchPlacement, wing: NotchViewModel.Wing) -> some View {
-        // Configured by the model, never assembled here — see `notchShape`.
-        let shape = model.notchShape(for: wing)
+    private func notch(_ place: NotchPlacement, wing: NotchViewModel.Wing, shape: SideNotchShape,
+                       looseLayout: NotchViewModel.LooseLayoutMetrics) -> some View {
         // The dock style's slab. Its glass is a sibling behind the whole copy,
         // taking the slab as its own shape: refraction and the rim are drawn
         // at the edge of the glass, which a panel-sized rectangle clipped by
@@ -338,11 +351,19 @@ struct NotchRootView: View {
                                     y: -model.edge.outward.y * model.edgeGap)
                     }
                 }
-                notchCopy(place, wing: wing, shape: shape, clip: slab, dock: true)
+                notchCopy(place, wing: wing, shape: shape, clip: slab, dock: true, looseLayout: looseLayout)
             }
         } else {
-            notchCopy(place, wing: wing, shape: shape, clip: shape, dock: false)
+            notchCopy(place, wing: wing, shape: shape, clip: shape, dock: false, looseLayout: looseLayout)
         }
+    }
+
+    private var headlessMaterial: Color {
+        #if DEBUG
+        model.glassSampleForTesting ?? .clear
+        #else
+        .clear
+        #endif
     }
 
     /// Generic over the clip so the ordinary path keeps clipping by the notch
@@ -351,7 +372,7 @@ struct NotchRootView: View {
     /// this copy, and nothing of ours is laid under it.
     private func notchCopy<Clip: Shape>(_ place: NotchPlacement, wing: NotchViewModel.Wing,
                                         shape: SideNotchShape, clip: Clip,
-                                        dock: Bool) -> some View {
+                                        dock: Bool, looseLayout: NotchViewModel.LooseLayoutMetrics) -> some View {
         // Glass reaches the notch open and folded alike, so a glass style
         // never turns into a black pill at rest.
         //
@@ -361,35 +382,35 @@ struct NotchRootView: View {
         // window applies to its own translucent chrome.
         let glassy = model.drawnSurfaceStyle.isGlass
             && !reduceTransparency
+        let size = copySize(wing)
+        // The material is measured before the hardware scale is applied.
+        // A compact card budget can make the panel smaller on either axis.
+        let glassWidth = model.morphsFromHousing ? max(place.panelSize.width, size.width) : place.panelSize.width
+        let glassHeight = model.morphsFromHousing ? max(place.panelSize.height, size.height) : place.panelSize.height
 
         return ZStack {
             if glassy && !dock {
                 if #available(macOS 26.0, *) {
-                    // The same layer twice, once without the material: an
-                    // offscreen `ImageRenderer` cannot draw the system glass
-                    // faithfully, so the pixel tests ask for the glass path
-                    // with the material left out and check the parts that are
-                    // ours. See TASKS.md, "The hardware's band stays black".
-                    if headlessGlass {
-                        Color.clear
-                            .frame(width: place.panelSize.width, height: place.panelSize.height)
-                            .background {
-                                if let dim = model.drawnSurfaceStyle.glassDim {
-                                    Rectangle().fill(dim)
-                                }
-                            }
-                            .id(model.isExpanded)
-                    } else {
-                        Color.clear
-                            .frame(width: place.panelSize.width, height: place.panelSize.height)
-                            .glassEffect(model.drawnSurfaceStyle.glass, in: Rectangle())
-                            .background {
-                                if let dim = model.drawnSurfaceStyle.glassDim {
-                                    Rectangle().fill(dim)
-                                }
-                            }
-                            .id(model.isExpanded)
+                    // Only the system material needs substituting in an
+                    // offscreen render. The wash and clip must stay identical.
+                    Group {
+                        if headlessGlass {
+                            headlessMaterial.frame(width: glassWidth, height: glassHeight)
+                        } else {
+                            Color.clear
+                                .frame(width: glassWidth, height: glassHeight)
+                                .glassEffect(model.drawnSurfaceStyle.glass, in: Rectangle())
+                        }
                     }
+                    .background {
+                        if let dim = model.drawnSurfaceStyle.glassDim {
+                            #if DEBUG
+                            let _ = model.layerForTesting?("wash", wing, shape, model.surfaceScale)
+                            #endif
+                            Rectangle().fill(dim)
+                        }
+                    }
+                    .id(model.hoverSize == nil && model.isExpanded)
                 }
             }
 
@@ -405,7 +426,8 @@ struct NotchRootView: View {
                 // and below macOS 26 `glassy` is always false, so it is simply left
                 // at full opacity.
                 // Joined, the black is the one merged span underneath instead.
-                shape.fill(Palette.notch).opacity(glassy || dock || model.drawsMergedNotch ? 0 : 1)
+                let solid = !model.morphsFromHousing && !(glassy || dock || model.drawsMergedNotch)
+                shape.fill(Palette.notch).opacity(solid ? 1 : 0)
 
             }
         }   
@@ -416,13 +438,7 @@ struct NotchRootView: View {
             // This copy's own size — the carrying bar's, or the notch's width
             // as far as it has widened — so a copy grows by being drawn longer,
             // corner and all, rather than by being stretched.
-            .frame(width: copySize(wing).width, height: copySize(wing).height)
-            // Aligned to the corner where the stack starts *and* the bezel is.
-            // Only one copy carries the readings. The other is the container
-            // mirrored and nothing else: the point of it is that the hardware's
-            // notch has the app either side of it, not that every number is
-            // printed twice.
-            .overlay(alignment: contentAlignment) { if wing.carriesCells { cells } }
+            .frame(width: size.width, height: size.height)
             .overlay(alignment: wing.onTheLeft ? .topTrailing : .topLeading) {
                 if !wing.carriesCells { readingAcross(wing) }
             }
@@ -431,13 +447,20 @@ struct NotchRootView: View {
             // slide out of the end of it; clipped, they are swallowed by the
             // outline as it closes, which is what a notch should do.
             .clipShape(clip)
-            // The size choice, applied to the notch and the cells it carries —
-            // and to nothing else. Drawn at design-frame size and scaled from
+            // The black backing recedes under the mounted glass. They share
+            // the outline, frame and transform throughout the spring.
+            .background {
+                if model.morphsFromHousing {
+                    shape.fill(Palette.notch).opacity(!glassy || model.mergesWithCutout ? 1 : 0)
+                }
+            }
+            // The size choice, applied to this surface. The shared cells use
+            // the same transform in panel space. Drawn at design-frame size and scaled from
             // there, so `NotchLayout` keeps measuring the one thing it is
             // quoted from.
             // Scaled *from the bezel*, so the outer edge is a fixed point of
             // the transform rather than a number that has to come out right.
-            .scaleEffect(model.sizeScale, anchor: bezelAnchor)
+            .scaleEffect(model.surfaceScale, anchor: bezelAnchor)
             // Neither argument may depend on the scale, and that is the whole
             // point of the anchor above. They used to: `across` was
             // `notchDepth * sizeScale / 2`, which cancels against a
@@ -485,7 +508,7 @@ struct NotchRootView: View {
     private func mergedNotch(_ place: NotchPlacement,
                              span: (lead: CGFloat, length: CGFloat, depth: CGFloat)) -> some View {
         let wing = NotchViewModel.Wing(id: -1, lead: span.lead, onTheLeft: false,
-                                       carriesCells: false, length: span.length, depth: span.depth)
+                                       length: span.length, depth: span.depth)
         let size = copySize(wing)
         let shown = model.drawsMergedNotch
         model.mergedShape
@@ -520,7 +543,7 @@ struct NotchRootView: View {
     /// setting then scales from the bezel like everything else in it.
     private func copySize(_ wing: NotchViewModel.Wing) -> CGSize {
         NotchPlacement.panelSize(edge: model.edge,
-                                 length: wing.length / max(model.sizeScale, 0.0001),
+                                 length: wing.length / max(model.surfaceScale, 0.0001),
                                  depth: wing.depth)
     }
 
@@ -556,85 +579,188 @@ struct NotchRootView: View {
     /// begins at the first row on screen rather than behind the bezel.
     static let bezelBleed: CGFloat = 2
 
-    /// The cells fade and lift into place a beat after the shape starts opening,
-    /// each trailing the one before it. Folded shut they are not just hidden but
-    /// pulled toward the edge, so the whole thing reads as one movement.
+    /// SwiftUI rounds the layout position to pixels. Both remainders must
+    /// follow the position's spring, even when a hover reverses or a drag
+    /// breaks the join. A plain transform switches them on the first frame.
+    private struct SubpixelShift: GeometryEffect {
+        var x: CGFloat
+        var y: CGFloat
 
-    /// Distance from the start of the shape to the first cell, widening
-    /// included so the readings stay in the middle of a bar that was stretched
-    /// to cover the hardware notch.
-    /// Taken from the model so the rings are drawn exactly where the geometry
-    /// says they are. Computing it here as well is what let the two drift.
-    private var leadIn: CGFloat { model.cellsLeadIn }
-
-    @ViewBuilder
-    private var cells: some View {
-        let stack = ForEach(Array(model.snapshots.enumerated()), id: \.element.id) { index, snapshot in
-            ProviderCell(
-                snapshot: snapshot,
-                activity: model.activity(for: snapshot),
-                isRefreshing: model.isRefreshing(snapshot),
-                weeklyRing: model.weeklyRing,
-                showsWeeklyReading: model.weeklyReading,
-                showsReading: model.showsCellReading,
-                showsRemaining: model.showsRemainingInNotch,
-                shutRingsWhenSpent: model.shutRingsWhenSpent
-            )
-                // The ring colours were sampled for a black notch and go faint
-                // over the floating slab's clear glass on a light desktop, so
-                // each ring gets a ground of its own, as the Dock's icons do.
-                // A background, so the cell's size is untouched, and mounted
-                // here, under the fade and slide below, so it never shows
-                // without its ring.
-                .background(alignment: model.showsCellReading ? .top : .center) {
-                    if model.floats && !reduceTransparency {
-                        Circle()
-                            .fill(Palette.dockRingBacking)
-                            .frame(width: NotchLayout.ringDiameter, height: NotchLayout.ringDiameter)
-                    }
-                }
-                // Pinned to what the cell claims along the stack, or the drawn
-                // rings stop lining up with the centres `ringCenter` hands to
-                // the hover bands and the tooltip tails. Across a horizontal
-                // edge that is the ring alone — the label sits below it, in the
-                // notch's depth, and claims nothing here.
-                .frame(width: model.edge.isVertical ? nil : NotchLayout.cellAlong(for: model.edge))
-                .onGeometryChange(for: CGRect.self) { geometry in
-                    geometry.frame(in: .named(Self.panelSpace))
-                } action: { frame in
-                    model.renderedCellFrames[snapshot.id] = frame
-                }
-                .onDisappear { model.renderedCellFrames.removeValue(forKey: snapshot.id) }
-                .opacity(model.isExpanded ? 1 : 0)
-                // A short slide toward the edge, no scaling: the clip is
-                // already doing the concealing, and scaling on top of it
-                // reads as two effects fighting.
-                .offset(
-                    x: model.isExpanded ? 0 : model.edge.outward.x * Design.px(28),
-                    y: model.isExpanded ? 0 : model.edge.outward.y * Design.px(28)
-                )
-                .animation(motion(NotchMotion.stagger(index: index)), value: model.isExpanded)
-                .transition(.opacity.combined(with: .offset(
-                    x: model.edge.outward.x * Design.px(28),
-                    y: model.edge.outward.y * Design.px(28)
-                )).animation(motion(NotchMotion.unfold)))
+        var animatableData: AnimatablePair<CGFloat, CGFloat> {
+            get { AnimatablePair(x, y) }
+            set { x = newValue.first; y = newValue.second }
         }
 
-        Group {
-            if model.edge.isVertical {
-                VStack(spacing: model.cellSpacing) { stack }
-                    .padding(.top, leadIn)
-                    // The contents keep the expanded layout while folding, so
-                    // the stack does not reflow on its way out; the shape clips
-                    // it. `contentDepth` is the open depth for that reason.
-                    .frame(width: model.contentDepth)
-            } else {
-                HStack(spacing: model.cellSpacing) { stack }
-                    .padding(.leading, leadIn)
-                    .frame(height: model.contentDepth)
+        func effectValue(size: CGSize) -> ProjectionTransform {
+            ProjectionTransform(CGAffineTransform(translationX: x, y: y))
+        }
+    }
+
+    /// Cells belong to the panel, because a provider moving across the hole
+    /// must remain the same SwiftUI subtree. A ForEach inside each wing would
+    /// tear down its spin and activity state whenever sorting, parity or pickup
+    /// moved it to the other parent. Only a cell's position changes here;
+    /// surfaces keep their own identities in the layer below.
+    private func cells(_ place: NotchPlacement, wings: [NotchViewModel.Wing],
+                       surfaces: [NotchViewModel.Wing], outline: SideNotchShape?,
+                       looseLayout: NotchViewModel.LooseLayoutMetrics) -> some View {
+        let assigned = model.snapshots.enumerated().map { (index: $0.offset, snapshot: $0.element) }
+        let scale = model.sizeScale
+        let morph = model.morphsFromHousing
+        let across = model.cellAcross(looseLayout: looseLayout) * scale
+        let placedAcross = model.mergesWithCutout ? across.rounded() : across
+        // An inserted reading starts at the destination's inner offset while
+        // the ring is still interpolating it. Keep the same overlay on both
+        // sides of the morph, even for a reading that starts beside a wall.
+        let carriesReading = morph && (model.showsNotchReadings || model.readingsBeforeMerge)
+        let lift = (NotchLayout.cellExtent - NotchLayout.ringDiameter) / 2
+        let tracksFrames = model.hoverSize == nil
+        return ZStack(alignment: .topLeading) {
+            Color.clear
+            if let outline, let other = model.readingWing {
+                #if DEBUG
+                let _ = model.layerForTesting?("reading", other, outline, model.surfaceScale)
+                #endif
+                Color.clear
+                    .frame(width: copySize(other).width, height: other.depth)
+                    .overlay(alignment: other.onTheLeft ? .topTrailing : .topLeading) {
+                        // The opposite wall has room for its reading only in
+                        // the first four per cent of travel from the housing.
+                        readingAcross(other)
+                            .modifier(NotchMotion.ReadingFade(
+                                visible: model.isExpanded && model.readsAcrossTheCutout, slope: 25))
+                    }
+                    .scaleEffect(model.surfaceScale, anchor: bezelAnchor)
+                    .position(x: other.lead + other.length / 2, y: other.depth / 2)
+            }
+            ForEach(assigned, id: \.snapshot.id) { index, snapshot in
+                let wing = model.cellWing(index: index, in: wings)
+                let along = model.ringAlong(index: index, in: wing)
+                    + (model.edge.isVertical ? (NotchLayout.cellExtent - NotchLayout.ringDiameter) / 2 * scale : 0)
+                let placedAlong = model.mergesWithCutout ? along.rounded() : along
+                let wallReading = model.showsCellReading && model.splitsCellsAcrossCutout
+                    && index == (wing.onTheLeft ? wing.cellIndices.last : wing.cellIndices.first)
+                let arc = model.hoverArc(index: index)
+                let separateReading = wallReading || carriesReading
+                ProviderCell(
+                    snapshot: snapshot,
+                    activity: model.activity(for: snapshot),
+                    isRefreshing: model.isRefreshing(snapshot),
+                    weeklyRing: model.weeklyRing,
+                    showsWeeklyReading: model.weeklyReading,
+                    showsReading: model.showsCellReading && !separateReading,
+                    showsRemaining: model.showsRemainingInNotch,
+                    shutRingsWhenSpent: model.shutRingsWhenSpent
+                )
+                    // Set the gap once, then lift the pair together. A wide
+                    // label can still grow away from the housing at rest.
+                    .overlay(alignment: .bottom) {
+                        if separateReading {
+                            let width = NotchLayout.ringDiameter + 2 * model.ringOverhang(at: index)
+                            ProviderReading(snapshot: snapshot, weeklyRing: model.weeklyRing,
+                                            showsWeeklyReading: model.weeklyReading,
+                                            showsRemaining: model.showsRemainingInNotch)
+                                .frame(minWidth: width)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .frame(width: width, alignment: wallReading
+                                       ? (wing.onTheLeft ? .trailing : .leading) : .center)
+                                .offset(y: lift)
+                                // The shallowest bar clears the line in the last seventh of travel.
+                                .modifier(NotchMotion.ReadingFade(visible: model.showsCellReading, slope: 7))
+                                .transition(.opacity)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .offset(y: separateReading && model.showsCellReading ? -lift : 0)
+                    // The ring colours were sampled for a black notch and go
+                    // faint over the floating slab's clear glass on a light
+                    // desktop, so each ring gets a ground of its own, as the
+                    // Dock's icons do. A background, so the cell's size is
+                    // untouched, and mounted here, under the fade and slide
+                    // below, so it never shows without its ring.
+                    .background(alignment: model.showsCellReading ? .top : .center) {
+                        if model.floats && !reduceTransparency {
+                            Circle()
+                                .fill(Palette.dockRingBacking)
+                                .frame(width: NotchLayout.ringDiameter, height: NotchLayout.ringDiameter)
+                        }
+                    }
+                    // Pinned to what the cell claims along the stack, or the
+                    // drawn rings stop lining up with the centres `ringCenter`
+                    // hands to the hover bands and the tooltip tails.
+                    .frame(width: model.edge.isVertical ? model.contentDepth : NotchLayout.cellAlong(for: model.edge),
+                           height: NotchLayout.cellExtent)
+                    // Where the ring actually landed, for hover — measured
+                    // here, inside the scale, position and fold below, so it
+                    // is the frame on screen rather than the one in the stack.
+                    .onGeometryChange(for: CGRect.self) { geometry in
+                        // During a resize use the reserved endpoint for hits. Publishing
+                        // intermediate frames would chase rings under a still pointer.
+                        tracksFrames ? geometry.frame(in: .named(Self.panelSpace)) : .null
+                    } action: { frame in
+                        model.renderedCellFrames[snapshot.id] = frame.isNull ? nil : frame
+                    }
+                    .onDisappear { model.renderedCellFrames.removeValue(forKey: snapshot.id) }
+                    .opacity(model.isExpanded ? 1 : 0)
+                    // A short slide toward the edge, no scaling: the clip is
+                    // already doing the concealing, and scaling on top of it
+                    // reads as two effects fighting.
+                    .offset(x: model.isExpanded ? 0 : model.edge.outward.x * Design.px(28),
+                            y: model.isExpanded ? 0 : model.edge.outward.y * Design.px(28))
+                    .animation(motion(tracksFrames ? NotchMotion.stagger(index: index) : NotchMotion.hoverSize),
+                               value: model.isExpanded)
+                    .offset(arc)
+                    .scaleEffect(scale)
+                    .offset(x: -arc.width * scale, y: -arc.height * scale)
+                    .modifier(SubpixelShift(x: along - placedAlong, y: across - placedAcross))
+                    .position(place.point(along: placedAlong, across: placedAcross))
+                    .transition(.opacity.combined(with: .offset(
+                        x: model.edge.outward.x * Design.px(28),
+                        y: model.edge.outward.y * Design.px(28)
+                    )).animation(motion(NotchMotion.unfold)))
+                    .onAppear {
+                        #if DEBUG
+                        model.cellAppearedForTesting?(snapshot.id)
+                        #endif
+                    }
             }
         }
+        .frame(width: place.panelSize.width, height: place.panelSize.height)
+        .mask(cellMask(place, surfaces: surfaces, outline: outline))
+        // Tucked under the bezel with the copies, or lifted off the edge
+        // with the slab, by the same amount as the surface it sits on.
+        .offset(x: model.edge.outward.x * (model.floats ? -model.edgeGap : Self.bezelBleed),
+                y: model.edge.outward.y * (model.floats ? -model.edgeGap : Self.bezelBleed))
         .allowsHitTesting(model.isExpanded)
+    }
+
+    /// The notch outlines, not their bounding boxes, so a cell is swallowed
+    /// by its wing as the shape closes rather than sliding out of the end of
+    /// it. **One mask for the whole layer**, the union of every copy, rather
+    /// than one per cell: a mask is an offscreen pass, and a ring never
+    /// strays into the other copy anyway.
+    private func cellMask(_ place: NotchPlacement, surfaces: [NotchViewModel.Wing],
+                          outline: SideNotchShape?) -> some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear
+            ForEach(surfaces) { wing in
+                let shape = outline ?? model.notchShape(for: wing)
+                #if DEBUG
+                let _ = model.layerForTesting?("mask", wing, shape, model.surfaceScale)
+                #endif
+                Group {
+                    if model.floats {
+                        dockSlab(wing)
+                    } else {
+                        shape
+                    }
+                }
+                .frame(width: copySize(wing).width, height: copySize(wing).height)
+                .scaleEffect(model.surfaceScale, anchor: bezelAnchor)
+                .position(place.point(along: wing.lead + wing.length / 2, across: wing.depth / 2))
+            }
+        }
+        .frame(width: place.panelSize.width, height: place.panelSize.height)
     }
 
     /// **The one ring's percentage, on the other side of the Mac's notch** —
@@ -646,7 +772,7 @@ struct NotchRootView: View {
     private func readingAcross(_ wing: NotchViewModel.Wing) -> some View {
         let run = model.readingAcrossRun
         let centre = (run.lowerBound + run.upperBound) / 2
-        if model.readsAcrossTheCutout, let snapshot = model.snapshots.first {
+        if model.readsAcrossTheCutout || model.readingWing != nil, let snapshot = model.snapshots.first {
             ProviderReading(snapshot: snapshot, weeklyRing: model.weeklyRing,
                             showsWeeklyReading: model.weeklyReading,
                             showsRemaining: model.showsRemainingInNotch,
@@ -654,23 +780,27 @@ struct NotchRootView: View {
                             acrossAlignment: wing.onTheLeft ? .trailing : .leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(width: 0, height: 0)
-                .offset(x: wing.onTheLeft ? -centre : centre, y: model.contentDepth / 2)
+                .offset(x: wing.onTheLeft ? -centre : centre, y: model.mergedRingAcross)
                 .opacity(model.isExpanded ? 1 : 0)
-                .animation(motion(NotchMotion.stagger(index: 0)), value: model.isExpanded)
-                .transition(.opacity.animation(motion(NotchMotion.unfold)))
+                .animation(motion(model.morphsFromHousing ? NotchMotion.hoverSize : NotchMotion.stagger(index: 0)),
+                           value: model.isExpanded)
+                .transition(.opacity.animation(motion(model.morphsFromHousing ? NotchMotion.hoverSize : NotchMotion.unfold)))
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
     }
 
-    /// The corner of the shape's own frame where the stack starts and the
-    /// bezel is — the origin everything inside it is measured from.
-    private var contentAlignment: Alignment {
-        switch model.edge {
-        case .right:  return .topTrailing
-        case .left:   return .topLeading
-        case .top:    return .topLeading
-        case .bottom: return .bottomLeading
+    /// The named coordinate space stays inside the effect and cards stay
+    /// outside it, so neither measured hover frames nor tooltip tails move.
+    private struct ObserveSizeShake: ViewModifier {
+        @ObservedObject var counter: NotchViewModel.SizeShakeCounter
+
+        func body(content: Content) -> some View {
+            let surface = content.modifier(SizeShake(trigger: counter.count))
+            #if DEBUG
+            counter.onRenderForTesting?(surface.modifier)
+            #endif
+            return surface
         }
     }
 
@@ -683,9 +813,9 @@ struct NotchRootView: View {
     /// The orb belongs to the notch, not to the tooltip, so it scales with it —
     /// it is tucked into the corner the shape's own flare makes, and a fixed
     /// orb against a scaled flare would sit off that corner.
-    private func orbCentre(_ place: NotchPlacement) -> CGPoint {
+    private func orbCentre(_ place: NotchPlacement, wing: NotchViewModel.Wing) -> CGPoint {
         place.point(
-            along: model.handleWing.lead + model.orbAlong * model.sizeScale,
+            along: wing.lead + model.orbAlong * model.sizeScale,
             across: model.orbInset * model.sizeScale
         )
     }
@@ -719,12 +849,14 @@ struct NotchRootView: View {
     static let gripHover = Animation.spring(response: 0.22, dampingFraction: 0.55)
     static let gripReturn = Animation.easeIn(duration: 0.2)
 
-    private func tooltipLength(_ snapshot: ProviderSnapshot) -> CGFloat {
-        model.edge.isVertical ? cardAcross(snapshot) : NotchLayout.cardWidth
+    private func tooltipLength(_ snapshot: ProviderSnapshot,
+                               looseLayout: NotchViewModel.LooseLayoutMetrics) -> CGFloat {
+        model.edge.isVertical ? cardAcross(snapshot, looseLayout: looseLayout) : NotchLayout.cardWidth
     }
 
     /// The card's extent across the stack (its height on a horizontal edge).
-    private func cardAcross(_ snapshot: ProviderSnapshot) -> CGFloat {
+    private func cardAcross(_ snapshot: ProviderSnapshot,
+                            looseLayout: NotchViewModel.LooseLayoutMetrics) -> CGFloat {
         if snapshot.id == TasksProvider.providerID { return TasksCard.height() }
         return NotchLayout.cardHeight(
             windowCount: snapshot.windows.count,
@@ -734,7 +866,7 @@ struct NotchRootView: View {
             moneyProjectionCount: snapshot.windows.filter { $0.money != nil && $0.usageProjection(now: model.now) != nil }.count,
             usageDetailGroupCount: snapshot.usageDetail?.visibleGroups.count ?? 0,
             sessionCount: snapshot.localModel == nil ? (model.activity(for: snapshot.id)?.sessions.count ?? 0) : 0,
-            sessionCap: model.sessionCap,
+            sessionCap: model.sessionCap(cellCount: model.snapshots.count, looseLayout: looseLayout),
             statusMessage: snapshot.statusMessage,
             blockMessage: snapshot.block?.summary(now: model.now),
             hasTokenUsage: snapshot.tokenUsage != nil,
@@ -748,47 +880,52 @@ struct NotchRootView: View {
             costRows: model.costRows(for: snapshot))
     }
 
-    private func tooltipTailOffset(index: Int, snapshot: ProviderSnapshot) -> CGFloat {
-        model.ringAlong(index: index, in: model.cellWing)
-            - model.tooltipAlong(index: index, length: tooltipLength(snapshot))
+    private func tooltipTailOffset(index: Int, snapshot: ProviderSnapshot,
+                                   wings: [NotchViewModel.Wing],
+                                   looseLayout: NotchViewModel.LooseLayoutMetrics) -> CGFloat {
+        model.ringAlong(index: index, in: model.cellWing(index: index, in: wings))
+            - model.tooltipAlong(index: index, length: tooltipLength(snapshot, looseLayout: looseLayout), in: wings)
     }
 
     /// The tooltip is the card plus its tail; `position` centres that pair, so
     /// the tail lands on the hovered cell and the card sits beyond it.
     private func tooltipCentre(
-        _ place: NotchPlacement, index: Int, snapshot: ProviderSnapshot
+        _ place: NotchPlacement, index: Int, snapshot: ProviderSnapshot,
+        wings: [NotchViewModel.Wing], looseLayout: NotchViewModel.LooseLayoutMetrics
     ) -> CGPoint {
-        let card = model.edge.isVertical ? NotchLayout.cardWidth : cardAcross(snapshot)
+        let card = model.edge.isVertical ? NotchLayout.cardWidth : cardAcross(snapshot, looseLayout: looseLayout)
         // The ring it points at has moved with the notch, so the tail follows
         // it — but the card beyond the tail is drawn at its own size, and
         // `tooltipInset` already ends where the drawn notch does.
         return place.point(
-            along: model.tooltipAlong(index: index, length: tooltipLength(snapshot)),
-            across: model.tooltipInset + (NotchLayout.tailLength + card) / 2
+            along: model.tooltipAlong(index: index, length: tooltipLength(snapshot, looseLayout: looseLayout), in: wings),
+            across: model.tooltipInset(looseLayout: looseLayout) + (NotchLayout.tailLength + card) / 2
         )
     }
 
     /// Where the update card is centred along the notch: on its middle, kept
     /// on the screen.
-    private var updateCardAlong: CGFloat {
+    private func updateCardAlong(in wings: [NotchViewModel.Wing]) -> CGFloat {
         let size = UpdateCard.size(for: model.edge.tooltipDirection)
-        return model.cardAlong(centredOn: model.notchMiddleAlong,
+        return model.cardAlong(centredOn: model.notchMiddleAlong(in: wings),
                                length: model.edge.isVertical ? size.height : size.width)
     }
 
-    private func updateCardCentre(_ place: NotchPlacement) -> CGPoint {
+    private func updateCardCentre(_ place: NotchPlacement, wings: [NotchViewModel.Wing],
+                                  looseLayout: NotchViewModel.LooseLayoutMetrics) -> CGPoint {
         let size = UpdateCard.size(for: model.edge.tooltipDirection)
         let across = model.edge.isVertical ? size.width : size.height
-        return place.point(along: updateCardAlong,
-                           across: model.tooltipInset + (NotchLayout.tailLength + across) / 2)
+        return place.point(along: updateCardAlong(in: wings),
+                           across: model.tooltipInset(looseLayout: looseLayout) + (NotchLayout.tailLength + across) / 2)
     }
 
-    private func resetCardCentre(_ place: NotchPlacement, index: Int) -> CGPoint {
+    private func resetCardCentre(_ place: NotchPlacement, index: Int, wings: [NotchViewModel.Wing],
+                                 looseLayout: NotchViewModel.LooseLayoutMetrics) -> CGPoint {
         let card = model.edge.isVertical ? NotchLayout.cardWidth : UsageResetCard.cardHeight
         let cardAlong = model.edge.isVertical ? UsageResetCard.cardHeight : NotchLayout.cardWidth
         return place.point(
-            along: model.tooltipAlong(index: index, length: cardAlong),
-            across: model.tooltipInset + (NotchLayout.tailLength + card) / 2
+            along: model.tooltipAlong(index: index, length: cardAlong, in: wings),
+            across: model.tooltipInset(looseLayout: looseLayout) + (NotchLayout.tailLength + card) / 2
         )
     }
 }

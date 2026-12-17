@@ -9,38 +9,55 @@ import AppKit
 final class CursorGeometry {
     private let model: NotchViewModel
     let placement: NotchPlacement
-    private lazy var wings = model.wings
+    private lazy var looseLayout = model.looseLayoutMetrics
+    private let expanded: Bool
+    private lazy var wings = model.wings(looseLayout: looseLayout, expanded: expanded)
     private(set) lazy var cellWing = model.cellWing(in: wings)
+    var readingWing: NotchViewModel.Wing? { wings.first { !$0.carriesCells } }
     private lazy var cellSpacing = model.cellSpacing
-    private lazy var sessionCap = model.sessionCap
+    private lazy var sessionCap = model.sessionCap(cellCount: model.snapshots.count, looseLayout: looseLayout)
     private lazy var orbHandlePoints = model.orbHandlePoints
     private lazy var gripPoint = model.gripPoint
     private var tooltipRects: [Int: CGRect] = [:]
 
-    init(model: NotchViewModel, placement: NotchPlacement) {
+    init(model: NotchViewModel, placement: NotchPlacement, expanded: Bool? = nil) {
+        self.expanded = expanded ?? model.isExpanded
         self.model = model
         self.placement = placement
     }
 
     private func ringAlong(index: Int) -> CGFloat {
-        model.ringAlong(index: index, in: cellWing, spacing: cellSpacing)
+        model.ringAlong(index: index, in: model.cellWing(index: index, in: wings), spacing: cellSpacing)
     }
 
     func cellIndex(at point: CGPoint) -> Int? {
-        if let drawn = model.snapshots.firstIndex(where: {
-            model.renderedCellFrames[$0.id]?.contains(point) == true
-        }) {
-            return drawn
-        }
-        guard notchRect.contains(point) else { return nil }
-        return cellIndex(along: placement.along(of: point))
+        cellIndex(along: placement.along(of: point), point: point)
     }
 
     func cellIndex(along: CGFloat) -> Int? {
-        guard model.alongWithin(along, of: cellWing) != nil else { return nil }
+        cellIndex(along: along, point: nil)
+    }
+
+    private func cellIndex(along: CGFloat, point: CGPoint?) -> Int? {
+        // The housing wakes the notch, but neither a half-pitch band nor a
+        // frame still in flight across the housing owns any of its interior.
+        if let cutout = model.cutout, cutout.joined,
+           abs(along - placement.panelLength / 2) < cutout.width / 2 { return nil }
+        if let point {
+            if model.hoverSize == nil, let drawn = model.snapshots.firstIndex(where: {
+                model.renderedCellFrames[$0.id]?.contains(point) == true
+            }) {
+                return drawn
+            }
+            guard notchRect.contains(point) else { return nil }
+        }
         let pitch = (NotchLayout.cellAlong(for: model.edge) + cellSpacing) * model.sizeScale
         for index in model.snapshots.indices {
-            if abs(along - ringAlong(index: index)) <= pitch / 2 { return index }
+            let wing = model.cellWing(index: index, in: wings)
+            if model.alongWithin(along, of: wing) != nil,
+               abs(along - model.ringAlong(index: index, in: wing, spacing: cellSpacing)) <= pitch / 2 {
+                return index
+            }
         }
         return nil
     }
@@ -53,7 +70,8 @@ final class CursorGeometry {
             along: wings.first?.lead ?? model.slack,
             across: 0,
             length: model.drawnAlongExtent(in: wings),
-            depth: model.notchDepth * model.sizeScale + model.edgeGap
+            depth: (expanded && !model.mergesWithCutout ? looseLayout.expandedDepth
+                    : model.notchDepth(looseLayout: looseLayout)) * model.sizeScale + model.edgeGap
         )
 
     /// What wakes the folded notch. Larger than the pill it surrounds, and
@@ -67,12 +85,14 @@ final class CursorGeometry {
         if model.mergesWithCutout {
             let span = model.joinedWakeAlong(in: wings)
             return placement.rect(along: span.lead, across: 0, length: span.length,
-                                  depth: model.wakeDepth)
+                                  depth: model.wakeDepth(looseLayout: looseLayout))
         }
-        let lead = model.restingAlongLead(in: wings)
+        // Grown out of the hole, the folded bar is the hole exactly and so is
+        // what wakes it — see `NotchViewModel.restingLength`.
+        let lead = model.restingAlongLead(in: wings, looseLayout: looseLayout)
             + (model.restingLength * model.sizeScale - model.wakeLength) / 2
         return placement.rect(along: lead, across: 0, length: model.wakeLength,
-                              depth: model.wakeDepth)
+                              depth: model.wakeDepth(looseLayout: looseLayout))
     }()
 
     /// The folded notch as drawn, from the screen's edge. Contact here opens
@@ -82,10 +102,10 @@ final class CursorGeometry {
     private(set) lazy var restingRect: CGRect = {
         guard !model.mergesWithCutout else { return pillRect }
         return placement.rect(
-            along: model.restingAlongLead(in: wings),
+            along: model.restingAlongLead(in: wings, looseLayout: looseLayout),
             across: 0,
             length: model.restingLength * model.sizeScale,
-            depth: model.restingDepth * model.sizeScale + model.edgeGap
+            depth: model.restingDepth(looseLayout: looseLayout) * model.sizeScale + model.edgeGap
         )
     }()
 
@@ -139,7 +159,7 @@ final class CursorGeometry {
     /// hole — which matters far more folded than open, since the point of
     /// folding away is to stop being in the way.
     func liveRect(gripRevealed: Bool) -> CGRect {
-        guard model.isExpanded else { return pillRect }
+        guard expanded else { return pillRect }
         // The orb hangs below the shape, so the live region is both together.
         return notchRect.union(handleRect(gripRevealed: gripRevealed))
     }
@@ -175,7 +195,8 @@ final class CursorGeometry {
             showsLocalPerformance: snapshot.showsLocalPerformance,
             localLedgerRows: snapshot.localLedgerRowCount,
             compactRowCount: snapshot.compactRowCount,
-            showsDeepSeekPricing: model.deepSeekPricingEnabled
+            showsDeepSeekPricing: model.deepSeekPricingEnabled,
+            costRows: model.reservedCostRows(at: index)
         )
         // Across the stack the region is the card, its tail, and the gap the
         // pointer has to cross. Along it, the card's own extent.
@@ -186,12 +207,33 @@ final class CursorGeometry {
             along: centre - cardAlong / 2,
             // The card's own extent does not scale, and it begins where the
             // drawn notch ends — past the dock style's gap when it floats.
-            across: model.notchDrawnDepth + model.edgeGap,
+            across: model.notchDrawnDepth(looseLayout: looseLayout) + model.edgeGap,
             length: cardAlong,
             depth: NotchLayout.tailGap + NotchLayout.tailLength + cardAcross
         )
         tooltipRects[index] = rect
         return rect
+    }
+
+    private(set) lazy var visibleCardRect: CGRect? = {
+        guard model.isExpanded else { return nil }
+        if model.updatePrompt != nil { return updateCardRect }
+        if let index = model.hoveredIndex { return tooltipRect(index: index) }
+        return model.activeResetAlert.flatMap(resetCardRect(event:))
+    }()
+
+    // Keep the crossing to a card live for hover without intercepting clicks
+    // on the desktop between the bar and the card.
+    func cardClickRect(_ rect: CGRect) -> CGRect {
+        guard model.hoverSize != nil else { return rect }
+        let edge: CGRectEdge
+        switch model.edge {
+        case .top: edge = .minYEdge
+        case .bottom: edge = .maxYEdge
+        case .left: edge = .minXEdge
+        case .right: edge = .maxXEdge
+        }
+        return rect.divided(atDistance: NotchLayout.tailGap + NotchLayout.tailLength, from: edge).remainder
     }
 
     func resetCardRect(event: UsageResetEvent) -> CGRect? {
@@ -201,24 +243,24 @@ final class CursorGeometry {
         let centre = model.cardAlong(centredOn: ringAlong(index: index), length: cardAlong)
         return placement.rect(
             along: centre - cardAlong / 2,
-            across: model.notchDrawnDepth + model.edgeGap,
+            across: model.notchDrawnDepth(looseLayout: looseLayout) + model.edgeGap,
             length: cardAlong,
             depth: NotchLayout.tailGap + NotchLayout.tailLength + cardAcross
         )
     }
 
     /// Where the update card is, on the notch's middle — see `UpdateCard`.
-    var updateCardRect: CGRect? {
+    private(set) lazy var updateCardRect: CGRect? = {
         guard model.isExpanded, model.updatePrompt != nil else { return nil }
         let size = UpdateCard.size(for: model.edge.tooltipDirection)
         let across = model.edge.isVertical ? size.width : size.height
         let along = model.edge.isVertical ? size.height : size.width
-        let centre = model.cardAlong(centredOn: cellWing.lead + cellWing.length / 2, length: along)
+        let centre = model.cardAlong(centredOn: model.notchMiddleAlong(in: wings), length: along)
         return placement.rect(
             along: centre - along / 2,
-            across: model.notchDrawnDepth + model.edgeGap,
+            across: model.notchDrawnDepth(looseLayout: looseLayout) + model.edgeGap,
             length: along,
             depth: NotchLayout.tailGap + NotchLayout.tailLength + across
         )
-    }
+    }()
 }
