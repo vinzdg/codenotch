@@ -1206,6 +1206,12 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
+                Toggle(L10n.t("Provider logos in colour"), isOn: $preferences.colouredLogos)
+                Text(L10n.t("Draws each logo in its brand's colour in the notch, the menu bar and Settings. Brands with a black and white logo stay as they are."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
                 Toggle(L10n.t("Shut rings when a window is spent"),
                        isOn: $preferences.shutRingsWhenSpent)
                 Text(L10n.t("When the 5-hour or the weekly window is spent, both rings say shut even where the other window still has room — dark grey where the notch reads what is left, red where it reads what is spent."))
@@ -2342,7 +2348,8 @@ private struct AccountRow: View {
                 HStack(spacing: 10) {
                     if isOrderable { handle }
 
-                    ProviderGlyphView(glyph: provider.glyph, customIconFilename: provider.customIconFilename, size: 16)
+                    ProviderGlyphView(glyph: provider.glyph, customIconFilename: provider.customIconFilename, size: 16,
+                                      isMuted: !isConnected)
                         .foregroundStyle(isConnected ? .primary : .tertiary)
 
                     Text(displayName)

@@ -241,6 +241,10 @@ struct StatusItemArtwork {
     /// this image — see `StatusItemWaitingBadges` — because a template image
     /// is all one colour and the dot's whole point is that it is not.
     let waitingBadgeProviderIDs: Set<String>
+    /// Draws the marks in their brand's colour. A template image has no colours,
+    /// so this one is not a template, and picks its ink from the appearance it
+    /// is drawn in instead of being tinted by AppKit.
+    let colouredLogos: Bool
 
     /// The menu bar's own type size, with figures of one width: "72%" and
     /// "18%" take the same room, so nothing jitters as the numbers move.
@@ -249,12 +253,14 @@ struct StatusItemArtwork {
                                                    weight: .regular),
          height: CGFloat = NSStatusBar.system.thickness,
          activityBadgeProviderIDs: Set<String> = [],
-         waitingBadgeProviderIDs: Set<String> = []) {
+         waitingBadgeProviderIDs: Set<String> = [],
+         colouredLogos: Bool = false) {
         self.summary = summary
         self.font = font
         self.height = height
         self.activityBadgeProviderIDs = activityBadgeProviderIDs
         self.waitingBadgeProviderIDs = waitingBadgeProviderIDs
+        self.colouredLogos = colouredLogos
     }
 
     private enum Mark {
@@ -304,8 +310,10 @@ struct StatusItemArtwork {
             for (mark, alpha) in marks { draw(mark, alpha: alpha) }
             return true
         }
-        image.cacheMode = .always
-        image.isTemplate = true
+        // Not cached in colour: the same image is drawn on a light bar and a
+        // dark one, and a cached drawing would keep the first one's ink.
+        image.cacheMode = colouredLogos ? .never : .always
+        image.isTemplate = !colouredLogos
         return image
     }
 
@@ -428,8 +436,9 @@ struct StatusItemArtwork {
 
     private func draw(_ mark: Mark, alpha: CGFloat) {
         // Black at some opacity: a template image is read only for its alpha,
-        // and AppKit supplies the colour.
-        let ink = NSColor.black.withAlphaComponent(alpha)
+        // and AppKit supplies the colour. In colour nothing does, so the ink
+        // is the text colour of the bar being drawn on.
+        let ink = (colouredLogos ? NSColor.textColor : .black).withAlphaComponent(alpha)
         switch mark {
         case .text(let string, let origin):
             // Without `.usesLineFragmentOrigin` the rect's origin is the baseline.
@@ -476,9 +485,22 @@ struct StatusItemArtwork {
             if let asset = NSImage(named: glyph.assetName), asset.size.width > 0, asset.size.height > 0 {
                 let scale = min(rect.width / asset.size.width, rect.height / asset.size.height)
                 let fitted = NSSize(width: asset.size.width * scale, height: asset.size.height * scale)
-                asset.draw(in: NSRect(x: rect.midX - fitted.width / 2, y: rect.midY - fitted.height / 2,
-                                      width: fitted.width, height: fitted.height),
-                           from: .zero, operation: .sourceOver, fraction: alpha)
+                let frame = NSRect(x: rect.midX - fitted.width / 2, y: rect.midY - fitted.height / 2,
+                                   width: fitted.width, height: fitted.height)
+                guard colouredLogos, let context = NSGraphicsContext.current?.cgContext else {
+                    asset.draw(in: frame, from: .zero, operation: .sourceOver, fraction: alpha)
+                    return
+                }
+                // The asset is black ink; its shape is kept and refilled, in a
+                // layer of its own so the fill cannot reach what is under it.
+                context.saveGState()
+                context.setAlpha(alpha)
+                context.beginTransparencyLayer(in: frame, auxiliaryInfo: nil)
+                asset.draw(in: frame, from: .zero, operation: .sourceOver, fraction: 1)
+                (glyph.logoColor ?? .textColor).setFill()
+                frame.fill(using: .sourceIn)
+                context.endTransparencyLayer()
+                context.restoreGState()
                 return
             }
             let path = NSBezierPath()
@@ -493,7 +515,24 @@ struct StatusItemArtwork {
                 for p in loop.dropFirst() { path.line(to: point(p)) }
                 path.close()
             }
-            ink.setFill()
+            if colouredLogos, !glyph.logoFades.isEmpty, let context = NSGraphicsContext.current?.cgContext {
+                context.saveGState()
+                context.setAlpha(alpha)
+                path.addClip()
+                context.beginTransparencyLayer(in: rect, auxiliaryInfo: nil)
+                NSColor(hex: ProviderGlyph.logoFadeBase).setFill()
+                rect.fill()
+                for fade in glyph.logoFades {
+                    let color = NSColor(hex: fade.hex)
+                    NSGradient(starting: color, ending: color.withAlphaComponent(0))?
+                        .draw(from: point(fade.start), to: point(fade.end),
+                              options: [.drawsBeforeStartingLocation])
+                }
+                context.endTransparencyLayer()
+                context.restoreGState()
+                return
+            }
+            ((colouredLogos ? glyph.logoColor?.withAlphaComponent(alpha) : nil) ?? ink).setFill()
             path.fill()
         case .activityBadge(let dot):
             // A clear ring separates the dot from the mark it overlaps.
