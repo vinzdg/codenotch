@@ -784,7 +784,8 @@ struct ProviderLimitsContent: View {
                           subtitle: snapshot.plan ?? runtimeSummary,
                           note: activityNote ?? (snapshot.localModel?.brand != nil ? snapshot.displayName : readingAge),
                           accessory: headerAccessory) {
-                ProviderGlyphView(glyph: snapshot.glyph, customIconFilename: snapshot.customIconFilename)
+                ProviderGlyphView(glyph: snapshot.glyph, providerID: snapshot.id,
+                                  customIconFilename: snapshot.customIconFilename)
                     .foregroundStyle(Palette.textPrimary)
             }
 

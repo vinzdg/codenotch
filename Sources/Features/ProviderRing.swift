@@ -19,6 +19,7 @@ struct ProviderRing: View {
     /// there is no arc to draw, and inventing one would be a lie in a shape.
     let usedFraction: Double?
     let glyph: ProviderGlyph
+    var providerID: String? = nil
     var customIconFilename: String? = nil
     /// Whether the arcs sweep by what is left rather than what is spent.
     /// Only the sweep flips: the bands still judge by what is spent, so a
@@ -62,6 +63,7 @@ struct ProviderRing: View {
     @Environment(\.usageWatchLimit) private var watchLimit
     @Environment(\.usageCriticalLimit) private var criticalLimit
     @Environment(\.colorTransitionStyle) private var colorTransitionStyle
+    @AppStorage(Preferences.codexLogoKey) private var codexLogo = CodexLogo.openai
     @Environment(\.codenotchAccentColor) private var accentColor
     @Environment(\.weeklyRingDashed) private var weeklyRingDashed
     @Environment(\.busyIndicatorStyle) private var busyIndicatorStyle
@@ -147,7 +149,7 @@ struct ProviderRing: View {
 
     @ViewBuilder private var busyWave: some View {
         if busyIndicatorStyle == .breath, let activity, activity.state == .working {
-            BusyWave(color: glyph.brandColor,
+            BusyWave(color: glyph.drawn(for: providerID, codexLogo: codexLogo).brandColor,
                      outerRadius: NotchLayout.activityDiameter / 2 + NotchLayout.activityStroke / 2,
                      animates: !reduceMotion,
                      queued: activity.queued > 0)
@@ -260,7 +262,7 @@ struct ProviderRing: View {
                     }
                 }
 
-                ProviderGlyphView(glyph: glyph, customIconFilename: customIconFilename)
+                ProviderGlyphView(glyph: glyph, providerID: providerID, customIconFilename: customIconFilename)
                     .foregroundStyle(Palette.textPrimary)
                     // A spent limit dims its glyph so the ring reads as "waiting".
                     // Under reduce-transparency, boost opacity so it stays legible without low alpha.
@@ -426,6 +428,7 @@ struct ProviderCell: View {
             ProviderRing(
                 usedFraction: snapshot.localModel == nil && snapshot.hasReading ? snapshot.ringFraction : nil,
                 glyph: snapshot.glyph,
+                providerID: snapshot.id,
                 customIconFilename: snapshot.customIconFilename,
                 showsRemaining: showsRemaining,
                 isStale: snapshot.status.isStale || !snapshot.hasReading,
