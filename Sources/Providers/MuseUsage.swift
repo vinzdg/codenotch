@@ -244,6 +244,43 @@ enum MuseUsage {
         ]
     }
 
+    private struct LocalUsageFile: Decodable {
+        var usedPercent: Int
+        var resetsAt: String
+        var updatedAt: String
+    }
+
+    /// The weekly window from a local usage file, for accounts the quota
+    /// request itself refuses (see `MuseLocalProvider`): a free weekly
+    /// allowance has no subscription frame to read, so an outside writer
+    /// leaves the percentage in `~/.codenotch/muse-usage.json` instead.
+    /// Anything missing, malformed, out of range, or older than three hours
+    /// is no reading at all — a stale number presented as current would be
+    /// worse than the error it replaces.
+    static func fallbackWeeklyWindow(from data: Data, now: Date) -> LimitWindow? {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        guard let file = try? decoder.decode(LocalUsageFile.self, from: data),
+              (0...100).contains(file.usedPercent),
+              let resetsAt = parseISO8601(file.resetsAt),
+              let updatedAt = parseISO8601(file.updatedAt),
+              now.timeIntervalSince(updatedAt) <= 3 * 3600
+        else { return nil }
+        return LimitWindow(id: "weekly", label: L10n.t("Weekly"),
+                           usedFraction: Double(file.usedPercent) / 100,
+                           resetsAt: resetsAt,
+                           duration: 7 * 86400)
+    }
+
+    /// The file's writer may stamp whole seconds or fractional ones; each
+    /// formatter rejects the other form.
+    private static func parseISO8601(_ text: String) -> Date? {
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = fractional.date(from: text) { return date }
+        return ISO8601DateFormatter().date(from: text)
+    }
+
     static func windows(from samples: [Sample], now: Date,
                         calendar: Calendar) -> [LimitWindow] {
         let today = totalsByDay(from: samples, calendar: calendar)[dayKey(for: now, calendar: calendar)]

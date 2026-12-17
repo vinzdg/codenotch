@@ -284,6 +284,7 @@ final class MuseLocalProviderTests: XCTestCase {
         let provider = MuseLocalProvider(
             sessionsURL: root.appendingPathComponent("sessions"),
             authURL: root.appendingPathComponent("auth.json"),
+            fallbackUsageURL: root.appendingPathComponent("muse-usage.json"),
             session: URLSession(configuration: configuration),
             keychain: MuseKeychain(reader: { _ in "test-key" }))
         let snapshot = try await provider.fetchSnapshot()
@@ -362,6 +363,69 @@ final class MuseQuotaParsingTests: XCTestCase {
     }
 }
 
+/// The local weekly figure a 402 falls back to: read strictly, because
+/// anything doubtful must surface as the error it replaces, not as a number.
+final class MuseFallbackUsageTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private let resetsAt = Date(timeIntervalSince1970: 1_800_604_800)
+
+    private func fallback(usedPercent: Int = 42, updatedAt: Date) -> LimitWindow? {
+        let formatter = ISO8601DateFormatter()
+        let json = "{\"used_percent\":\(usedPercent),"
+            + "\"resets_at\":\"\(formatter.string(from: resetsAt))\","
+            + "\"updated_at\":\"\(formatter.string(from: updatedAt))\"}"
+        return MuseUsage.fallbackWeeklyWindow(from: Data(json.utf8), now: now)
+    }
+
+    func testFreshFigureReadsAsTheWeeklyWindow() throws {
+        let window = try XCTUnwrap(fallback(updatedAt: now.addingTimeInterval(-600)))
+        XCTAssertEqual(window.id, "weekly")
+        XCTAssertEqual(window.usedFraction, 0.42)
+        XCTAssertEqual(window.resetsAt, resetsAt)
+        XCTAssertEqual(window.duration, 7 * 86400)
+    }
+
+    func testFreshnessBoundaryIsThreeHours() {
+        XCTAssertNotNil(fallback(updatedAt: now.addingTimeInterval(-3 * 3600)))
+        XCTAssertNil(fallback(updatedAt: now.addingTimeInterval(-3 * 3600 - 1)))
+    }
+
+    func testPercentRangeIsEnforced() {
+        XCTAssertEqual(fallback(usedPercent: 0, updatedAt: now)?.usedFraction, 0)
+        XCTAssertEqual(fallback(usedPercent: 100, updatedAt: now)?.usedFraction, 1)
+        XCTAssertNil(fallback(usedPercent: -1, updatedAt: now))
+        XCTAssertNil(fallback(usedPercent: 101, updatedAt: now))
+    }
+
+    func testFractionalSecondStampsParse() throws {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let json = "{\"used_percent\":42,"
+            + "\"resets_at\":\"\(formatter.string(from: resetsAt))\","
+            + "\"updated_at\":\"\(formatter.string(from: now))\"}"
+        let window = MuseUsage.fallbackWeeklyWindow(from: Data(json.utf8), now: now)
+        XCTAssertEqual(try XCTUnwrap(window).usedFraction, 0.42)
+    }
+
+    func testMalformedFilesYieldNothing() {
+        let stamp = ISO8601DateFormatter().string(from: now)
+        let cases = [
+            "not json at all",
+            "{}",
+            // A fractional or quoted percent is not the schema's integer.
+            "{\"used_percent\":42.5,\"resets_at\":\"\(stamp)\",\"updated_at\":\"\(stamp)\"}",
+            "{\"used_percent\":\"42\",\"resets_at\":\"\(stamp)\",\"updated_at\":\"\(stamp)\"}",
+            "{\"used_percent\":42,\"resets_at\":\"soon\",\"updated_at\":\"\(stamp)\"}",
+            "{\"used_percent\":42,\"resets_at\":\"\(stamp)\",\"updated_at\":\"recently\"}",
+            "{\"used_percent\":42,\"resets_at\":\"\(stamp)\"}",
+        ]
+        for json in cases {
+            XCTAssertNil(MuseUsage.fallbackWeeklyWindow(from: Data(json.utf8), now: now),
+                         json)
+        }
+    }
+}
+
 final class MuseKeychainTests: XCTestCase {
     func testLoadCachesUntilAskedAgain() throws {
         var reads = 0
@@ -410,6 +474,7 @@ final class MuseQuotaFetchTests: XCTestCase {
         return MuseLocalProvider(
             sessionsURL: root.appendingPathComponent("sessions"),
             authURL: root.appendingPathComponent("auth.json"),
+            fallbackUsageURL: root.appendingPathComponent("muse-usage.json"),
             session: URLSession(configuration: configuration),
             keychain: MuseKeychain(reader: { _ in "test-key" }))
     }
@@ -466,6 +531,55 @@ final class MuseQuotaFetchTests: XCTestCase {
         } catch {
             XCTFail("wrong error: \(error)")
         }
+    }
+
+    private func writeFallback(usedPercent: Int, updatedAt: Date) throws {
+        let formatter = ISO8601DateFormatter()
+        let resetsAt = formatter.string(from: Date(timeIntervalSince1970: 1790553600))
+        let json = "{\"used_percent\":\(usedPercent),\"resets_at\":\"\(resetsAt)\","
+            + "\"updated_at\":\"\(formatter.string(from: updatedAt))\"}"
+        try json.write(to: root.appendingPathComponent("muse-usage.json"),
+                       atomically: true, encoding: .utf8)
+    }
+
+    private func assertFetchThrowsBadResponse(_ status: Int,
+                                              _ provider: MuseLocalProvider) async {
+        do {
+            _ = try await provider.fetchSnapshot()
+            XCTFail("expected badResponse(\(status))")
+        } catch UsageProviderError.badResponse(let actual) {
+            XCTAssertEqual(actual, status)
+        } catch {
+            XCTFail("wrong error: \(error)")
+        }
+    }
+
+    func testPaymentRequiredFallsBackToTheLocalWeeklyFigure() async throws {
+        try writeFallback(usedPercent: 42, updatedAt: Date())
+        let snapshot = try await makeProvider(status: 402, body: "{}").fetchSnapshot()
+        // The weekly window is the only reading, so it is the headline too.
+        XCTAssertEqual(snapshot.windows.map(\.id), ["weekly"])
+        XCTAssertEqual(snapshot.headlineText, "42%")
+        XCTAssertEqual(snapshot.usedFraction, 0.42)
+        XCTAssertEqual(snapshot.weeklyLimitWindow?.resetsAt,
+                       Date(timeIntervalSince1970: 1790553600))
+        // Not the vendor's own figure, and the tooltip says so with its ~.
+        XCTAssertEqual(snapshot.fidelity, .derived)
+    }
+
+    func testPaymentRequiredWithoutAFreshLocalFigureStaysAnError() async throws {
+        // No file at all.
+        await assertFetchThrowsBadResponse(402, makeProvider(status: 402, body: "{}"))
+        // A file too old to trust.
+        try writeFallback(usedPercent: 42, updatedAt: Date().addingTimeInterval(-4 * 3600))
+        await assertFetchThrowsBadResponse(402, makeProvider(status: 402, body: "{}"))
+    }
+
+    func testOtherFailuresDoNotFallBack() async throws {
+        // The local figure stands in for a refused subscription, not for a
+        // broken endpoint: masking a 500 with it would hide the outage.
+        try writeFallback(usedPercent: 42, updatedAt: Date())
+        await assertFetchThrowsBadResponse(500, makeProvider(status: 500, body: "{}"))
     }
 
     func testMissingCredentialNeedsAuth() async {
