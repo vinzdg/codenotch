@@ -128,6 +128,43 @@ final class CodexProfileTests: XCTestCase {
         XCTAssertEqual(unchanged.accessToken, "personal-token")
     }
 
+    func testHTMLForbiddenReadsLiveCLILimitsForTheSameProfile() async throws {
+        let root = try home([".codex-work": []])
+        let work = CodexProfile(slug: "work", configDirectory: root.appendingPathComponent(".codex-work"))
+        try writeAuth(work, account: "work", token: "blocked-token")
+        let session = CodexProfileEndpoint.session()
+        defer { session.invalidateAndCancel() }
+        let provider = CodexLocalProvider(profile: work, session: session, archive: archive()) { home in
+            XCTAssertEqual(home, work.configDirectory)
+            let json = #"{"primary":{"usedPercent":23,"windowDurationMins":10080,"resetsAt":1900000000},"secondary":null,"planType":"prolite"}"#
+            return try JSONDecoder().decode(CodexLimitsCLI.Limits.self, from: Data(json.utf8))
+        }
+        let reading = try await provider.fetchSnapshot()
+        XCTAssertEqual(reading.id, "codex-work")
+        XCTAssertEqual(reading.usedFraction, 0.23)
+        XCTAssertEqual(reading.windows.first?.duration, 604800)
+        XCTAssertEqual(reading.windows.first?.resetsAt, Date(timeIntervalSince1970: 1900000000))
+        XCTAssertEqual(reading.windows.first?.label, "Weekly limit")
+        XCTAssertEqual(reading.plan, "prolite")
+        XCTAssertNil(reading.weeklyID)
+    }
+
+    func testJSONForbiddenDoesNotInvokeCLI() async throws {
+        let root = try home([".codex": []])
+        let profile = CodexProfile.default(home: root)
+        try writeAuth(profile, account: "work", token: "forbidden-token")
+        let session = CodexProfileEndpoint.session()
+        defer { session.invalidateAndCancel() }
+        let provider = CodexLocalProvider(profile: profile, session: session, archive: archive()) { _ in
+            XCTFail("An account error must not trigger the network fallback")
+            throw UsageProviderError.needsAuth
+        }
+        do {
+            _ = try await provider.fetchSnapshot()
+            XCTFail("Expected needsAuth")
+        } catch UsageProviderError.needsAuth {}
+    }
+
     func testMissingProfileCredentialsNeverUseAnotherAccount() async throws {
         let root = try home([".codex": [], ".codex-work": []])
         try writeAuth(.default(home: root), account: "personal", token: "personal-token")
@@ -533,11 +570,13 @@ private final class CodexProfileEndpoint: URLProtocol {
         case ("personal", "Bearer personal-token"): percent = 10; status = 200
         case ("work", "Bearer work-token"): percent = 75; status = 200
         case ("work", "Bearer rotated-token"): percent = 80; status = 200
+        case ("work", "Bearer blocked-token"), ("work", "Bearer forbidden-token"): percent = 0; status = 403
         case ("work", "Bearer limited-token"): percent = 0; status = 429
         default: percent = 0; status = 401
         }
+        let type = token == "Bearer blocked-token" ? "text/html; charset=UTF-8" : "application/json"
         let response = HTTPURLResponse(url: request.url!, statusCode: status,
-                                       httpVersion: nil, headerFields: ["Retry-After": "300"])!
+                                       httpVersion: nil, headerFields: ["Retry-After": "300", "Content-Type": type])!
         let body = Data("{\"rate_limit\":{\"primary_window\":{\"used_percent\":\(percent),\"limit_window_seconds\":18000}}}".utf8)
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: body)
