@@ -836,7 +836,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // just changed. Dragging the slider keeps re-arming this, so
                 // it simply stays open until the drag stops. `peek` still
                 // declines outright when the notch is set to Hide.
-                fleet.peek(for: 1.2, focusing: nil)
+                fleet.previewSize()
             }
             .store(in: &cancellables)
 
@@ -921,6 +921,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             preferences.$notchSurfaceStyle
                 .receive(on: RunLoop.main)
                 .sink { [weak fleet] in fleet?.apply(surfaceStyle: $0) }
+                .store(in: &cancellables)
+
+            preferences.$notchCutoutOddSide
+                .receive(on: RunLoop.main)
+                .sink { [weak fleet] in fleet?.apply(cutoutOddSide: $0) }
+                .store(in: &cancellables)
+
+            preferences.$notchJoinsCutout
+                .receive(on: RunLoop.main)
+                .sink { [weak fleet] in fleet?.apply(joinsCutout: $0) }
                 .store(in: &cancellables)
 
             preferences.$colorTransitionStyle
@@ -1297,6 +1307,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fleet.apply(autoHideMode: preferences.autoHideMode)
         fleet.apply(keepOpenWhileSessionActive: preferences.keepOpenWhileSessionActive)
         fleet.apply(surfaceStyle:preferences.notchSurfaceStyle)
+        fleet.apply(joinsCutout: preferences.notchJoinsCutout)
+        fleet.apply(cutoutOddSide: preferences.notchCutoutOddSide)
         fleet.apply(deepSeekPricingEnabled: preferences.deepSeekPricingEnabled)
         fleet.apply(deepSeekPricingSchedule: preferences.deepSeekPricingSchedule)
         fleet.show()

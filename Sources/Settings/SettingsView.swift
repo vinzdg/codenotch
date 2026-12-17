@@ -552,12 +552,21 @@ struct SettingsView: View {
     @State private var newProfileFamily: ProfileFamily = .claude
     @State private var newProfileSlug: String = ""
 
-    /// Whether this Mac draws the notch as its own cutout — the one placement
-    /// where the hardware sets the size outright, and so the only one where the
-    /// reading under a ring is paid for out of the ring.
-    private var sizeIsDecidedByTheHardware: Bool {
-        preferences.notchEdge == .top
-            && NSScreen.screens.contains { $0.hardwareNotch != nil }
+    // A size change is visible if even one of the displays chosen by
+    // NotchFleet draws a bar of its own.
+    static func sizeIsDecidedByTheHardware<Screen: ScreenDescribing>(
+        preferences: Preferences, screens: [Screen], activeScreen: Screen?
+    ) -> Bool {
+        guard preferences.notchEdge == .top, preferences.notchJoinsCutout, !screens.isEmpty else {
+            return false
+        }
+        switch preferences.notchScope {
+        case .mainDisplay:
+            return NotchGeometry.preferredScreen(from: screens, preference: preferences.displayPreference,
+                                                 activeScreen: activeScreen)?.hardwareNotch != nil
+        case .allDisplays:
+            return screens.allSatisfy { $0.hardwareNotch != nil }
+        }
     }
 
     /// Switching off has to reach the store's archive, not just the preference
@@ -1140,8 +1149,182 @@ struct SettingsView: View {
         .formStyle(.grouped)
     }
 
+    @ViewBuilder
+    static func readingRows(isOn: Binding<Bool>, topEdgeHasACutout: Bool, hardwareSized: Bool) -> some View {
+        Toggle(L10n.t("Percentage under each ring"), isOn: isOn)
+        mergeCaption(
+            plain: L10n.t("The figure under each ring. Turn it off for rings alone; the number is still a hover away in the card."),
+            joined: topEdgeHasACutout ? L10n.t("When merged into your Mac's notch, the bar is only as deep as the cutout, so a percentage under each ring makes the rings smaller. Switching Merge into Notch on turns this off for larger rings; you can turn it back on here.") : nil,
+            merged: hardwareSized
+        )
+    }
+
+    // Either translation can wrap further. Keep both in the same row so
+    // switching the visible text never moves the controls below it.
+    private static func mergeCaption(plain: String, joined: String?, merged: Bool) -> some View {
+        ZStack(alignment: .topLeading) {
+            Text(plain)
+                .opacity(merged ? 0 : 1)
+                .accessibilityHidden(merged)
+            if let joined {
+                Text(joined)
+                    .opacity(merged ? 1 : 0)
+                    .accessibilityHidden(!merged)
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    struct SizeFeedback {
+        var dragStart: CGFloat?
+        private(set) var trigger = 0
+
+        // Only a pointer drag has editing callbacks. Hold the observed
+        // scale still until release, so a final slider tick in the same
+        // update cannot double-count the drag. Keys and VoiceOver go
+        // straight through, as do changes between Preset and Custom.
+        func settledScale(_ scale: CGFloat) -> CGFloat {
+            dragStart ?? scale
+        }
+
+        mutating func sizeChanged(from old: CGFloat, to new: CGFloat,
+                                  hardwareSized: Bool, reduceMotion: Bool) {
+            guard old != new, hardwareSized, !reduceMotion else { return }
+            trigger += 1
+        }
+    }
+
+    struct NotchSizeSettings: View {
+        enum Row { case size, merge, fontSize }
+
+        @ObservedObject var preferences: Preferences
+        let topEdgeHasACutout: Bool
+        let hardwareSized: Bool
+        let resetPosition: () -> Void
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        @State private var feedback = SizeFeedback()
+
+        var body: some View {
+            Group {
+                // Two ways to answer the same question, because they suit
+                // different people: three named sizes for anyone who wants a
+                // decision made for them, and a slider for anyone who has a
+                // particular size in mind and will not be talked out of it.
+                //
+                // Both are still shown on the hardware edge, where the cutout
+                // sets the merged bar's size, whatever is chosen here. Hiding
+                // them would put the value that governs the unmerged bar and
+                // every *other* edge out of reach from the one place it is
+                // configured — so they stay, and the note below says why the
+                // notch is not moving.
+                Picker(L10n.t("Size"), selection: $preferences.usesCustomNotchScale) {
+                    Text(L10n.t("Preset")).tag(false)
+                    Text(L10n.t("Custom")).tag(true)
+                }
+                .pickerStyle(.segmented)
+                .tag(Row.size)
+
+                sizeControl
+                    .modifier(SizeShake(trigger: feedback.trigger))
+                    .onChange(of: feedback.settledScale(preferences.notchScale)) { old, new in
+                        feedback.sizeChanged(from: old, to: new, hardwareSized: hardwareSized,
+                                             reduceMotion: reduceMotion)
+                    }
+
+                Text(preferences.usesCustomNotchScale
+                     ? L10n.t("Scales the whole surface — rings, text and tooltip together — so the proportions stay as drawn. 100% is the size the notch was designed at.")
+                     : preferences.notchSize.explanation)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if topEdgeHasACutout {
+                    Toggle(L10n.t("Merge into Notch"), isOn: Binding(
+                        get: { preferences.notchJoinsCutout },
+                        set: { on in
+                            if on != preferences.notchJoinsCutout, preferences.notchEdge == .top {
+                                resetPosition()
+                            }
+                            preferences.setNotchJoinsCutoutFromSettings(on)
+                        }))
+                    .tag(Row.merge)
+
+                    SettingsView.mergeCaption(
+                        plain: L10n.t("The notch grows out of the camera housing instead: a bar at your chosen size, with the readings in a row below it."),
+                        joined: L10n.t("The rings sit beside the camera cutout, which sets the bar's height. Your chosen size applies on other edges and when you turn off Merge into Notch."),
+                        merged: preferences.notchJoinsCutout
+                    )
+
+                    Group {
+                        Picker(L10n.t("Odd ring"), selection: $preferences.notchCutoutOddSide) {
+                            ForEach(NotchCutoutOddSide.allCases) { Text($0.title).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+
+                        Text(L10n.t("With an odd number of rings, the extra one sits on this side of the camera housing."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .disabled(!preferences.notchJoinsCutout)
+                    .allowsHitTesting(preferences.notchJoinsCutout)
+                    .animation(NotchMotion.respectingReduceMotion(NotchMotion.unfold, reduceMotion)) {
+                        $0.opacity(preferences.notchJoinsCutout ? 1 : 0.4)
+                    }
+                }
+
+                Picker(L10n.t("Font size"), selection: $preferences.fontSizeOption) {
+                    ForEach(FontSizeOption.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .tag(Row.fontSize)
+
+                Text(preferences.fontSizeOption.explanation)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+
+        @ViewBuilder
+        private var sizeControl: some View {
+            if preferences.usesCustomNotchScale {
+                HStack(spacing: 10) {
+                    // Continuous, with no step: a step quantises the drag
+                    // into a dozen visible jumps, which is exactly what
+                    // this control exists to avoid.
+                    Slider(value: $preferences.customNotchScale,
+                           in: Preferences.customScaleRange) { editing in
+                        feedback.dragStart = editing ? preferences.notchScale : nil
+                    }
+                    // Monospaced digits, so the number does not jitter
+                    // sideways while the slider is being dragged.
+                    Text(SettingsView.scalePercent(preferences.customNotchScale))
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .frame(width: 46, alignment: .trailing)
+                }
+            } else {
+                Picker(L10n.t("Preset size"), selection: $preferences.notchSize) {
+                    ForEach(NotchSize.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+        }
+    }
+
     private var appearancePane: some View {
-        Form {
+        let screens = NSScreen.screens
+        // Keep the merge choice available even if the selected display has no cutout.
+        let topEdgeHasACutout = preferences.notchEdge == .top && screens.contains { $0.hardwareNotch != nil }
+        let hardwareSized = Self.sizeIsDecidedByTheHardware(
+            preferences: preferences, screens: screens, activeScreen: NSScreen.main
+        )
+        return Form {
             Section(L10n.t("Notch")) {
                 Picker(L10n.t("Reset time"), selection: $preferences.resetTimeFormat) {
                     ForEach(ResetTimeFormat.allCases) { Text($0.title).tag($0) }
@@ -1190,14 +1373,8 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
-                Toggle(L10n.t("Percentage under each ring"),
-                       isOn: $preferences.showsNotchReadings)
-                Text(sizeIsDecidedByTheHardware
-                     ? L10n.t("Merged into your Mac's own notch the bar is exactly as deep as the cutout, so a ring and a percentage under it have to share that depth — showing it draws the rings smaller. Turn it off for the largest rings the cutout has room for.")
-                     : L10n.t("The figure under each ring. Turn it off for rings alone; the number is still a hover away in the card."))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Self.readingRows(isOn: $preferences.showsNotchReadings,
+                                 topEdgeHasACutout: topEdgeHasACutout, hardwareSized: hardwareSized)
 
                 Toggle(L10n.t("Show remaining instead of used"),
                        isOn: $preferences.showsRemainingInNotch)
@@ -1297,74 +1474,8 @@ struct SettingsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                // Two ways to answer the same question, because they suit
-                // different people: three named sizes for anyone who wants a
-                // decision made for them, and a slider for anyone who has a
-                // particular size in mind and will not be talked out of it.
-                //
-                // Both are still shown on the hardware edge, where neither of
-                // them does anything: the cutout sets the size there, whatever
-                // is chosen here. Hiding them would put the value that governs
-                // every *other* edge out of reach from the one place it is
-                // configured — so they stay, and the note below says why the
-                // notch is not moving.
-                if sizeIsDecidedByTheHardware {
-                    Text(L10n.t("On this edge your notch is merged into your Mac's own cutout, and the cutout sets its size. This has no effect here — it is waiting for you to move the notch to another edge."))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Picker(L10n.t("Size"), selection: Binding(
-                    get: { preferences.usesCustomNotchScale },
-                    set: { preferences.usesCustomNotchScale = $0 }
-                )) {
-                    Text(L10n.t("Preset")).tag(false)
-                    Text(L10n.t("Custom")).tag(true)
-                }
-                .pickerStyle(.segmented)
-
-                if preferences.usesCustomNotchScale {
-                    HStack(spacing: 10) {
-                        // Continuous, with no step: a step quantises the drag
-                        // into a dozen visible jumps, which is exactly what
-                        // this control exists to avoid.
-                        Slider(value: $preferences.customNotchScale,
-                               in: Preferences.customScaleRange)
-                        // Monospaced digits, so the number does not jitter
-                        // sideways while the slider is being dragged.
-                        Text(Self.scalePercent(preferences.customNotchScale))
-                            .font(.callout.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .frame(width: 46, alignment: .trailing)
-                    }
-
-                    Text(L10n.t("Scales the whole surface — rings, text and tooltip together — so the proportions stay as drawn. 100% is the size the notch was designed at."))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    Picker(L10n.t("Preset size"), selection: $preferences.notchSize) {
-                        ForEach(NotchSize.allCases) { Text($0.title).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-
-                    Text(preferences.notchSize.explanation)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Picker(L10n.t("Font size"), selection: $preferences.fontSizeOption) {
-                    ForEach(FontSizeOption.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-
-                Text(preferences.fontSizeOption.explanation)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                NotchSizeSettings(preferences: preferences, topEdgeHasACutout: topEdgeHasACutout,
+                                  hardwareSized: hardwareSized, resetPosition: resetPosition)
 
                 // The nudge has been draggable since the edge picker existed,
                 // and nothing on screen has ever said so — the only way to
@@ -1530,6 +1641,9 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        // The toggle can supply its own transaction. Only the Odd ring
+        // opacity opts back into animation when the merge state changes.
+        .transaction(value: preferences.notchJoinsCutout) { $0.animation = nil }
     }
 
     /// The Menu bar group's contents: the limit rows while there is an item

@@ -77,6 +77,10 @@ final class NotchFleet {
         set { autoHideMode = newValue ? .onFullscreen : .never }
     }
     private var surfaceStyle: NotchSurfaceStyle = .glass
+    /// Whether the top edge's notch takes the display's own hole — see
+    /// `NotchViewModel.joinsCutout`.
+    private var joinsCutout = true
+    private var cutoutOddSide: NotchCutoutOddSide = .right
     private var deepSeekPricingEnabled = true
     private var deepSeekPricingSchedule = DeepSeekPricing.Schedule.current
     /// The ⌥-drag nudge along the current edge. One value for the whole
@@ -334,6 +338,20 @@ final class NotchFleet {
         }
     }
 
+    func apply(cutoutOddSide: NotchCutoutOddSide) {
+        self.cutoutOddSide = cutoutOddSide
+        for controller in controllers.values {
+            controller.model.cutoutOddSide = cutoutOddSide
+        }
+    }
+
+    func apply(joinsCutout: Bool) {
+        self.joinsCutout = joinsCutout
+        for controller in controllers.values {
+            controller.model.joinsCutout = joinsCutout
+        }
+    }
+
     func apply(deepSeekPricingEnabled: Bool) {
         self.deepSeekPricingEnabled = deepSeekPricingEnabled
         for model in models {
@@ -435,6 +453,13 @@ final class NotchFleet {
     func peek(for duration: TimeInterval, focusing pid: pid_t?) {
         for controller in controllers.values {
             controller.peek(for: duration, focusing: pid)
+        }
+    }
+
+    /// Only open a notch for a size preview if the setting can resize it.
+    func previewSize() {
+        for controller in controllers.values where !controller.model.mergesWithCutout {
+            controller.peek(for: 1.2, focusing: nil)
         }
     }
 
@@ -591,6 +616,8 @@ final class NotchFleet {
         controller.model.showsRemainingInNotch = showsRemainingInNotch
         controller.model.shutRingsWhenSpent = shutRingsWhenSpent
         controller.model.surfaceStyle = surfaceStyle
+        controller.model.joinsCutout = joinsCutout
+        controller.model.cutoutOddSide = cutoutOddSide
         controller.model.deepSeekPricingEnabled = deepSeekPricingEnabled
         controller.model.deepSeekPricingSchedule = deepSeekPricingSchedule
 

@@ -67405,37 +67405,37 @@
         }
       }
     },
-    "Merged into your Mac's own notch the bar is exactly as deep as the cutout, so a ring and a percentage under it have to share that depth — showing it draws the rings smaller. Turn it off for the largest rings the cutout has room for.": {
+    "When merged into your Mac's notch, the bar is only as deep as the cutout, so a percentage under each ring makes the rings smaller. Switching Merge into Notch on turns this off for larger rings; you can turn it back on here.": {
       "extractionState": "manual",
       "localizations": {
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Коли смуга злита з власним вирізом Mac, її висота дорівнює глибині апаратного вирізу, тож кільце й відсоток під ним мусять ділити цю висоту — показ відсотка робить кільця меншими. Вимкніть, щоб кільця були найбільшими, які вміщує апаратний виріз."
+            "value": "Коли смуга злита з вирізом Mac, її висота дорівнює глибині вирізу, тож відсоток під кожним кільцем робить кільця меншими. Увімкнення «Merge into Notch» вимикає відсотки, щоб кільця були більшими; тут їх можна знову ввімкнути."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "并进这台 Mac 自己的刘海后，横条的高度正好是凹槽的深度，圆环和下面的百分比要共用这点高度——显示百分比就会把圆环画小。关掉的话，圆环用凹槽里放得下的最大尺寸。"
+            "value": "并进 Mac 的刘海后，横条的高度只有凹槽那么深，因此每个圆环下方的百分比会让圆环变小。开启“Merge into Notch”会关闭百分比，让圆环更大；你可以在这里重新开启。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "併進這台 Mac 自己的瀏海後，橫條的高度正好是凹槽的深度，圓環和下面的百分比要共用這點高度——顯示百分比就會把圓環畫小。關掉的話，圓環用凹槽裡放得下的最大尺寸。"
+            "value": "併進 Mac 的瀏海後，橫條的高度只有凹槽那麼深，因此每個圓環下方的百分比會讓圓環變小。開啟「Merge into Notch」會關閉百分比，讓圓環更大；你可以在這裡重新開啟。"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cuando se integra en el notch de tu Mac, la barra tiene exactamente la altura del recorte, así que un anillo y el porcentaje que lleva debajo deben compartir esa altura: mostrarlo dibuja los anillos más pequeños. Desactívalo para tener los anillos más grandes que caben en el recorte."
+            "value": "Al integrarse en el notch de tu Mac, la barra tiene la altura del recorte, así que el porcentaje bajo cada anillo reduce su tamaño. Activar «Merge into Notch» desactiva los porcentajes para que los anillos sean más grandes; puedes volver a activarlos aquí."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac 本体のノッチに統合されているとき、バーの高さは切り欠きとちょうど同じなので、リングとその下のパーセントがその高さを分け合うことになります。表示するとリングが小さく描かれます。切り欠きに収まる最大のリングにしたい場合はオフにしてください。"
+            "value": "Mac のノッチに統合されると、バーの高さは切り欠きと同じになるため、各リングの下にパーセントを表示するとリングが小さくなります。「Merge into Notch」をオンにすると、リングを大きくするためにパーセント表示がオフになります。ここで再びオンにできます。"
           }
         },
         "ko": {
@@ -67483,47 +67483,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "각 링 아래의 수치예요. 끄면 링만 표시해요. 수치는 포인터를 올리면 카드에서 계속 볼 수 있어요."
-          }
-        }
-      }
-    },
-    "On this edge your notch is merged into your Mac's own cutout, and the cutout sets its size. This has no effect here — it is waiting for you to move the notch to another edge.": {
-      "extractionState": "manual",
-      "localizations": {
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "На цьому краї ваш виріз злитий з апаратним вирізом Mac, і розмір задає саме апаратний виріз. Тут цей параметр нічого не змінює — він запрацює, коли ви перенесете виріз на інший край."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在这条边上，刘海并进了这台 Mac 自己的凹槽，尺寸由凹槽决定。这个选项在这里不起作用——等你把刘海移到另一条边才会生效。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在這條邊上，瀏海併進了這台 Mac 自己的凹槽，尺寸由凹槽決定。這個選項在這裡不起作用——等你把瀏海移到另一條邊才會生效。"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "En este borde, tu notch se integra en el recorte de tu Mac, y el recorte fija su tamaño. Esto no tiene efecto aquí: queda en espera hasta que muevas el notch a otro borde."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "この辺では、ノッチが Mac 本体の切り欠きに統合されていて、大きさは切り欠きで決まります。ここでは効果はありません。ノッチを別の辺に移すと有効になります。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "이 가장자리에서는 노치가 Mac의 하드웨어 노치와 합쳐지고 크기는 하드웨어 노치가 정해요. 여기서는 이 설정이 적용되지 않으며 노치를 다른 가장자리로 옮기면 적용돼요."
           }
         }
       }
@@ -80319,6 +80278,63 @@
           }
         }
       }
+    },
+    "Merge into Notch": {
+      "extractionState": "manual",
+      "localizations": {}
+    },
+    "The notch grows out of the camera housing instead: a bar at your chosen size, with the readings in a row below it.": {
+      "extractionState": "manual",
+      "localizations": {}
+    },
+    "The rings sit beside the camera cutout, which sets the bar's height. Your chosen size applies on other edges and when you turn off Merge into Notch.": {
+      "extractionState": "manual",
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Кільця розташовані обабіч вирізу камери, який визначає висоту панелі. Вибраний розмір діє на інших краях екрана й тоді, коли ви вимикаєте «Merge into Notch»."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "圆环位于摄像头凹槽的两侧，凹槽决定了横条的高度。你选择的尺寸在屏幕的其他边缘或关闭“Merge into Notch”时生效。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "圓環位於相機凹槽的兩側，凹槽決定了橫條的高度。你選擇的尺寸會在螢幕的其他邊緣或關閉「Merge into Notch」時生效。"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Los anillos se sitúan a ambos lados del recorte de la cámara, que determina la altura de la barra. El tamaño que elijas se aplica en los demás bordes y al desactivar «Merge into Notch»."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "リングはカメラの切り欠きの両側に並び、バーの高さは切り欠きで決まります。選んだ大きさは、ほかの辺に移したときや「Merge into Notch」をオフにしたときに適用されます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "링은 카메라 노치 양옆에 배치되고 바의 높이는 노치가 정해요. 선택한 크기는 다른 가장자리로 옮기거나 ‘Merge into Notch’를 끄면 적용돼요."
+          }
+        }
+      }
+    },
+    "Odd ring": {
+      "extractionState": "manual",
+      "localizations": {}
+    },
+    "With an odd number of rings, the extra one sits on this side of the camera housing.": {
+      "extractionState": "manual",
+      "localizations": {}
     }
   },
   "version": "1.0"
