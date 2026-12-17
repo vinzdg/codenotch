@@ -71,15 +71,18 @@ final class HoverSizeTests: XCTestCase {
         let host = try host(c, readings: false, display: smallDisplay)
         defer { host.window?.orderOut(nil) }
         var wall: CGRect?
+        let backing = try XCTUnwrap(host.window).backingScaleFactor
         func sample() throws -> [CGRect] {
             var rings = [CGRect]()
             _ = try checkPresentation(XCTUnwrap(host.layer?.presentation()), count: 2, wall: &wall,
-                                      display: smallDisplay) { rings.append($0) }
+                                      display: smallDisplay, backing: backing) { rings.append($0) }
             return rings
         }
         // Hold the spring at its first frame long enough to see any part
-        // of the translation that jumps straight to its destination.
-        let spring = NotchMotion.respectingReduceMotion(NotchMotion.hoverSize.delay(0.25), c.reduceMotion())
+        // of the translation that jumps straight to its destination. The
+        // spring itself, whatever the host says about reducing motion: with
+        // none there is no first frame to hold.
+        let spring = NotchMotion.hoverSize.delay(0.25)
         for hover in [true, false] {
             let before = try sample()
             withAnimation(spring) { c.model.isHoverSized = hover }
@@ -152,8 +155,10 @@ final class HoverSizeTests: XCTestCase {
                                            showsWeeklyReading: true).text, "48%/20%")
         }
         var wall: CGRect?
+        let backing = try XCTUnwrap(host.window).backingScaleFactor
         func sample() throws -> (CGFloat, Float, Float) {
-            try checkPresentation(XCTUnwrap(host.layer?.presentation()), count: count, wall: &wall, display: display)
+            try checkPresentation(XCTUnwrap(host.layer?.presentation()), count: count, wall: &wall,
+                                  display: display, backing: backing)
         }
         let (base, initial, across) = try sample()
         if let wall {
@@ -166,7 +171,8 @@ final class HoverSizeTests: XCTestCase {
         XCTAssertEqual(across, readings && count == 1 ? 1 : 0)
         // Reverse once with the text partway through its fade, then again
         // near the middle of the arc. Repeat a full opening after the return.
-        let spring = NotchMotion.respectingReduceMotion(NotchMotion.hoverSize, c.reduceMotion())
+        // The spring itself: a host that reduces motion has no frames between.
+        let spring = NotchMotion.hoverSize
         for leg in 0...5 {
             let hover = leg.isMultiple(of: 2)
             withAnimation(spring) { m.isHoverSized = hover }
@@ -212,9 +218,10 @@ final class HoverSizeTests: XCTestCase {
         let host = try host(c, readings: true, display: display)
         defer { host.window?.orderOut(nil) }
         var wall: CGRect?
+        let backing = try XCTUnwrap(host.window).backingScaleFactor
         func sample(folding: Bool = false) throws -> (width: CGFloat, under: Float, across: Float) {
             try checkPresentation(XCTUnwrap(host.layer?.presentation()), count: 1, wall: &wall,
-                                  folding: folding, display: display)
+                                  folding: folding, display: display, backing: backing)
         }
         let wallX = host.bounds.midX - (try XCTUnwrap(display.hardwareNotch)).width / 2
         let point = CGPoint(x: wallX + 7, y: 2)
@@ -274,7 +281,8 @@ final class HoverSizeTests: XCTestCase {
     // Read the hosted layer tree in provider order, before the shared mask can
     // hide a misplaced label. The container's coordinate system is bottom-up.
     private func checkPresentation(_ root: CALayer, count: Int, wall: inout CGRect?, folding: Bool = false,
-                                   display: Display, observeRing: (CGRect) -> Void = { _ in }) throws
+                                   display: Display, backing: CGFloat,
+                                   observeRing: (CGRect) -> Void = { _ in }) throws
         -> (width: CGFloat, under: Float, across: Float) {
         var rings = [CGRect](), weeks = [CGRect](), glyphs = [CGRect]()
         var labels = [CALayer]()
@@ -355,10 +363,10 @@ final class HoverSizeTests: XCTestCase {
                 XCTAssertEqual(mark.midY, ring.midY, accuracy: 0.6)
             }
             let scale = ring.width / diameter
-            // Layout can round a moving centre by half a Retina pixel.
+            // Layout can round a moving centre by half a device pixel.
             // The rim itself must stay on screen to that precision. Keep
             // the two-point probe just inside the path at the hidden top.
-            XCTAssertLessThanOrEqual(rims[i].maxY, root.bounds.maxY + 0.25, "Rim above screen \(ring)")
+            XCTAssertLessThanOrEqual(rims[i].maxY, root.bounds.maxY + 0.5 / backing, "Rim above screen \(ring)")
             let radius = rims[i].width / 2 + 2
             for angle in stride(from: 0.0, to: 2 * Double.pi, by: Double.pi / 12) {
                 let y = min(ring.midY + radius * sin(angle), root.bounds.maxY + NotchRootView.bezelBleed - 0.001)
@@ -367,8 +375,12 @@ final class HoverSizeTests: XCTestCase {
             guard i < labels.count else { continue }
             let label = boxes[i]
             let offset = diameter / 2 + NotchLayout.ringLabelGap + NotchLayout.percentLineHeight / 2
-            XCTAssertEqual(label.midX, ring.midX, accuracy: 0.6)
-            XCTAssertEqual(ring.midY - label.midY, offset * scale, accuracy: 0.6)
+            // The ring and its reading are laid out apart and each is
+            // rounded to the pixel grid before the pair is scaled. On a 1x
+            // display that is a whole point each way, times the ring's scale.
+            let accuracy = backing >= 2 ? 0.6 : max(0.6, scale / backing)
+            XCTAssertEqual(label.midX, ring.midX, accuracy: accuracy, "backing \(backing)")
+            XCTAssertEqual(ring.midY - label.midY, offset * scale, accuracy: accuracy, "backing \(backing)")
             XCTAssertFalse(boxes.prefix(i).contains { $0.intersects(label) })
             XCTAssertFalse(rims.contains { $0.intersects(label) })
             if let across { XCTAssertFalse(across.intersects(label)) }
@@ -436,7 +448,10 @@ final class HoverSizeTests: XCTestCase {
                         XCTAssertEqual(m.sizeScale, grows ? 1.25 : base)
                         XCTAssertEqual(m.mergesWithCutout, merged && !grows)
                         XCTAssertEqual(m.showsCellReading, merged && grows)
+                        // Leaving from a handle would add its turn back to the fold's grace.
+                        XCTAssertFalse(m.isHoveringSettings || m.isHoveringMove)
                         c.cursorMoved(at: away)
+                        if !held { XCTAssertTrue(m.handlesTuckedAway) }
                         XCTAssertTrue(m.isExpanded)
                         XCTAssertEqual(m.isHoverSized, grows)
                         XCTAssertEqual(c.panelFrameForTesting, frame)
@@ -445,7 +460,14 @@ final class HoverSizeTests: XCTestCase {
                 }
             }
         }
-        settle()
+        // Pump the main run loop until all scheduled model changes are visible.
+        let deadline = Date().addingTimeInterval(2)
+        repeat {
+            settle(0.01)
+        } while Date() < deadline && cases.contains { c, held in
+            c.model.isExpanded != held || c.model.isHoverSized
+                || c.model.mergesWithCutout != c.model.joinsCutout
+        }
         for (c, held) in cases {
             XCTAssertEqual(c.model.isExpanded, held)
             XCTAssertFalse(c.model.isHoverSized)
