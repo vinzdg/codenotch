@@ -11,12 +11,17 @@ actor CodexLocalProvider: UsageProvider {
     private let session: URLSession
     nonisolated private let authURL: URL
     private let archive: UsageArchive
+    private let readLimits: @Sendable (URL) async throws -> CodexLimitsCLI.Limits
     private var retryNoEarlierThan: Date?
 
     init(profile: CodexProfile = .default(),
          session: URLSession = .shared,
          authURL: URL? = nil,
-         archive: UsageArchive = UsageArchive()) {
+         archive: UsageArchive = UsageArchive(),
+         readLimits: @escaping @Sendable (URL) async throws -> CodexLimitsCLI.Limits = {
+             try await CodexLimitsCLI.read(home: $0)
+         }) {
+        self.readLimits = readLimits
         self.profile = profile
         self.id = profile.id
         self.displayName = profile.displayName
@@ -94,6 +99,24 @@ actor CodexLocalProvider: UsageProvider {
         let (data, response) = try await session.data(for: request)
         let http = response as? HTTPURLResponse
         let status = http?.statusCode ?? 0
+        // A gateway HTML page says nothing about whether the account is signed in.
+        // Leave genuine JSON auth errors and server backoff on their normal paths.
+        if status == 403, http?.mimeType == "text/html" {
+            guard authURL == profile.authURL,
+                  let limits = try? await readLimits(profile.configDirectory) else {
+                throw UsageProviderError.badResponse(status: status)
+            }
+            guard profile.isCurrentlyActive,
+                  try CodexCredentials.load(from: authURL).accountID == credential.accountID
+            else { throw UsageProviderError.needsAuth }
+            let windows = limits.windows
+            return ProviderSnapshot(
+                id: id, displayName: displayName, glyph: glyph,
+                fidelity: .official, status: .ok, windows: windows,
+                headlineID: windows.first?.id, weeklyID: limits.secondary == nil ? nil : "secondary",
+                plan: limits.planType ?? account()?.plan?.nonEmptyPlan
+            )
+        }
         if status == 401 || status == 403 { throw UsageProviderError.needsAuth }
         if status == 429 {
             let receivedAt = Date()
