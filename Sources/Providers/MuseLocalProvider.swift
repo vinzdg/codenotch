@@ -11,6 +11,12 @@ import Foundation
 ///
 /// Each quota poll spends one minimal metered request (~30 tokens), accepted
 /// so the ring stays realtime on the idle timer.
+///
+/// An account on the free weekly allowance has no subscription, and the
+/// quota request itself is refused (402) — there is no frame to read. For
+/// that case an outside writer leaves the weekly percentage in
+/// `~/.codenotch/muse-usage.json`, and a fresh copy stands in for the quota,
+/// marked `.derived` because the vendor never published it to us.
 actor MuseLocalProvider: UsageProvider {
     nonisolated let id = "muse"
     nonisolated let displayName = "Muse"
@@ -18,6 +24,7 @@ actor MuseLocalProvider: UsageProvider {
 
     nonisolated private let sessionsURL: URL
     nonisolated private let authURL: URL
+    nonisolated private let fallbackUsageURL: URL
     nonisolated private let calendar: Calendar
     nonisolated private let keychain: MuseKeychain
     private let session: URLSession
@@ -25,11 +32,14 @@ actor MuseLocalProvider: UsageProvider {
 
     init(sessionsURL: URL = MuseCredentials.sessionsURL,
          authURL: URL = MuseCredentials.authURL,
+         fallbackUsageURL: URL = FileManager.default.homeDirectoryForCurrentUser
+             .appendingPathComponent(".codenotch/muse-usage.json"),
          calendar: Calendar = .current,
          session: URLSession = .shared,
          keychain: MuseKeychain = MuseKeychain()) {
         self.sessionsURL = sessionsURL
         self.authURL = authURL
+        self.fallbackUsageURL = fallbackUsageURL
         self.calendar = calendar
         self.session = session
         self.keychain = keychain
@@ -52,7 +62,8 @@ actor MuseLocalProvider: UsageProvider {
     func fetchSnapshot() async throws -> ProviderSnapshot {
         // A Deny is honoured before anything else is touched.
         if keychain.isRefused { throw UsageProviderError.accessDenied }
-        let rawQuota = try await fetchQuota(apiKey: keychain.load())
+        let fetched = try await fetchQuota(apiKey: keychain.load())
+        let rawQuota = fetched.windows
         // A quota that is effectively exhausted (about 1% left or less) is,
         // in practice, already empty: the final percent never reaches 100%
         // in the meter, and the account rejects new calls at that point.
@@ -67,10 +78,14 @@ actor MuseLocalProvider: UsageProvider {
         }
         let now = Date()
         let samples = log.scan(at: sessionsURL, now: now)
+        // The fallback carries only the weekly window, so the ring means
+        // that one; leaving the headline on the absent 5-hour window would
+        // blank the cell instead of showing the reading we have.
         return ProviderSnapshot(
             id: id, displayName: displayName, glyph: glyph,
-            fidelity: .official, status: .ok, windows: quota,
-            headlineID: "window", weeklyID: "weekly",
+            fidelity: fetched.isFallback ? .derived : .official,
+            status: .ok, windows: quota,
+            headlineID: fetched.isFallback ? "weekly" : "window", weeklyID: "weekly",
             tokenUsage: CodexTokenUsage(
                 summary: MuseUsage.summary(from: samples, now: now, calendar: calendar),
                 dailyUsageBuckets: MuseUsage.dailyBuckets(from: samples, now: now, calendar: calendar))
@@ -78,7 +93,10 @@ actor MuseLocalProvider: UsageProvider {
     }
 
     /// One minimal streaming request, kept only for its quota frame.
-    private func fetchQuota(apiKey: String) async throws -> [LimitWindow] {
+    /// `isFallback` marks the local-file reading a 402 fell back to, so the
+    /// snapshot can label it `.derived` and headline the weekly window.
+    private func fetchQuota(apiKey: String) async throws
+        -> (windows: [LimitWindow], isFallback: Bool) {
         var request = URLRequest(
             url: URL(string: "https://api.meta.ai/v1/responses")!,
             cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15
@@ -107,12 +125,22 @@ actor MuseLocalProvider: UsageProvider {
             let hint = http?.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init) ?? 60
             throw UsageProviderError.rateLimited(retryAfter: hint.isFinite ? max(60, hint) : 60)
         }
+        if status == 402 {
+            // No subscription to meter: the request is refused before any
+            // usage frame exists. A fresh local copy of the weekly figure
+            // stands in; without one the refusal is the honest status.
+            if let data = try? Data(contentsOf: fallbackUsageURL),
+               let window = MuseUsage.fallbackWeeklyWindow(from: data, now: Date()) {
+                return ([window], true)
+            }
+            throw UsageProviderError.badResponse(status: status)
+        }
         guard (200..<300).contains(status) else { throw UsageProviderError.badResponse(status: status) }
         guard let text = String(data: data, encoding: .utf8),
               let payload = MuseUsage.subscriptionPayload(fromSSE: text),
               let windows = try? MuseUsage.quotaWindows(from: payload) else {
             throw UsageProviderError.apiError("unrecognized subscription payload")
         }
-        return windows
+        return (windows, false)
     }
 }
