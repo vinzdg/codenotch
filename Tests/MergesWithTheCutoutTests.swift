@@ -647,12 +647,19 @@ final class MergesWithTheCutoutTests: XCTestCase {
         }
         let plain = NotchWindowController()
         defer { plain.stop() }
-        plain.model.isExpanded = true
+        let m = plain.model
+        m.edge = .right
+        m.isExpanded = true
         plain.reduceMotion = { false }
-        let height = plain.model.panelSize.height
+        // Across the edge the panel grows by the notch's share alone. Along it
+        // the card's budget depends on the display, and a short one sheds a
+        // row as the notch grows.
+        let width = m.panelSize.width
         plain.apply(scale: 1.25)
-        XCTAssertGreaterThan(plain.model.panelSize.height, height)
-        XCTAssertEqual(plain.model.sizeShake.count, 0)
+        XCTAssertEqual(m.sizeScale, 1.25)
+        XCTAssertEqual(m.panelSize.width - width,
+                       NotchLayout.bodyDepth(for: .right) * 0.25, accuracy: 0.001)
+        XCTAssertEqual(m.sizeShake.count, 0)
     }
 
     func testFleetSizePreviewOnlyOpensAnUnmergedNotch() throws {
