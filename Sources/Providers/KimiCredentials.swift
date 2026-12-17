@@ -1,20 +1,61 @@
 import Foundation
 
-/// Token from `~/.kimi-code/credentials/kimi-code.json`.
-///
-/// Kimi Code CLI signs in through auth.kimi.com and writes the OAuth session
-/// here — one file per managed provider, and `kimi-code` is the Kimi Code
-/// account itself. Codenotch only reads it: the access token lives fifteen
-/// minutes (`expires_in: 900`) and refreshing is the CLI's job, the same
-/// bargain as Grok's — writing a new one would race the CLI for the file.
-/// `KIMI_CODE_HOME` moves the whole data root, so the path honours it.
+/// Kimi Code owns token renewal. Read its active file and API host together
+/// on each poll so an environment switch cannot mix accounts.
 struct KimiCredentials {
-    static var authURL: URL {
+    struct Source: Equatable {
+        let authURL: URL
+        let endpoint: URL
+    }
+
+    static var home: URL {
         let override = ProcessInfo.processInfo.environment["KIMI_CODE_HOME"]
             .flatMap { value -> String? in value.isEmpty ? nil : value }
-        let root = override.map { URL(fileURLWithPath: $0) }
+        return override.map { URL(fileURLWithPath: $0) }
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".kimi-code")
-        return root.appendingPathComponent("credentials/kimi-code.json")
+    }
+
+    static func source(in root: URL = home) throws -> Source {
+        let config = root.appendingPathComponent("config.toml")
+        let text = (try? String(contentsOf: config, encoding: .utf8)) ?? ""
+        var section = ""
+        var key: String?
+        var base: String?
+        // Only the two tables written by the CLI. Other providers and cached
+        // environments can have their own base_url and OAuth keys.
+        for raw in text.split(whereSeparator: \.isNewline) {
+            let line = raw.prefix { $0 != "#" }.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("[") {
+                section = line.filter { $0 != "\"" && $0 != "'" && !$0.isWhitespace }
+                continue
+            }
+            guard let split = line.firstIndex(of: "=") else { continue }
+            let name = line[..<split].trimmingCharacters(in: .whitespaces)
+            let value = line[line.index(after: split)...]
+                .trimmingCharacters(in: .whitespaces)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+            switch (section, name) {
+            case ("[providers.managed:kimi-code]", "base_url"): base = value
+            case ("[providers.managed:kimi-code.oauth]", "key"): key = value
+            default: break
+            }
+        }
+
+        // Never forward the bearer token to an arbitrary configured proxy.
+        let endpoint: URL
+        switch base {
+        case nil, "https://api.kimi.com/coding/v1", "https://api.kimi.com/coding/v1/":
+            endpoint = KimiUsage.endpoint
+        case "https://api.kimi.ai/coding/v1", "https://api.kimi.ai/coding/v1/":
+            endpoint = URL(string: "https://api.kimi.ai/coding/v1/usages")!
+        default: throw UsageProviderError.needsAuth
+        }
+        let path = key ?? "oauth/kimi-code"
+        guard path.wholeMatch(of: #/oauth\/kimi-code(?:-env-[a-zA-Z0-9_-]+)?/#) != nil
+        else { throw UsageProviderError.needsAuth }
+        let file = String(path.dropFirst("oauth/".count)) + ".json"
+        return Source(authURL: root.appendingPathComponent("credentials").appendingPathComponent(file),
+                      endpoint: endpoint)
     }
 
     let accessToken: String
@@ -22,7 +63,7 @@ struct KimiCredentials {
 
     var isExpired: Bool { expiresAt <= Date() }
 
-    static func account(from url: URL = authURL) -> ProviderAccount? {
+    static func account(from url: URL) -> ProviderAccount? {
         guard (try? load(from: url)) != nil else { return nil }
         return ProviderAccount(
             label: nil,   // the token carries no address
@@ -32,7 +73,7 @@ struct KimiCredentials {
         )
     }
 
-    static func load(from url: URL = authURL) throws -> KimiCredentials {
+    static func load(from url: URL) throws -> KimiCredentials {
         guard let data = try? Data(contentsOf: url),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let token = root["access_token"] as? String, !token.isEmpty
