@@ -5,6 +5,9 @@ enum ProviderGlyph: String, Codable, Equatable {
     case claude
     case devin
     case openai
+    /// Codex's own mark. Never stored in a reading, which stays `.openai`: it is
+    /// swapped in as the logo is drawn, so archives and the phone never meet it.
+    case codex
     case third
     case cursor
     /// The raw value stays `gemini`: it is the key archived readings were
@@ -93,6 +96,7 @@ enum ProviderGlyph: String, Codable, Equatable {
         case .claude: return 0.97
         case .cursor: return 0.97
         case .openai: return 0.94
+        case .codex: return 0.97
         case .antigravity: return 1.0
         case .geminiSpark: return 1.0
         case .glm:    return 0.95
@@ -156,6 +160,7 @@ enum ProviderGlyph: String, Codable, Equatable {
         switch self {
         case .claude: return Color(hex: 0xD97757)
         case .openai: return Color(hex: 0x10A37F)
+        case .codex: return Color(hex: 0x7A9DFF)
         case .third: return Color(hex: 0x20808D)
         case .antigravity, .geminiSpark, .gemma: return Color(hex: 0x4285F4)
         case .qwen, .qianwenAI: return Color(hex: 0x615CED)
@@ -206,13 +211,18 @@ enum ProviderGlyph: String, Codable, Equatable {
     }
 
     /// The blue under `logoFades`.
-    static let logoFadeBase: UInt32 = 0x3186FF
+    var logoFadeBase: UInt32 { self == .codex ? 0x3941FF : 0x3186FF }
 
-    /// Google's two marks are several colours at once, laid over a blue ground.
-    /// Gemini's are its logo's own gradients. Antigravity's logo is a dozen
+    /// Marks that are several colours at once, laid over a blue ground. Codex's
+    /// is its logo's own gradient, top to bottom. Gemini's are its logo's own gradients. Antigravity's logo is a dozen
     /// blurred blobs, reduced here to the three that show at this size.
     var logoFades: [LogoFade] {
         switch self {
+        case .codex:
+            return [
+                LogoFade(hex: 0x7A9DFF, start: CGPoint(x: 0.5, y: 0.5), end: CGPoint(x: 0.5, y: 1)),
+                LogoFade(hex: 0xB1A7FF, start: CGPoint(x: 0.5, y: 0), end: CGPoint(x: 0.5, y: 0.5)),
+            ]
         case .geminiSpark:
             return [
                 LogoFade(hex: 0x08B962, start: CGPoint(x: 0.29, y: 0.65), end: CGPoint(x: 0.46, y: 0.50)),
@@ -228,6 +238,14 @@ enum ProviderGlyph: String, Codable, Equatable {
         default:
             return []
         }
+    }
+
+    /// The mark to draw for a provider: Codex's own where that was chosen. By
+    /// id, because a custom endpoint wears `.openai` too and is not Codex.
+    func drawn(for providerID: String?, codexLogo: CodexLogo) -> ProviderGlyph {
+        guard self == .openai, codexLogo == .codex, let providerID,
+              CodexProfile.isCodex(providerID: providerID) else { return self }
+        return .codex
     }
 
     static func legible(_ color: NSColor, onDark: Bool) -> NSColor {
@@ -262,7 +280,7 @@ enum ProviderGlyph: String, Codable, Equatable {
         // Fallbacks only: glyph-glm, glyph-opencode, glyph-commandcode and
         // glyph-kimi in the asset catalogue are drawn instead.
         case .glm:    return GlyphOutline.glm
-        case .devin, .qwen, .gemma, .meta, .deepseek, .mistral, .lmstudio,
+        case .codex, .devin, .qwen, .gemma, .meta, .deepseek, .mistral, .lmstudio,
              .omlx, .qianwenAI, .qwenAI, .qoder, .amp, .apify, .llamaCpp, .grokbot,
              .higgsfield, .krea, .droid, .venice,
              .tasks, .focus, .focusPaused: return []
@@ -308,19 +326,32 @@ struct GlyphShape: Shape {
 }
 
 struct ProviderGlyphView: View {
-    let glyph: ProviderGlyph
-    var customIconFilename: String? = nil
-    var size: CGFloat = Design.px(46)
+    private let storedGlyph: ProviderGlyph
+    private let providerID: String?
+    private let customIconFilename: String?
+    private let size: CGFloat
     /// Keeps the caller's ink even with coloured logos on, for a row whose
     /// greyed-out mark is what says the provider is switched off.
-    var isMuted = false
+    private let isMuted: Bool
 
     @AppStorage(Preferences.colouredLogosKey) private var colouredLogos = false
+    @AppStorage(Preferences.codexLogoKey) private var codexLogo = CodexLogo.openai
+
+    init(glyph: ProviderGlyph, providerID: String? = nil, customIconFilename: String? = nil,
+         size: CGFloat = Design.px(46), isMuted: Bool = false) {
+        storedGlyph = glyph
+        self.providerID = providerID
+        self.customIconFilename = customIconFilename
+        self.size = size
+        self.isMuted = isMuted
+    }
+
+    private var glyph: ProviderGlyph { storedGlyph.drawn(for: providerID, codexLogo: codexLogo) }
 
     var body: some View {
         if colouredLogos, !isMuted, customIconFilename == nil, !glyph.logoFades.isEmpty {
             ZStack {
-                Color(hex: ProviderGlyph.logoFadeBase)
+                Color(hex: glyph.logoFadeBase)
                 ForEach(glyph.logoFades, id: \.hex) { fade in
                     LinearGradient(colors: [Color(hex: fade.hex), Color(hex: fade.hex).opacity(0)],
                                    startPoint: UnitPoint(x: fade.start.x, y: fade.start.y),

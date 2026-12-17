@@ -155,6 +155,13 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             redrawArtwork()
         }
     }
+    /// Which mark Codex wears. Drawing only, like the colour above.
+    var codexLogo = CodexLogo.openai {
+        didSet {
+            guard codexLogo != oldValue else { return }
+            redrawArtwork()
+        }
+    }
     /// Watch and Critical from Appearance, for the markers' and bars' colour.
     /// Held here rather than read off `model` at draw time: the face only
     /// redraws when its summary changes, and these are part of it, so a new
@@ -496,7 +503,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             activityBadgeProviderIDs: activityStyle.showsStillBadge(reducesMotion: reducesMotion)
                 ? working : [],
             waitingBadgeProviderIDs: waiting,
-            colouredLogos: colouredLogos
+            colouredLogos: colouredLogos,
+            codexLogo: codexLogo
         )
         button.image = artwork.image()
         // The item is its artwork and nothing besides. Left to size itself an

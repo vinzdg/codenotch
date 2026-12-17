@@ -61,6 +61,53 @@ final class ColouredLogoTests: XCTestCase {
         }
     }
 
+    func testOnlyCodexAccountsWearTheCodexLogo() {
+        for id in ["codex", "codex-work", "codex-remote-abc"] {
+            XCTAssertEqual(ProviderGlyph.openai.drawn(for: id, codexLogo: .codex), .codex, id)
+            XCTAssertEqual(ProviderGlyph.openai.drawn(for: id, codexLogo: .openai), .openai, id)
+        }
+        // A custom endpoint borrows OpenAI's mark and keeps it.
+        XCTAssertEqual(ProviderGlyph.openai.drawn(for: "custom-endpoint", codexLogo: .codex), .openai)
+        XCTAssertEqual(ProviderGlyph.openai.drawn(for: nil, codexLogo: .codex), .openai)
+        XCTAssertEqual(ProviderGlyph.claude.drawn(for: "codex", codexLogo: .codex), .claude)
+    }
+
+    /// A bundled asset with a gradient: the colours stay inside the mark, so
+    /// the corner of its box is still empty.
+    func testTheCodexLogoIsDrawnInItsGradient() throws {
+        XCTAssertNotNil(NSImage(named: ProviderGlyph.codex.assetName))
+        let codex = artwork(.openai, coloured: true, id: "codex", codexLogo: .codex)
+        XCTAssertTrue(try draws(codex, in: .darkAqua) { $0[0] > 0.6 && $0[2] > 0.95 }, "lilac top")
+        XCTAssertTrue(try draws(codex, in: .darkAqua) { $0[0] < 0.35 && $0[2] > 0.95 }, "blue bottom")
+        let green = try components(XCTUnwrap(ProviderGlyph.openai.logoColor), in: .darkAqua)
+        XCTAssertFalse(try draws(green, codex, in: .darkAqua))
+    }
+
+    /// The asset compiler misreads an arc whose flags run into the next number,
+    /// as Lobe Icons writes them, and drew this mark squashed into the top of
+    /// its box. Whole, it is as tall and as wide as the box.
+    func testTheCodexLogoFillsItsBox() throws {
+        let image = try XCTUnwrap(NSImage(named: ProviderGlyph.codex.assetName))
+        let side = 96
+        let rep = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        image.draw(in: NSRect(x: 0, y: 0, width: side, height: side))
+        NSGraphicsContext.restoreGraphicsState()
+        var xs: [Int] = [], ys: [Int] = []
+        for y in 0..<side {
+            for x in 0..<side where (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.5 {
+                xs.append(x)
+                ys.append(y)
+            }
+        }
+        XCTAssertGreaterThan(try XCTUnwrap(xs.max()) - XCTUnwrap(xs.min()), side * 9 / 10)
+        XCTAssertGreaterThan(try XCTUnwrap(ys.max()) - XCTUnwrap(ys.min()), side * 9 / 10)
+    }
+
     /// With no template tint, a monochrome mark has to find its own ink: one
     /// image, white on a dark bar and black on a light one.
     func testAMonochromeMarkFollowsTheBar() throws {
@@ -71,14 +118,15 @@ final class ColouredLogoTests: XCTestCase {
         XCTAssertFalse(try draws([1, 1, 1], cursor, in: .aqua))
     }
 
-    private func artwork(_ glyph: ProviderGlyph, coloured: Bool) -> StatusItemArtwork {
+    private func artwork(_ glyph: ProviderGlyph, coloured: Bool, id: String = "provider",
+                         codexLogo: CodexLogo = .openai) -> StatusItemArtwork {
         let entry = StatusItemSummary.Entry(
-            id: "provider", glyph: glyph, label: nil, percent: "72%", countdown: "2h",
+            id: id, glyph: glyph, label: nil, percent: "72%", countdown: "2h",
             isStale: false, weeklyFraction: nil, usedFraction: 0.72, detail: ""
         )
         return StatusItemArtwork(summary: StatusItemSummary(entries: [entry], nextChange: nil),
                                  font: .monospacedDigitSystemFont(ofSize: 13, weight: .regular),
-                                 height: 22, colouredLogos: coloured)
+                                 height: 22, colouredLogos: coloured, codexLogo: codexLogo)
     }
 
     private func components(_ color: NSColor, in name: NSAppearance.Name) throws -> [CGFloat] {
@@ -98,7 +146,7 @@ final class ColouredLogoTests: XCTestCase {
 
     private func draws(_ artwork: StatusItemArtwork, in name: NSAppearance.Name,
                        where matches: ([CGFloat]) -> Bool) throws -> Bool {
-        let frame = try XCTUnwrap(artwork.glyphFrame(for: "provider"))
+        let frame = try XCTUnwrap(artwork.glyphFrame(for: artwork.summary.entries[0].id))
         let scale: CGFloat = 4
         let image = artwork.image()
         let rep = try XCTUnwrap(NSBitmapImageRep(

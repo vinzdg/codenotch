@@ -245,6 +245,7 @@ struct StatusItemArtwork {
     /// so this one is not a template, and picks its ink from the appearance it
     /// is drawn in instead of being tinted by AppKit.
     let colouredLogos: Bool
+    let codexLogo: CodexLogo
 
     /// The menu bar's own type size, with figures of one width: "72%" and
     /// "18%" take the same room, so nothing jitters as the numbers move.
@@ -254,13 +255,15 @@ struct StatusItemArtwork {
          height: CGFloat = NSStatusBar.system.thickness,
          activityBadgeProviderIDs: Set<String> = [],
          waitingBadgeProviderIDs: Set<String> = [],
-         colouredLogos: Bool = false) {
+         colouredLogos: Bool = false,
+         codexLogo: CodexLogo = .openai) {
         self.summary = summary
         self.font = font
         self.height = height
         self.activityBadgeProviderIDs = activityBadgeProviderIDs
         self.waitingBadgeProviderIDs = waitingBadgeProviderIDs
         self.colouredLogos = colouredLogos
+        self.codexLogo = codexLogo
     }
 
     private enum Mark {
@@ -359,7 +362,8 @@ struct StatusItemArtwork {
             let alpha: CGFloat = entry.isStale ? 0.5 : 1
             let box = NSRect(x: x, y: middle - glyphSize / 2, width: glyphSize, height: glyphSize)
             glyphFrames[entry.id] = box
-            marks.append((.glyph(entry.glyph, box, weeklyFraction: entry.weeklyFraction), alpha))
+            let glyph = entry.glyph.drawn(for: entry.id, codexLogo: codexLogo)
+            marks.append((.glyph(glyph, box, weeklyFraction: entry.weeklyFraction), alpha))
             if waitingBadgeProviderIDs.contains(entry.id) {
                 let dot = waitingBadge(on: box)
                 waitingBadges[entry.id] = dot
@@ -434,6 +438,21 @@ struct StatusItemArtwork {
         (string as NSString).size(withAttributes: [.font: font]).width
     }
 
+    /// A multi-colour mark's colours across its whole box; the caller has
+    /// already limited the drawing to the mark's shape.
+    private func drawFades(of glyph: ProviderGlyph, in rect: NSRect) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        context.setFillColor(NSColor(hex: glyph.logoFadeBase).cgColor)
+        context.fill(rect)
+        for fade in glyph.logoFades {
+            let color = NSColor(hex: fade.hex)
+            NSGradient(starting: color, ending: color.withAlphaComponent(0))?.draw(
+                from: NSPoint(x: rect.minX + fade.start.x * rect.width, y: rect.maxY - fade.start.y * rect.height),
+                to: NSPoint(x: rect.minX + fade.end.x * rect.width, y: rect.maxY - fade.end.y * rect.height),
+                options: [.drawsBeforeStartingLocation])
+        }
+    }
+
     private func draw(_ mark: Mark, alpha: CGFloat) {
         // Black at some opacity: a template image is read only for its alpha,
         // and AppKit supplies the colour. In colour nothing does, so the ink
@@ -497,8 +516,14 @@ struct StatusItemArtwork {
                 context.setAlpha(alpha)
                 context.beginTransparencyLayer(in: frame, auxiliaryInfo: nil)
                 asset.draw(in: frame, from: .zero, operation: .sourceOver, fraction: 1)
-                (glyph.logoColor ?? .textColor).setFill()
-                frame.fill(using: .sourceIn)
+                if glyph.logoFades.isEmpty {
+                    (glyph.logoColor ?? .textColor).setFill()
+                    frame.fill(using: .sourceIn)
+                } else {
+                    // Atop, not over: only the mark's own pixels take the colours.
+                    context.setBlendMode(.sourceAtop)
+                    drawFades(of: glyph, in: frame)
+                }
                 context.endTransparencyLayer()
                 context.restoreGState()
                 return
@@ -520,14 +545,7 @@ struct StatusItemArtwork {
                 context.setAlpha(alpha)
                 path.addClip()
                 context.beginTransparencyLayer(in: rect, auxiliaryInfo: nil)
-                NSColor(hex: ProviderGlyph.logoFadeBase).setFill()
-                rect.fill()
-                for fade in glyph.logoFades {
-                    let color = NSColor(hex: fade.hex)
-                    NSGradient(starting: color, ending: color.withAlphaComponent(0))?
-                        .draw(from: point(fade.start), to: point(fade.end),
-                              options: [.drawsBeforeStartingLocation])
-                }
+                drawFades(of: glyph, in: rect)
                 context.endTransparencyLayer()
                 context.restoreGState()
                 return

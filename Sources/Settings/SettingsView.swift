@@ -1212,6 +1212,11 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
+                Picker(L10n.t("Codex logo"), selection: $preferences.codexLogo) {
+                    ForEach(CodexLogo.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+
                 Toggle(L10n.t("Shut rings when a window is spent"),
                        isOn: $preferences.shutRingsWhenSpent)
                 Text(L10n.t("When the 5-hour or the weekly window is spent, both rings say shut even where the other window still has room — dark grey where the notch reads what is left, red where it reads what is spent."))
@@ -1646,7 +1651,7 @@ struct SettingsView: View {
                     // The mark and name as the Accounts rows draw them, so a
                     // provider is recognisably the same one in both places.
                     HStack(spacing: 10) {
-                        ProviderGlyphView(glyph: choice.glyph, size: 16)
+                        ProviderGlyphView(glyph: choice.glyph, providerID: choice.id, size: 16)
                             .accessibilityHidden(true)
                         Text(choice.name)
                     }
@@ -2348,7 +2353,8 @@ private struct AccountRow: View {
                 HStack(spacing: 10) {
                     if isOrderable { handle }
 
-                    ProviderGlyphView(glyph: provider.glyph, customIconFilename: provider.customIconFilename, size: 16,
+                    ProviderGlyphView(glyph: provider.glyph, providerID: provider.id,
+                                      customIconFilename: provider.customIconFilename, size: 16,
                                       isMuted: !isConnected)
                         .foregroundStyle(isConnected ? .primary : .tertiary)
 
@@ -2375,7 +2381,8 @@ private struct AccountRow: View {
                     // a lot of translucent furniture to move a ring one place
                     // up.
                     HStack(spacing: 6) {
-                        ProviderGlyphView(glyph: provider.glyph, customIconFilename: provider.customIconFilename, size: 12)
+                        ProviderGlyphView(glyph: provider.glyph, providerID: provider.id,
+                                          customIconFilename: provider.customIconFilename, size: 12)
                         Text(displayName)
                     }
                     .padding(.horizontal, 8)

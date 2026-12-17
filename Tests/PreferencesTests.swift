@@ -339,6 +339,15 @@ final class PreferencesMigrationTests: XCTestCase {
         XCTAssertEqual(Preferences(defaults: UserDefaults(suiteName: name)!).ringOrder, .remaining)
     }
 
+    func testCodexKeepsOpenAIsLogoUntilItsOwnIsChosenAndThatSurvivesARelaunch() {
+        let (fresh, name) = makeDefaults()
+        XCTAssertEqual(Preferences(defaults: fresh).codexLogo, .openai)
+
+        Preferences(defaults: fresh).codexLogo = .codex
+
+        XCTAssertEqual(Preferences(defaults: UserDefaults(suiteName: name)!).codexLogo, .codex)
+    }
+
     func testColouredLogosAreOffUntilAskedForAndThenSurviveARelaunch() {
         let (fresh, name) = makeDefaults()
         XCTAssertFalse(Preferences(defaults: fresh).colouredLogos)
