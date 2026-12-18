@@ -148,7 +148,7 @@ pub fn start(app: tauri::AppHandle) {
             // announce a renewal that happened while it was off.
             let shown = crate::tray::shown(&app);
             for &id in crate::TRAY_PROVIDER_IDS.iter() {
-                let snap = crate::snapshot_of(&app, id);
+                let Some(snap) = crate::snapshot_of(&app, id) else { continue };
                 let watcher = watchers.entry(id).or_default();
                 let events = watcher.observe(id, &snap, now);
                 if !shown.contains(&id) {

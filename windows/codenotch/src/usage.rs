@@ -690,7 +690,7 @@ enum FetchErr {
     Other(String),
 }
 
-fn parse_retry_after(header: &str) -> Option<u64> {
+pub(crate) fn parse_retry_after(header: &str) -> Option<u64> {
     let header = header.trim();
     header.parse::<u64>().ok().or_else(|| {
         chrono::DateTime::parse_from_rfc2822(header).ok().map(|date| {

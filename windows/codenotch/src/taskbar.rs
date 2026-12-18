@@ -145,6 +145,19 @@ const NOTCH_ORDER: [&str; 12] = ["codex", "glm", "deepseek", "opencode", "comman
 #[derive(Serialize)]
 pub struct Item { pub(crate) id: String, pub(crate) name: String, pub(crate) provider: String, pub(crate) headline_id: Option<String>, pub(crate) work_state: String, pub(crate) snapshot: UsageSnapshot }
 
+/// All profiles share the Codex slot and glyph. Only the default owns Codex activity.
+fn add_codex_items(items: &mut Vec<Item>, accounts: Vec<crate::codex::Account>, default_work: &str) {
+    for account in accounts {
+        if !account.enabled || account.snapshot.status == "absent" { continue; }
+        let headline_id = crate::ring_window("codex", &account.snapshot.windows, "automatic", "gemini").map(|w| w.id.clone());
+        let work_state = if account.id == "codex" { default_work } else { "idle" };
+        items.push(Item {
+            id: account.id, name: account.name, provider: "codex".into(),
+            headline_id, work_state: work_state.into(), snapshot: account.snapshot,
+        });
+    }
+}
+
 #[tauri::command]
 pub fn get_taskbar_items(app: AppHandle) -> Vec<Item> {
     let st = app.state::<AppState>();
@@ -169,7 +182,12 @@ pub fn get_taskbar_items(app: AppHandle) -> Vec<Item> {
     }
     for id in NOTCH_ORDER {
         if !cfg.notch_slots.is_empty() && !cfg.notch_slots.iter().any(|s| s.provider == id) { continue; }
-        let snapshot = crate::snapshot_of(&app, id);
+        if id == "codex" {
+            let work = crate::taskbar_activity::work_state(&app, id, None);
+            add_codex_items(&mut items, crate::codex::accounts(&app), &work);
+            continue;
+        }
+        let Some(snapshot) = crate::snapshot_of(&app, id) else { continue; };
         if snapshot.status == "absent" { continue; }
         let headline_id = crate::ring_window(id, &snapshot.windows, &cfg.antigravity_limit, &cfg.antigravity_model).map(|w| w.id.clone());
         if (id == "mistral" || id == "workbuddy") && headline_id.is_none() { continue; }
@@ -1074,6 +1092,45 @@ mod native {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_profiles_keep_their_own_native_rings_even_without_the_default() {
+        use crate::{codex::Account, config::Config, taskbar_model, usage::LimitWindow};
+        let account = |id: &str, enabled: bool, status: &str, primary: f64, secondary: f64| Account {
+            id: id.into(), name: id.into(), enabled,
+            snapshot: UsageSnapshot {
+                status: status.into(), windows: vec![
+                    LimitWindow { id: "secondary".into(), used: secondary, ..Default::default() },
+                    LimitWindow { id: "primary".into(), used: primary, ..Default::default() },
+                ], ..Default::default()
+            },
+        };
+        let mut items = Vec::new();
+        add_codex_items(&mut items, vec![
+            account("codex", true, "ok", 0.21, 0.08),
+            account("codex@work", true, "ok", 0.64, 0.75),
+            account("codex@off", false, "ok", 0.11, 0.13),
+        ], "busy");
+        let cfg = Config { weekly_ring: "outside".into(), ..Default::default() };
+        let frame = taskbar_model::from_items(&items, true, &cfg);
+        assert_eq!(frame.items.len(), 2);
+        assert!(frame.items.iter().all(|i| i.provider == "codex"));
+        let first = &frame.items[0];
+        let second = &frame.items[1];
+        assert_eq!((first.id.as_str(), first.headline, first.weekly, first.work_state.as_str()),
+            ("codex", Some(0.21), Some(0.08), "busy"));
+        assert_eq!((second.id.as_str(), second.headline, second.weekly, second.work_state.as_str()),
+            ("codex@work", Some(0.64), Some(0.75), "idle"));
+
+        items.clear();
+        add_codex_items(&mut items, vec![
+            account("codex", true, "absent", 0.0, 0.0),
+            account("codex@work", true, "ok", 0.64, 0.75),
+        ], "waiting");
+        assert_eq!(items.len(), 1);
+        assert_eq!(&taskbar_model::from_items(&items, true, &cfg).items[0], second);
+    }
+
     const BAR: Rect = Rect { left:0, top:1040, right:1920, bottom:1080 };
     fn r(left:i32, right:i32) -> Rect { Rect { left, right, ..BAR } }
     #[test]
