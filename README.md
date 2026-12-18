@@ -319,6 +319,11 @@ At rest it is a small pill on the screen edge that unfolds when the pointer
 reaches it — configurable in Settings to always show, or to hide entirely.
 Settings live in an orb below the notch: an arc at rest, a gear on hover.
 
+While a full-screen app is in front, the notch folds to that pill by itself.
+**Auto-hide → Hide on full-screen** takes it off the screen instead, with no
+pill on the edge and no peek over the film, and brings it back when you leave
+full screen. The sound when a session ends still plays.
+
 Clicking the notch while it is open keeps it open, so it stays put while you
 read it; clicking it again lets it fold away as usual. That click has to land
 on the body itself, since a ring takes its own click to refetch that provider

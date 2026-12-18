@@ -171,6 +171,11 @@ final class NotchWindowController {
     /// When the notch folds away automatically.
     var autoHideMode: AutoHideMode = .onFullscreen
 
+    /// Whether the panel is off screen because `.hideOnFullscreen` found a
+    /// full-screen app in front. Kept apart from `visibility`, which is the
+    /// user's standing choice and is what the notch returns to.
+    private(set) var isHiddenForFullScreen = false
+
     /// Whether a frontmost full-screen app may fold the notch at all.
     /// Backward-compatible proxy for `autoHideMode`.
     var foldsForFullScreen: Bool {
@@ -183,7 +188,7 @@ final class NotchWindowController {
         switch autoHideMode {
         case .never:
             return false
-        case .onFullscreen:
+        case .onFullscreen, .hideOnFullscreen:
             return isFullScreenActive()
         case .onOverlap:
             return isFullScreenActive() || isWindowOverlapActive()
@@ -218,6 +223,11 @@ final class NotchWindowController {
     /// When a full-screen app or overlapping window is active on the current space, auto-folds the notch.
     /// When returning to a non-overlapping desktop space with `isAlwaysOn`, restores the unfolded state.
     func handleActiveSpaceOrAppChange() {
+        if hidesForFullScreen {
+            hideForFullScreen()
+            return
+        }
+        if isHiddenForFullScreen { returnFromFullScreen() }
         if shouldFoldForActiveAppOrWindow && !model.isPinned {
             if let panel {
                 let local = localCursor(in: panel.frame)
@@ -235,6 +245,50 @@ final class NotchWindowController {
             }
             updateInteractiveRects()
         }
+    }
+
+    /// Whether `.hideOnFullscreen` wants the panel off screen right now. A pin
+    /// made by hand outranks it, as it outranks the fold.
+    private var hidesForFullScreen: Bool {
+        autoHideMode == .hideOnFullscreen && !model.isPinned && isFullScreenActive()
+    }
+
+    /// Takes the panel off screen, as Hidden does: ordered out rather than
+    /// folded, because the folded grip is still drawn on the edge over the
+    /// film. A peek in flight goes with it instead of holding it up the way
+    /// it holds up a fold, and is not replayed afterwards.
+    private func hideForFullScreen() {
+        peekWork?.cancel()
+        peekWork = nil
+        peekUntil = nil
+        pendingFocus = nil
+        foldWork?.cancel()
+        foldWork = nil
+        resetBand()
+        // Checked first: the poll lands here every two seconds of the film,
+        // and each write republishes the model to SwiftUI.
+        if model.isExpanded { model.isExpanded = false }
+        if model.hoveredIndex != nil { model.hoveredIndex = nil }
+        setPointing(false)
+        // Every pass, not only the first: the flag can be set before the
+        // panel exists, and the panel is then built and ordered in by `show()`.
+        panel?.orderOut(nil)
+        guard !isHiddenForFullScreen else { return }
+        isHiddenForFullScreen = true
+        updateInteractiveRects()
+        Log.usage.debug("notch hidden for full screen")
+    }
+
+    /// Back on leaving full screen, unless Hidden was chosen meanwhile. The
+    /// caller then restores an always-on notch as it does after a fold.
+    private func returnFromFullScreen() {
+        isHiddenForFullScreen = false
+        guard visibility != .hidden else { return }
+        if !Runtime.isUnderTest { panel?.orderFrontRegardless() }
+        // An update offered meanwhile is still waiting to be answered.
+        if model.updatePrompt != nil { setExpanded(true) }
+        updateInteractiveRects()
+        Log.usage.debug("notch back from full screen")
     }
 
     /// Immediately folds the notch and clears pending hover timers when a full-screen app takes focus.
@@ -277,6 +331,8 @@ final class NotchWindowController {
         startWatchingCursor()
         startWatchingFullScreen()
         startClock()
+        // A display plugged in during a film: nothing else asks until the poll.
+        if hidesForFullScreen { hideForFullScreen() }
 
         NotificationCenter.default.publisher(
             for: NSApplication.didChangeScreenParametersNotification
@@ -548,7 +604,7 @@ final class NotchWindowController {
             container.addSubview(hosting)
             panel.contentView = container
             panel.ignoresMouseEvents = true
-            if !Runtime.isUnderTest { panel.orderFrontRegardless() }
+            if !Runtime.isUnderTest, !isHiddenForFullScreen { panel.orderFrontRegardless() }
             self.hostingView = hosting
         }
         // Use the actual panel origin: near a corner its transparent padding
@@ -1341,7 +1397,7 @@ final class NotchWindowController {
         withAnimation(.spring(response: 0.4, dampingFraction: 0.82)) {
             model.updatePrompt = updatePrompt
         }
-        if arriving, visibility != .hidden, panel != nil {
+        if arriving, visibility != .hidden, !isHiddenForFullScreen, !hidesForFullScreen, panel != nil {
             model.hoveredIndex = nil
             setExpanded(true)
         }
@@ -1506,7 +1562,8 @@ final class NotchWindowController {
     /// Panel-local input also lets tests exercise the real callback without
     /// moving the system pointer or posting mouse events.
     func cursorMoved(at local: CGPoint) {
-        guard let panel, !isOptionDragging else { return }
+        // Off screen for full screen: where the notch would be is the film.
+        guard let panel, !isOptionDragging, !isHiddenForFullScreen else { return }
         // Typing in the tasks card: the pointer's wanderings do not fold it.
         // Reaching for another ring is not a wandering, though: that ends the
         // typing and the other card comes up as it always does.
@@ -2000,7 +2057,7 @@ final class NotchWindowController {
         peekUntil = nil
         switch visibility {
         case .alwaysShow:
-            if !Runtime.isUnderTest { panel?.orderFrontRegardless() }
+            if !Runtime.isUnderTest, !isHiddenForFullScreen { panel?.orderFrontRegardless() }
             // Any pin made by hand is subsumed by the setting, exactly as it is
             // for the other two. Leaving it set would hold `handleActiveSpaceOrAppChange`
             // off for the rest of the session, so a pin made in hover mode would
@@ -2011,7 +2068,7 @@ final class NotchWindowController {
             foldWork = nil
             withAnimation(NotchMotion.unfold) { model.isExpanded = true }
         case .onHover:
-            if !Runtime.isUnderTest { panel?.orderFrontRegardless() }
+            if !Runtime.isUnderTest, !isHiddenForFullScreen { panel?.orderFrontRegardless() }
             model.isPinned = false
             model.isAlwaysOn = false
             // Fold now rather than waiting for the pointer to leave: it may
@@ -2072,6 +2129,14 @@ final class NotchWindowController {
             Log.usage.debug("peek skipped: notch hidden")
             return
         }
+        // The same goes for a notch set to hide under full screen: a session
+        // finishing is no reason to open the card over a film.
+        if hidesForFullScreen {
+            hideForFullScreen()
+            Log.usage.debug("peek skipped: hidden for full screen")
+            return
+        }
+        if isHiddenForFullScreen { returnFromFullScreen() }
         Log.usage.debug("peek for \(duration, privacy: .public)s, pid \(pid ?? -1, privacy: .public)")
 
         if let pid {
@@ -2117,6 +2182,11 @@ final class NotchWindowController {
     func showResetAlert(_ event: UsageResetEvent, duration: TimeInterval = 5.0) -> Bool {
         guard visibility != .hidden, let panel else {
             Log.usage.debug("reset alert skipped: notch hidden")
+            return false
+        }
+        if hidesForFullScreen {
+            hideForFullScreen()
+            Log.usage.debug("reset alert skipped: hidden for full screen")
             return false
         }
         model.activeResetAlert = event

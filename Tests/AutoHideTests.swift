@@ -203,6 +203,19 @@ final class AutoHideTests: XCTestCase {
         XCTAssertEqual(prefs.autoHideMode, .onFullscreen)
     }
 
+    func testPreferencesKeepHideOnFullScreenAcrossLaunches() {
+        let suite = "testPreferencesKeepHideOnFullScreen"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let prefs = Preferences(defaults: defaults)
+        prefs.autoHideMode = .hideOnFullscreen
+        XCTAssertTrue(prefs.foldsForFullScreen, "Hiding is still getting out of the way of full screen")
+
+        XCTAssertEqual(Preferences(defaults: defaults).autoHideMode, .hideOnFullscreen)
+    }
+
     // MARK: - Keep open while a session is active
 
     private func hoverController() -> NotchWindowController {

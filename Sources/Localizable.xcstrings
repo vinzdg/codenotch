@@ -78540,6 +78540,29 @@
         }
       }
     },
+    "Hide on full-screen": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全屏时隐藏"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "전체 화면일 때 숨기기"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ocultar en pantalla completa"
+          }
+        }
+      }
+    },
     "On overlap": {
       "extractionState": "manual",
       "localizations": {
@@ -78587,6 +78610,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "전체 화면 앱이 맨 앞에 있으면 노치를 접고 그 앱을 벗어나면 다시 표시해요."
+          }
+        }
+      }
+    },
+    "The notch leaves the screen while a full-screen app is frontmost, peeks included, and returns when you leave it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全屏应用在最前面时刘海完全隐藏，自动弹出也不例外，离开后恢复。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "전체 화면 앱이 맨 앞에 있으면 저절로 열리는 것까지 포함해 노치를 화면에서 숨기고, 그 앱을 벗어나면 다시 표시해요."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El notch sale de la pantalla mientras una app a pantalla completa está al frente, avisos incluidos, y vuelve cuando sales de ella."
           }
         }
       }

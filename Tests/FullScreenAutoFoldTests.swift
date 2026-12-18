@@ -306,4 +306,180 @@ final class FullScreenAutoFoldTests: XCTestCase {
         controller.handleActiveSpaceOrAppChange()
         XCTAssertTrue(controller.model.isExpanded, "Always-on notch should unfold again when leaving full screen")
     }
+
+    // MARK: - Hide on full-screen
+
+    /// Folding leaves the grip on the screen edge, over the film. Hiding takes
+    /// the whole panel away, and leaving full screen brings it back unasked.
+    func testHideModeTakesTheNotchOffScreenAndBringsItBack() {
+        let controller = NotchWindowController()
+        controller.show()
+        defer { controller.stop() }
+        controller.apply(.alwaysShow)
+        controller.autoHideMode = .hideOnFullscreen
+
+        controller.isFullScreenActive = { true }
+        controller.handleActiveSpaceOrAppChange()
+        XCTAssertTrue(controller.isHiddenForFullScreen, "A full-screen app in front must take the notch off screen")
+        XCTAssertFalse(controller.model.isExpanded)
+
+        controller.isFullScreenActive = { false }
+        controller.handleActiveSpaceOrAppChange()
+        XCTAssertFalse(controller.isHiddenForFullScreen, "Leaving full screen must bring the notch back by itself")
+        XCTAssertTrue(controller.model.isExpanded, "An always-on notch comes back open")
+    }
+
+    /// The peek is what opened the card over a movie: a session finishing
+    /// out-votes the fold. Under Hide it is dropped, as it is for Hidden.
+    func testHideModeDropsAPeekWhileFullScreen() {
+        let controller = hoverController()
+        defer { controller.stop() }
+        controller.autoHideMode = .hideOnFullscreen
+        // No space or app change has arrived yet: the peek asks for itself.
+        controller.isFullScreenActive = { true }
+
+        controller.peek(for: 5, focusing: nil)
+
+        XCTAssertFalse(controller.model.isExpanded, "A session finishing must not open the card over a full-screen app")
+        XCTAssertTrue(controller.isHiddenForFullScreen)
+    }
+
+    func testHideModeEndsAPeekAlreadyOpenWhenFullScreenBegins() {
+        let controller = hoverController()
+        defer { controller.stop() }
+        controller.autoHideMode = .hideOnFullscreen
+        controller.isFullScreenActive = { false }
+        controller.peek(for: 5, focusing: nil)
+        XCTAssertTrue(controller.model.isExpanded)
+
+        controller.isFullScreenActive = { true }
+        controller.handleActiveSpaceOrAppChange()
+        XCTAssertTrue(controller.isHiddenForFullScreen, "A peek in flight must not hold the notch on screen over a full-screen app")
+        XCTAssertFalse(controller.model.isExpanded)
+
+        controller.isFullScreenActive = { false }
+        controller.handleActiveSpaceOrAppChange()
+        XCTAssertFalse(controller.isHiddenForFullScreen)
+        XCTAssertFalse(controller.model.isExpanded, "The dropped peek is not replayed on the way back")
+    }
+
+    func testHideModeKeepsThePointerFromOpeningTheHiddenNotch() throws {
+        let controller = hoverController()
+        defer { controller.stop() }
+        controller.autoHideMode = .hideOnFullscreen
+        controller.isFullScreenActive = { true }
+        controller.handleActiveSpaceOrAppChange()
+        let frame = try XCTUnwrap(controller.panelFrameForTesting)
+        let resting = CursorGeometry(model: controller.model,
+                                     placement: NotchPlacement(edge: controller.model.edge, panelSize: frame.size)).restingRect
+
+        controller.cursorMoved(at: CGPoint(x: resting.midX, y: resting.midY))
+
+        XCTAssertFalse(controller.model.isExpanded, "Where the hidden notch would be is not a place to open it")
+    }
+
+    /// Like Hidden, it says the card was not shown, so the caller can reach
+    /// for the system notification rather than lose the alert.
+    func testHideModeRefusesTheResetAlertCard() {
+        let controller = hoverController()
+        defer { controller.stop() }
+        controller.autoHideMode = .hideOnFullscreen
+        controller.isFullScreenActive = { true }
+        let event = UsageResetEvent(providerID: "claude", providerName: "Claude", windowLabel: "5-hour limit",
+                                    glyph: .claude, previousFraction: 0.95, currentFraction: 0,
+                                    resetsAt: Date().addingTimeInterval(5 * 3600))
+
+        XCTAssertFalse(controller.showResetAlert(event, duration: 0.1))
+        XCTAssertNil(controller.model.activeResetAlert)
+        XCTAssertFalse(controller.model.isExpanded)
+    }
+
+    /// Hidden is the standing choice: leaving full screen must not undo it,
+    /// not even for an update that is waiting to be answered.
+    func testLeavingFullScreenDoesNotBringBackANotchSetToHidden() {
+        let controller = NotchWindowController()
+        controller.show()
+        defer { controller.stop() }
+        controller.autoHideMode = .hideOnFullscreen
+        controller.isFullScreenActive = { true }
+        controller.handleActiveSpaceOrAppChange()
+        controller.apply(.hidden)
+        controller.apply(updatePrompt: UpdatePrompt(version: "9.9", notes: "", phase: .available))
+
+        controller.isFullScreenActive = { false }
+        controller.handleActiveSpaceOrAppChange()
+        XCTAssertFalse(controller.isHiddenForFullScreen)
+        XCTAssertFalse(controller.model.isExpanded, "Hidden stays hidden after full screen ends")
+    }
+
+    /// An update offered during the film waits for it to end, then opens the
+    /// notch as it would have, since it stays until it is answered.
+    func testHideModeHoldsAnUpdatePromptUntilFullScreenEnds() {
+        let controller = hoverController()
+        defer { controller.stop() }
+        controller.autoHideMode = .hideOnFullscreen
+        // Arrives before any poll has seen the full-screen app.
+        controller.isFullScreenActive = { true }
+
+        controller.apply(updatePrompt: UpdatePrompt(version: "9.9", notes: "", phase: .available))
+        XCTAssertFalse(controller.model.isExpanded, "An update must not open the card over a full-screen app")
+
+        controller.handleActiveSpaceOrAppChange()
+        controller.isFullScreenActive = { false }
+        controller.handleActiveSpaceOrAppChange()
+        XCTAssertTrue(controller.model.isExpanded, "The waiting update opens the notch once full screen ends")
+    }
+
+    /// A display plugged in during a film builds its notch then and there.
+    func testANotchShownDuringFullScreenStartsHidden() {
+        let controller = NotchWindowController()
+        controller.autoHideMode = .hideOnFullscreen
+        controller.isFullScreenActive = { true }
+        controller.show()
+        defer { controller.stop() }
+
+        XCTAssertTrue(controller.isHiddenForFullScreen, "It must not wait for the poll to leave the screen")
+        XCTAssertFalse(controller.model.isExpanded)
+    }
+
+    func testAPinMadeByHandOutranksHideMode() {
+        let controller = NotchWindowController()
+        controller.show()
+        defer { controller.stop() }
+        controller.autoHideMode = .hideOnFullscreen
+        controller.model.isPinned = true
+        controller.model.isExpanded = true
+        controller.isFullScreenActive = { true }
+
+        controller.handleActiveSpaceOrAppChange()
+
+        XCTAssertFalse(controller.isHiddenForFullScreen, "A pin outranks hiding, as it outranks the fold")
+        XCTAssertTrue(controller.model.isExpanded)
+    }
+
+    func testSwitchingFromHideToFoldBringsTheGripBack() {
+        let controller = NotchWindowController()
+        controller.show()
+        defer { controller.stop() }
+        controller.apply(.alwaysShow)
+        controller.autoHideMode = .hideOnFullscreen
+        controller.isFullScreenActive = { true }
+        controller.handleActiveSpaceOrAppChange()
+        XCTAssertTrue(controller.isHiddenForFullScreen)
+
+        controller.apply(autoHideMode: .onFullscreen)
+        XCTAssertFalse(controller.isHiddenForFullScreen, "Fold puts the notch back on the edge, folded")
+        XCTAssertFalse(controller.model.isExpanded)
+
+        controller.apply(autoHideMode: .never)
+        XCTAssertTrue(controller.model.isExpanded, "Off brings an always-on notch straight back open")
+    }
+
+    private func hoverController() -> NotchWindowController {
+        let controller = NotchWindowController()
+        controller.show()
+        controller.isWindowOverlapActive = { false }
+        controller.apply(.onHover)
+        return controller
+    }
 }
