@@ -681,6 +681,21 @@ final class AntigravityCountSnapshotTests: XCTestCase {
 /// actually returns the weekly figure, because it is the route Antigravity
 /// itself uses.
 final class AntigravityBridgeTests: XCTestCase {
+    /// Antigravity 2.42+ puts no `--csrf_token` on the language server's
+    /// command line; the port and token are only in its daemon file. A file
+    /// left by a server that has since exited must not be tried.
+    func testDiscoversLiveServerFromDaemonFile() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let live = #"{"pid":\#(getpid()),"httpsPort":0,"httpPort":63883,"lsVersion":"2.42.0","csrfToken":"abc","subclientType":"hub"}"#
+        try Data(live.utf8).write(to: dir.appendingPathComponent("hub_63883.json"))
+        let dead = #"{"pid":999999,"httpsPort":0,"httpPort":1111,"csrfToken":"zzz"}"#
+        try Data(dead.utf8).write(to: dir.appendingPathComponent("hub_1111.json"))
+        XCTAssertEqual(AntigravityBridge.discoverFromDaemonFiles(directory: dir),
+                       [AntigravityBridge.Endpoint(ports: [63883], csrfToken: "abc", plainHTTP: true)])
+    }
+
     /// Verbatim from the running language server.
     private let real = Data("""
     {"response":{"groups":[
