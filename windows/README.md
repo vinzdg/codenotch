@@ -22,6 +22,41 @@ standalone CLI must be installed. Switching a row off stops reading that
 account and keeps its sign-in. Authentication, cached readings and retry deadlines stay
 separate, including after rate limiting or reconnection.
 
+## Codex accounts
+
+In **Settings → Accounts → Add a Codex account**, click **Add…**, enter a short
+name and choose **Sign in**. Finish in the browser within five minutes. The Codex
+CLI (`npm i -g @openai/codex`) saves its own `auth.json` in a separate folder.
+For example, `My Team` becomes `~/.codex-my-team`. The new profile turns on
+automatically and the default login in `~/.codex` stays untouched. **Cancel**
+keeps the folder. **Try again** resumes the last unfinished addition while the
+app is running.
+
+Every extra profile has **Sign in again**, whether its login expired or it should
+show another account. The sign-in page always asks which account to use: Codex's
+app-server starts the sign-in and hands over the page, and Codenotch opens it with
+`prompt=login`, so the browser's current ChatGPT session is not reused. Without it,
+the browser silently signs in the account it already holds, usually the one in
+`~/.codex`. Codex still completes the sign-in and writes the profile's `auth.json`.
+A Codex without app-server sign-in falls back to `codex login`. The row follows
+the sign-in from the click: it says it is opening the browser, then asks you to
+continue there, offers **Cancel**, and reports how it ended. When an extra holds
+the same ChatGPT user and workspace as another monitored profile, its row says
+**Same account as …** and suggests signing in again with another account. The
+default profile follows the Codex app and CLI, so switch its account there.
+
+**Codex profiles → Rescan** lists existing profiles alongside their switches.
+Profiles found at startup or on rescan start paused until enabled. They work
+without a default login. Use 1–64 ASCII letters, digits, underscores or hyphens
+in the suffix, with no leading or trailing hyphen. Names are case-insensitive.
+Linked folders and linked credential files are skipped.
+
+Each enabled profile gets its own ring and hover card. Direct usage checks are
+staggered about every five minutes, with separate caches and rate-limit waits.
+Switching a profile off clears its readings and keeps its login and retry deadline.
+Codex handles sign-in and renewal. Native and session recovery, tray readings,
+activity and reset alerts belong to the default profile only.
+
 ## Hidden background execution and terminal suppression
 
 On Windows 11 with modern default terminal emulators (such as Windows Terminal or OpenConsole), launching console executables (`powershell.exe`, `agy.exe`, `codex.exe`, `node.exe`, `gh.exe`, `claude -p`) from a GUI application without an attached console can cause Windows Terminal to intercept console allocation and flash a terminal window or tab on screen during periodic background polling.
@@ -84,7 +119,7 @@ custom shells, vertical taskbars and secondary taskbars are not supported.
 
 Providers that are not installed simply do not get a cell.
 
-### Codex quota recovery
+### Codex quota recovery for the default profile
 
 The direct usage endpoint remains the first choice. If it fails, Codenotch can
 ask an installed **native** `codex.exe` via the documented

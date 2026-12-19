@@ -31,7 +31,7 @@ fn menu_lines(app: &AppHandle, lang: &str) -> Vec<(String, String, bool)> {
     let now = crate::now_ms();
     let mut lines = Vec::new();
     for id in shown(app) {
-        let snap = crate::snapshot_of(app, id);
+        let Some(snap) = crate::snapshot_of(app, id) else { continue };
         let head = traymenu::header(
             crate::provider_label(id),
             crate::ring_fraction(app, id),
@@ -56,7 +56,8 @@ fn menu_lines(app: &AppHandle, lang: &str) -> Vec<(String, String, bool)> {
 pub(crate) fn shown(app: &AppHandle) -> Vec<&'static str> {
     let present: Vec<&'static str> = crate::TRAY_PROVIDER_IDS
         .into_iter()
-        .filter(|id| crate::snapshot_of(app, id).status != "absent")
+        .filter(|id| crate::snapshot_of(app, id)
+            .is_some_and(|snap| !matches!(snap.status.as_str(), "absent" | "disabled")))
         .collect();
     let st = app.state::<crate::AppState>();
     let slots = st.cfg.lock().unwrap().notch_slots.clone();

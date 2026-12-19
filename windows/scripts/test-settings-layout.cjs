@@ -25,7 +25,18 @@ test('Settings keeps translated controls reachable at Windows display scales and
               { id: 'work', name: 'Work', path: 'C:\\Users\\Example\\.claude-work-with-a-long-profile-folder', enabled: true, connected: false },
             ],
             get_claude_auth: { message: 'Sign-in complete' },
-            get_tray_options: [], get_notch_slots: [], get_glyphs: {},
+            // Two Codex profiles on one account, the extra carrying the reminder and a sign-in
+            // button; a third signing in, its row showing the progress and Cancel.
+            get_codex_accounts: [
+              { id: 'codex', name: 'Codex', enabled: true, snapshot: { status: 'ok', backoff_until: 0 },
+                same_as: ['codex@second'] },
+              { id: 'codex@second', name: 'Codex (second)', enabled: true,
+                snapshot: { status: 'ok', backoff_until: 0 }, same_as: ['codex'] },
+              { id: 'codex@team-profile-with-a-long-name', name: 'Codex (team-profile-with-a-long-name)', enabled: true,
+                snapshot: { status: 'needsAuth', backoff_until: 0 } },
+            ],
+            get_codex_auth: { status: 'waiting', profile_id: 'codex@team-profile-with-a-long-name', opened: true },
+            get_tray_options: [{ id: 'codex', label: 'Codex' }], get_notch_slots: [{ provider: 'codex' }], get_glyphs: {},
             get_taskbar_options: { mode: 'off', width: 280 },
             get_update_state: { current_version: '1.24.0', checking: false },
           })[cmd] ?? null },
