@@ -421,4 +421,23 @@ final class ClaudeTokenRefresherTests: XCTestCase {
         XCTAssertFalse(ClaudeTokenRefresher.arguments.contains("--mcp-config"),
                        "the flag is variadic and would swallow what follows it")
     }
+
+    func testSecondaryProfileSetsClaudeConfigDirAndDefaultStripsInheritedValue() {
+        let base = ["PATH": "/usr/bin", "CLAUDE_CONFIG_DIR": "/tmp/stray"]
+        let scratch = URL(fileURLWithPath: "/tmp/scratch")
+        let secondary = URL(fileURLWithPath: "/Users/test/.claude-personal")
+
+        let secondaryEnv = ClaudeTokenRefresher.environment(
+            for: secondary, base: base, scratch: scratch
+        )
+        XCTAssertEqual(secondaryEnv["CLAUDE_CONFIG_DIR"], secondary.path)
+        XCTAssertEqual(secondaryEnv["PWD"], scratch.path)
+
+        let defaultEnv = ClaudeTokenRefresher.environment(
+            for: nil, base: base, scratch: scratch
+        )
+        XCTAssertNil(defaultEnv["CLAUDE_CONFIG_DIR"],
+                     "default profile must not inherit a stray CLAUDE_CONFIG_DIR")
+        XCTAssertEqual(defaultEnv["PWD"], scratch.path)
+    }
 }

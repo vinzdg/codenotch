@@ -86,7 +86,8 @@ final class ClaudeTokenRefresher: ObservableObject {
         cooldown: TimeInterval = 10 * 60,
         timeout: TimeInterval = 30,
         interval: TimeInterval = 60,
-        launcher: @escaping Launcher = ClaudeTokenRefresher.run
+        configDirectory: URL? = nil,
+        launcher: Launcher? = nil
     ) {
         self.expiry = expiry
         self.reload = reload
@@ -95,7 +96,11 @@ final class ClaudeTokenRefresher: ObservableObject {
         self.cooldown = cooldown
         self.timeout = timeout
         self.interval = interval
-        self.launcher = launcher
+        // A profile other than `~/.claude` is renewed by naming its directory,
+        // exactly as the shell alias that signed it in does.
+        self.launcher = launcher ?? { cli, timeout in
+            try ClaudeTokenRefresher.run(cli, timeout: timeout, configDirectory: configDirectory)
+        }
     }
 
     func start() {
@@ -215,18 +220,39 @@ final class ClaudeTokenRefresher: ObservableObject {
     /// volumes to the user as Codenotch asking for access.
     static let arguments = ["-p", "--no-session-persistence", "--strict-mcp-config"]
 
-    static func run(_ cli: URL, timeout: TimeInterval) throws
+    /// Builds the subprocess environment for a renewal run.
+    ///
+    /// A secondary profile sets `CLAUDE_CONFIG_DIR` to its directory; the
+    /// default profile (`nil`) strips any inherited value so a stray variable
+    /// cannot redirect renewal to another profile.
+    static func environment(
+        for configDirectory: URL?,
+        base: [String: String] = ProcessInfo.processInfo.environment,
+        scratch: URL? = nil
+    ) -> [String: String] {
+        var env = base
+        if let scratch {
+            env["PWD"] = scratch.path
+        }
+        if let configDirectory {
+            env["CLAUDE_CONFIG_DIR"] = configDirectory.path
+        } else {
+            env.removeValue(forKey: "CLAUDE_CONFIG_DIR")
+        }
+        return env
+    }
+
+    static func run(_ cli: URL, timeout: TimeInterval, configDirectory: URL? = nil) throws
         -> (pid: Int32, exit: () async -> Int32?) {
         let process = Process()
         process.executableURL = cli
         process.arguments = Self.arguments
         // The same fixed directory `/usage` runs from, never the app's own.
-        if let scratch = try? ClaudeUsageCLI.scratchDirectory() {
+        let scratch = try? ClaudeUsageCLI.scratchDirectory()
+        if let scratch {
             process.currentDirectoryURL = scratch
-            var environment = ProcessInfo.processInfo.environment
-            environment["PWD"] = scratch.path
-            process.environment = environment
         }
+        process.environment = Self.environment(for: configDirectory, scratch: scratch)
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
