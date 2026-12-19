@@ -16,6 +16,9 @@ pub struct Account {
     pub name: String,
     pub enabled: bool,
     pub snapshot: UsageSnapshot,
+    /// Other monitored profiles signed in to this same ChatGPT user and workspace,
+    /// which would only show this quota twice. Signing an extra in again fixes it.
+    pub same_as: Vec<String>,
 }
 
 /// Reject redirects at both boundaries, including Windows directory junctions. Repeat
@@ -202,7 +205,16 @@ impl Profile {
         };
         let snapshot = if self.enabled { self.cache.snapshot.clone() }
             else { UsageSnapshot { status: "disabled".into(), ..Default::default() } };
-        Account { id: self.id.clone(), name, enabled: self.enabled, snapshot }
+        Account { id: self.id.clone(), name, enabled: self.enabled, snapshot, same_as: Vec::new() }
+    }
+
+    /// The sign-in this profile last read. A paused profile is never opened, and a
+    /// default without file credentials cannot be told apart, so neither matches.
+    fn signed_in(&self) -> Option<[u8; 32]> {
+        match self.cache.owner {
+            Owner::SignedIn(hash) if self.enabled => Some(hash),
+            _ => None,
+        }
     }
 
     /// Switching off discards readings and invalidates an outstanding request.
@@ -268,10 +280,25 @@ impl Profiles {
         self.0.iter().find(|p| p.id == id).map(|p| p.view().snapshot)
     }
 
+    fn views(&self) -> Vec<Account> {
+        self.0.iter().map(|p| {
+            let mut view = p.view();
+            if let Some(hash) = p.signed_in() {
+                view.same_as = self.0.iter()
+                    .filter(|other| other.id != p.id && other.signed_in() == Some(hash))
+                    .map(|other| other.id.clone())
+                    .collect();
+            }
+            view
+        }).collect()
+    }
+
+    /// Any extra can be signed in again: after an expiry, or to replace an account,
+    /// for instance one that became a copy of another profile's. The default home
+    /// belongs to the Codex app and CLI, which switch its account themselves.
     pub(super) fn reauth_dir(&self, id: &str) -> Option<PathBuf> {
         let p = self.0.iter().find(|p| p.id == id && p.id != DEFAULT)?;
-        (p.enabled && p.cache.snapshot.status == "needsAuth" && safe_home(&p.dir) && p.dir.is_dir())
-            .then(|| p.dir.clone())
+        (safe_home(&p.dir) && p.dir.is_dir()).then(|| p.dir.clone())
     }
 
     /// Repeat discovery, but update just the signed-in profile. The login
@@ -363,7 +390,7 @@ impl Job {
 pub fn accounts(app: &AppHandle) -> Vec<Account> {
     let st = app.state::<AppState>();
     let profiles = lock_or_recover(&st.codex);
-    profiles.0.iter().map(Profile::view).collect()
+    profiles.views()
 }
 
 fn broadcast(app: &AppHandle) {
@@ -585,16 +612,63 @@ mod tests {
     }
 
     #[test]
-    fn only_a_known_extra_needing_auth_can_sign_in_again() {
+    fn any_known_extra_can_sign_in_again_but_never_the_default() {
         let home = Home::new();
+        home.login(".codex", "main", "sample");
         let file = home.login(".codex-Work", "extra", "x.eyJleHAiOjF9.x");
+        let paused = home.login(".codex-paused", "other", "sample");
         let mut profiles = home.profiles(&["codex@work"]);
-        profiles.0[0].cache.snapshot.status = "needsAuth".into();
+        assert_eq!(profiles.snapshot("codex@work").unwrap().status, "needsAuth");
+        assert_eq!(profiles.reauth_dir("codex@work").as_deref(), file.parent());
+        // A working login can be replaced too, and so can a paused profile's.
+        profiles.profile_mut("codex@work").unwrap().cache.snapshot.status = "ok".into();
+        assert_eq!(profiles.reauth_dir("codex@work").as_deref(), file.parent());
+        assert_eq!(profiles.reauth_dir("codex@paused").as_deref(), paused.parent());
         assert!(profiles.reauth_dir(DEFAULT).is_none());
         assert!(profiles.reauth_dir("codex@missing").is_none());
-        assert_eq!(profiles.reauth_dir("codex@work").as_deref(), file.parent());
-        profiles.0[1].cache.snapshot.status = "ok".into();
-        assert!(profiles.reauth_dir("codex@work").is_none());
+        fs::remove_dir_all(paused.parent().unwrap()).unwrap();
+        assert!(profiles.reauth_dir("codex@paused").is_none());
+    }
+
+    /// A JWT whose only claim is the ChatGPT user, the way Codex's access tokens carry it.
+    fn token(sub: &str) -> String {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+        format!("x.{}.x", URL_SAFE_NO_PAD.encode(json!({ "sub": sub }).to_string()))
+    }
+
+    #[test]
+    fn profiles_signed_in_to_the_same_user_and_workspace_point_at_each_other() {
+        let home = Home::new();
+        home.login(".codex", "team", &token("alice"));
+        home.login(".codex-2", "team", &token("alice"));
+        home.login(".codex-3", "team", &token("bob")); // another member of the workspace
+        home.login(".codex-4", "personal", &token("alice")); // the same user's other workspace
+        home.login(".codex-5", "team", &token("alice")); // paused, so never opened
+        let mut profiles = home.profiles(&["codex@2", "codex@3", "codex@4"]);
+        let same = |profiles: &Profiles, id: &str| profiles.views().into_iter().find(|a| a.id == id).unwrap().same_as;
+        assert_eq!(same(&profiles, DEFAULT), ["codex@2"]);
+        assert_eq!(same(&profiles, "codex@2"), ["codex"]);
+        for id in ["codex@3", "codex@4", "codex@5"] { assert!(same(&profiles, id).is_empty(), "{id}"); }
+        for (id, used) in [(DEFAULT, 18), ("codex@2", 18), ("codex@3", 40), ("codex@4", 7)] {
+            poll(&mut profiles, id, |_| Ok(reply(used)));
+        }
+        // A refreshed token for the same account is still the same account.
+        home.login(".codex-2", "team", &(token("alice") + "renewed"));
+        profiles.request_refresh("codex@2", now_ms()).unwrap();
+        poll(&mut profiles, "codex@2", |_| Ok(reply(19)));
+        assert_eq!(same(&profiles, "codex@2"), ["codex"]);
+        // Signing the copy in to another account clears the warning on both rows.
+        home.login(".codex-2", "team", &token("carol"));
+        profiles.request_refresh("codex@2", now_ms()).unwrap();
+        poll(&mut profiles, "codex@2", |c| { assert_eq!(c.account_id, "team"); Ok(reply(63)) });
+        assert!(same(&profiles, DEFAULT).is_empty() && same(&profiles, "codex@2").is_empty());
+        // Pausing one of two copies clears the warning as well.
+        home.login(".codex-3", "team", &token("alice"));
+        profiles.request_refresh("codex@3", now_ms()).unwrap();
+        poll(&mut profiles, "codex@3", |_| Ok(reply(18)));
+        assert_eq!(same(&profiles, DEFAULT), ["codex@3"]);
+        profiles.profile_mut("codex@3").unwrap().set_enabled(false);
+        assert!(same(&profiles, DEFAULT).is_empty());
     }
 
     #[test]

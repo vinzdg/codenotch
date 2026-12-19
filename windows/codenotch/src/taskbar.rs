@@ -1097,7 +1097,7 @@ mod tests {
     fn codex_profiles_keep_their_own_native_rings_even_without_the_default() {
         use crate::{codex::Account, config::Config, taskbar_model, usage::LimitWindow};
         let account = |id: &str, enabled: bool, status: &str, primary: f64, secondary: f64| Account {
-            id: id.into(), name: id.into(), enabled,
+            id: id.into(), name: id.into(), enabled, same_as: Vec::new(),
             snapshot: UsageSnapshot {
                 status: status.into(), windows: vec![
                     LimitWindow { id: "secondary".into(), used: secondary, ..Default::default() },

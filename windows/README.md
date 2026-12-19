@@ -30,7 +30,20 @@ CLI (`npm i -g @openai/codex`) saves its own `auth.json` in a separate folder.
 For example, `My Team` becomes `~/.codex-my-team`. The new profile turns on
 automatically and the default login in `~/.codex` stays untouched. **Cancel**
 keeps the folder. **Try again** resumes the last unfinished addition while the
-app is running. Use **Sign in again** when an extra account needs a new login.
+app is running.
+
+Every extra profile has **Sign in again**, whether its login expired or it should
+show another account. The sign-in page always asks which account to use: Codex's
+app-server starts the sign-in and hands over the page, and Codenotch opens it with
+`prompt=login`, so the browser's current ChatGPT session is not reused. Without it,
+the browser silently signs in the account it already holds, usually the one in
+`~/.codex`. Codex still completes the sign-in and writes the profile's `auth.json`.
+A Codex without app-server sign-in falls back to `codex login`. The row follows
+the sign-in from the click: it says it is opening the browser, then asks you to
+continue there, offers **Cancel**, and reports how it ended. When an extra holds
+the same ChatGPT user and workspace as another monitored profile, its row says
+**Same account as …** and suggests signing in again with another account. The
+default profile follows the Codex app and CLI, so switch its account there.
 
 **Codex profiles → Rescan** lists existing profiles alongside their switches.
 Profiles found at startup or on rescan start paused until enabled. They work
