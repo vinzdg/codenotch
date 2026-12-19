@@ -465,6 +465,19 @@ actor AntigravityProvider: UsageProvider {
             }
         }
 
+        for daemon in AntigravityBridge.discoverFromDaemonFiles() where !tried.contains(daemon) {
+            tried.append(daemon)
+            do {
+                let windows = try await AntigravityBridge.quota(from: daemon, session: localSession)
+                if !windows.isEmpty {
+                    self.bridge = daemon
+                    return windows
+                }
+            } catch {
+                Log.usage.debug("Antigravity daemon-file bridge error: \(String(describing: error), privacy: .public)")
+            }
+        }
+
         if let discovered = AntigravityBridge.discover(processTable: processTable),
            !tried.contains(discovered) {
             tried.append(discovered)
