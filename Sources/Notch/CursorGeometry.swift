@@ -50,7 +50,7 @@ final class CursorGeometry {
     /// between still belongs to the notch, so throwing the pointer at the edge
     /// keeps working.
     private(set) lazy var notchRect: CGRect = placement.rect(
-            along: wings.first?.lead ?? model.slack,
+            along: model.notchAlongLead(in: wings),
             across: 0,
             length: model.drawnAlongExtent(in: wings),
             depth: model.notchDepth * model.sizeScale + model.edgeGap
