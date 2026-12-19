@@ -3,6 +3,10 @@ import SwiftUI
 struct NotchRootView: View {
     @ObservedObject var model: NotchViewModel
     private static let panelSpace = "notch-panel"
+    private struct CellGeometry: Equatable {
+        let frame: CGRect
+        let isExpanded: Bool
+    }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.codenotchReduceTransparency) private var reduceTransparency
     @Environment(\.codenotchHeadlessGlass) private var headlessGlass
@@ -599,10 +603,15 @@ struct NotchRootView: View {
                 // edge that is the ring alone — the label sits below it, in the
                 // notch's depth, and claims nothing here.
                 .frame(width: model.edge.isVertical ? nil : NotchLayout.cellAlong(for: model.edge))
-                .onGeometryChange(for: CGRect.self) { geometry in
-                    geometry.frame(in: .named(Self.panelSpace))
-                } action: { frame in
-                    model.renderedCellFrames[snapshot.id] = frame
+                .onGeometryChange(for: CellGeometry.self) { geometry in
+                    CellGeometry(frame: geometry.frame(in: .named(Self.panelSpace)),
+                                 isExpanded: model.isExpanded)
+                } action: { state in
+                    if state.isExpanded {
+                        model.renderedCellFrames[snapshot.id] = state.frame
+                    } else {
+                        model.renderedCellFrames.removeValue(forKey: snapshot.id)
+                    }
                 }
                 .onDisappear { model.renderedCellFrames.removeValue(forKey: snapshot.id) }
                 .opacity(model.isExpanded ? 1 : 0)

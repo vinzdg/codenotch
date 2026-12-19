@@ -1511,8 +1511,8 @@ final class NotchWindowController {
         // Reaching for another ring is not a wandering, though: that ends the
         // typing and the other card comes up as it always does.
         if TodoStore.shared.editing, panel.isKeyWindow {
-            let onOtherRing = model.isExpanded && notchRect.contains(local)
-                && cellIndex(along: placement.along(of: local)).map { index in
+            let onOtherRing = model.isExpanded
+                && cursorGeometry.cellIndex(at: local).map { index in
                     model.snapshots.indices.contains(index) && model.snapshots[index].id != TasksProvider.providerID
                 } == true
             guard onOtherRing else { return }
@@ -1730,8 +1730,7 @@ final class NotchWindowController {
     func handleDoubleClick(at locationInWindow: CGPoint) {
         guard let panel, model.isExpanded else { return }
         let local = CGPoint(x: locationInWindow.x, y: panel.frame.height - locationInWindow.y)
-        guard notchRect.contains(local),
-              let index = cellIndex(along: placement.along(of: local)),
+        guard let index = cursorGeometry.cellIndex(at: local),
               model.snapshots.indices.contains(index),
               model.snapshots[index].id == TasksProvider.providerID else { return }
         Tasks.open()
@@ -1795,8 +1794,7 @@ final class NotchWindowController {
             setExpanded(true)
             return
         }
-        if notchRect.contains(local),
-           let index = cellIndex(along: placement.along(of: local)),
+        if let index = cursorGeometry.cellIndex(at: local),
            model.snapshots.indices.contains(index) {
             if let onRefreshProvider {
                 let snapshot = model.snapshots[index]
