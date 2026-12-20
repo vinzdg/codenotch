@@ -36,7 +36,7 @@ test('Settings keeps translated controls reachable at Windows display scales and
                 snapshot: { status: 'needsAuth', backoff_until: 0 } },
             ],
             get_codex_auth: { status: 'waiting', profile_id: 'codex@team-profile-with-a-long-name', opened: true },
-            get_tray_options: [{ id: 'codex', label: 'Codex' }], get_notch_slots: [{ provider: 'codex' }], get_glyphs: {},
+            get_tray_options: [], get_notch_slots: [], get_glyphs: {},
             get_taskbar_options: { mode: 'off', width: 280 },
             get_update_state: { current_version: '1.24.0', checking: false },
           })[cmd] ?? null },
@@ -53,6 +53,10 @@ test('Settings keeps translated controls reachable at Windows display scales and
           for (const tab of ['accounts', 'appearance', 'general']) {
             await page.locator(`#tab-${tab}`).click();
             const diagnostic = `${viewport.width}x${viewport.height}, scale ${deviceScaleFactor}, ${language}, ${tab}`;
+            if (tab === 'accounts') {
+              assert.equal(await page.locator('[data-claude]:visible').count(), 2, `Claude rows: ${diagnostic}`);
+              assert.equal(await page.locator('[data-codex]:visible').count(), 3, `Codex rows: ${diagnostic}`);
+            }
             const overflow = await page.evaluate(() => {
               const body = document.getElementById('body');
               const bounds = body.getBoundingClientRect();
