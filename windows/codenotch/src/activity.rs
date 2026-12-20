@@ -628,32 +628,9 @@ pub fn probe() -> String {
     let Some(p) = crate::codex::newest_rollout() else { return "Codex activity: no rollout found".into() };
     let age = now.saturating_sub(mtime_ms(&p).unwrap_or(0)) / 1000;
     let step = crate::codex::tail_text(&p).and_then(|t| codex_last_step(&t));
-    let tail: Vec<String> = crate::codex::tail_text(&p)
-        .map(|t| {
-            t.lines()
-                .rev()
-                .filter(|l| !l.trim().is_empty())
-                .take(6)
-                .map(|l| {
-                    serde_json::from_str::<serde_json::Value>(l)
-                        .map(|v| {
-                            format!(
-                                "{}/{}/{}",
-                                v.get("type").and_then(|x| x.as_str()).unwrap_or("?"),
-                                v.pointer("/payload/type").and_then(|x| x.as_str()).unwrap_or("-"),
-                                v.pointer("/payload/role").and_then(|x| x.as_str()).unwrap_or("-")
-                            )
-                        })
-                        .unwrap_or_else(|_| "(not a JSON line)".into())
-                })
-                .collect()
-        })
-        .unwrap_or_default();
     format!(
-        "Codex activity: rollout={} modified {age}s ago | last step={:?} | last 6 lines (type/payload.type/role)=[{}]",
-        p.display(),
-        step.map(|(s, ts)| format!("{s:?} @{}s ago", now.saturating_sub(ts) / 1000)),
-        tail.join(", ")
+        "Codex activity: rollout modified {age}s ago | last step={:?}",
+        step.map(|(s, ts)| format!("{s:?} @{}s ago", now.saturating_sub(ts) / 1000))
     )
 }
 
@@ -682,7 +659,7 @@ pub fn start(app: AppHandle) {
             tick = tick.wrapping_add(1);
             let found = read_all(pres, &mut ctx);
             if found != last {
-                // Log the first 20 state changes (with the Codex raw material) so thresholds can be calibrated
+                // Log only activity types and timing for the first 20 changes
                 static LOGGED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
                 if LOGGED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 20 {
                     crate::applog(&format!("activity: {:?} | {}", found.iter().map(|a| format!("{}:{}", a.provider, a.state)).collect::<Vec<_>>(), probe()));

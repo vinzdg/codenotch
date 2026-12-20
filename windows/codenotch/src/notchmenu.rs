@@ -20,8 +20,27 @@ pub fn show_notch_menu(window: Window, provider: Option<String>) -> Result<(), S
     let app = window.app_handle();
     let lang = crate::tray::language(app);
     let err = |e: tauri::Error| e.to_string();
+    // A menu on a Codex cell must target the same login as a left click.
+    let refresh = match provider.as_deref() {
+        Some(id) if id == "codex" || id.starts_with("codex@") => {
+            if !crate::snapshot_of(app, id).is_some_and(|s| s.status != "disabled") {
+                return Err("Unknown or paused Codex account".into());
+            }
+            format!("{PREFIX}refresh:{id}")
+        }
+        Some(id) if !crate::TRAY_PROVIDER_IDS.contains(&id) => {
+            let account = id.strip_prefix("claude@").ok_or("Unknown ring")?;
+            let st = app.state::<crate::AppState>();
+            let cfg = crate::lock_or_recover(&st.cfg);
+            if !crate::claude_accounts::profiles(&cfg).iter().any(|p| p.enabled && p.id == account) {
+                return Err("Unknown or paused Claude account".into());
+            }
+            format!("{PREFIX}refresh")
+        }
+        _ => format!("{PREFIX}refresh"),
+    };
     let mut menu = MenuBuilder::new(app).item(
-        &MenuItemBuilder::with_id(format!("{PREFIX}refresh"), tr(&lang, "refresh_now"))
+        &MenuItemBuilder::with_id(refresh, tr(&lang, "refresh_now"))
             .build(app)
             .map_err(err)?,
     );
@@ -84,6 +103,10 @@ fn handle(app: &AppHandle, id: &str) {
     };
     if let Some(provider) = item.strip_prefix("open:") {
         crate::open_provider_page(provider);
+        return;
+    }
+    if let Some(id) = item.strip_prefix("refresh:") {
+        let _ = crate::codex::request_refresh(app, id);
         return;
     }
     match item {

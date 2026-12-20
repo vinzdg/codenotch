@@ -52,14 +52,14 @@ fn short(v: &rusqlite::types::Value) -> String {
 /// value reduced to its type/length; column names are kept)
 fn dump_sqlite(path: &Path) -> String {
     use rusqlite::OpenFlags;
-    let mut o = format!("--- {} ({}, modified {}s ago)\n", path.display(), if path.is_file() { "present" } else { "missing" }, now_ms().saturating_sub(mtime_ms(path).unwrap_or(0)) / 1000);
+    let mut o = format!(" ({}, modified {}s ago)\n", if path.is_file() { "present" } else { "missing" }, now_ms().saturating_sub(mtime_ms(path).unwrap_or(0)) / 1000);
     if !path.is_file() {
         return o;
     }
     let conn = match rusqlite::Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX) {
         Ok(c) => c,
-        Err(e) => {
-            o += &format!("  cannot open: {e}\n");
+        Err(_) => {
+            o += "  cannot open database\n";
             return o;
         }
     };
@@ -105,7 +105,7 @@ fn dump_sqlite(path: &Path) -> String {
 /// JSON file: prints dotted keys with each value reduced to its type (and length for strings/
 /// containers) — never a scalar value itself, so a short token cannot slip through (#160)
 fn dump_json_scalars(path: &Path) -> String {
-    let mut o = format!("--- {} (modified {}s ago)\n", path.display(), now_ms().saturating_sub(mtime_ms(path).unwrap_or(0)) / 1000);
+    let mut o = format!("Modified {}s ago\n", now_ms().saturating_sub(mtime_ms(path).unwrap_or(0)) / 1000);
     let Ok(t) = std::fs::read_to_string(path) else {
         o += "  unreadable\n";
         return o;
@@ -176,7 +176,13 @@ pub fn run() -> String {
     recent_files(&dirs::config_dir().unwrap_or_default().join("Cursor").join("User").join("globalStorage"), 1, 120, &mut recent);
     recent.sort();
     for (age, p) in recent.iter().take(60) {
-        o += &format!("  {age:>4}s ago  {}\n", p.display());
+        let kind = match p.extension().and_then(|s| s.to_str()) {
+            Some("sqlite" | "sqlite-wal" | "db" | "db-wal") => "database",
+            Some("jsonl") => "JSONL",
+            Some("json") => "JSON",
+            _ => "other",
+        };
+        o += &format!("  {age:>4}s ago  {kind}\n");
     }
     if recent.is_empty() {
         o += "  (none)\n";
@@ -190,6 +196,7 @@ pub fn run() -> String {
         "goals_1.sqlite",
         "queue_1.sqlite",
     ] {
+        o += &format!("--- {}", rel.rsplit('/').next().unwrap_or("database"));
         o += &dump_sqlite(&home.join(".codex").join(rel));
     }
 

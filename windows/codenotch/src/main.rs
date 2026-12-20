@@ -71,8 +71,7 @@ pub struct AppState {
     pub store: Mutex<state::Store>,
     pub cfg: Mutex<config::Config>,
     pub usage: Mutex<usage::UsageSnapshot>,
-    /// Codex snapshot (same UsageSnapshot shape; status may also be none/absent)
-    pub codex: Mutex<usage::UsageSnapshot>,
+    pub codex: Mutex<codex::Profiles>,
     pub reset_alerts: reset_alert::AlertQueue,
     pub cursor: Mutex<usage::UsageSnapshot>,
     /// Grok Build credits, read from the Grok CLI's own session
@@ -636,14 +635,14 @@ fn get_claude_auth() -> claude_auth::AuthState { claude_auth::state() }
 
 /// Asks one provider to read again, and says whether a reading is on its way. Claude's rate-limit
 /// wait stands, as on the Mac: asking early spends a request and can double the wait.
-pub(crate) fn refresh_provider(_app: &AppHandle, provider: &str) -> bool {
+pub(crate) fn refresh_provider(app: &AppHandle, provider: &str) -> bool {
     match provider {
         "claude" => {
             // Each profile enforces its own retry deadline. One throttled account
             // must not block a manual refresh of every other account.
             usage::request_refresh();
         }
-        "codex" => codex::request_refresh(),
+        "codex" => return codex::request_refresh(app, provider).unwrap_or(false),
         "cursor" => cursor::request_refresh(),
         "grok" => grok::request_refresh(),
         "copilot" => copilot::request_refresh(),
@@ -670,8 +669,14 @@ pub(crate) fn refresh_all(app: &AppHandle) {
 
 /// A click on a ring refetches that provider, as on the Mac.
 #[tauri::command]
-fn refresh_ring(app: AppHandle, provider: String) -> bool {
-    refresh_provider(&app, &provider)
+fn refresh_ring(app: AppHandle, provider: String) -> Result<bool, String> {
+    if provider == "codex" || provider.starts_with("codex@") {
+        return codex::request_refresh(&app, &provider);
+    }
+    if !TRAY_PROVIDER_IDS.contains(&provider.as_str()) {
+        return Err("Unknown ring".into());
+    }
+    Ok(refresh_provider(&app, &provider))
 }
 
 #[tauri::command]
@@ -766,7 +771,9 @@ fn get_cursor(state: tauri::State<AppState>) -> usage::UsageSnapshot {
 
 #[tauri::command]
 fn get_codex(state: tauri::State<AppState>) -> usage::UsageSnapshot {
-    state.codex.lock().unwrap().clone()
+    lock_or_recover(&state.codex).snapshot("codex")
+        .filter(|s| s.status != "disabled")
+        .unwrap_or_else(|| usage::UsageSnapshot { status: "absent".into(), ..Default::default() })
 }
 
 /// A provider's usage page, and the host the notch menu names it by.
@@ -1364,7 +1371,8 @@ fn ring_window<'a>(
         // WorkBuddy's ring is the context window its session is filling; the credit row has no
         // denominator, so it must not fall through to Antigravity's lane picker and be ringed
         "workbuddy" => by_id("context").or_else(|| windows.iter().find(|w| w.metered())),
-        _ => antigravity_lane(windows, antigravity_limit, antigravity_model),
+        "gemini" => antigravity_lane(windows, antigravity_limit, antigravity_model),
+        _ => None,
     }
 }
 
@@ -1412,10 +1420,13 @@ fn lane_is(w: &usage::LimitWindow, limit: &str) -> bool {
 }
 
 /// Ids match the ones the page uses, so the tray, the settings window and the notch all agree.
-pub(crate) fn snapshot_of(app: &AppHandle, id: &str) -> usage::UsageSnapshot {
+pub(crate) fn snapshot_of(app: &AppHandle, id: &str) -> Option<usage::UsageSnapshot> {
     let st = app.state::<AppState>();
-    match id {
-        "codex" => lock_or_recover(&st.codex).clone(),
+    if id == "codex" || id.starts_with("codex@") {
+        return lock_or_recover(&st.codex).snapshot(id);
+    }
+    Some(match id {
+        "claude" => lock_or_recover(&st.usage).clone(),
         "cursor" => lock_or_recover(&st.cursor).clone(),
         "grok" => lock_or_recover(&st.grok).clone(),
         "copilot" => lock_or_recover(&st.copilot).clone(),
@@ -1427,8 +1438,8 @@ pub(crate) fn snapshot_of(app: &AppHandle, id: &str) -> usage::UsageSnapshot {
         "qoder" => lock_or_recover(&st.qoder).clone(),
         "mistral" => lock_or_recover(&st.mistral).clone(),
         "workbuddy" => lock_or_recover(&st.workbuddy).clone(),
-        _ => lock_or_recover(&st.usage).clone(),
-    }
+        _ => return None,
+    })
 }
 
 /// A provider's ring as a whole percentage, for the tray icon and the settings picker. A count
@@ -1489,7 +1500,7 @@ pub(crate) fn antigravity_composite_fraction(windows: &[usage::LimitWindow]) -> 
 }
 
 pub(crate) fn ring_fraction(app: &AppHandle, provider: &str) -> Option<f64> {
-    let snap = snapshot_of(app, provider);
+    let snap = snapshot_of(app, provider)?;
     if snap.status == "absent" {
         return None;
     }
@@ -1503,7 +1514,8 @@ pub(crate) fn ring_fraction(app: &AppHandle, provider: &str) -> Option<f64> {
         let c = st.cfg.lock().unwrap();
         (c.antigravity_limit.clone(), c.antigravity_model.clone())
     };
-    ring_window(provider, &snap.windows, &limit, &model)
+    let base = if provider.starts_with("codex@") { "codex" } else { provider };
+    ring_window(base, &snap.windows, &limit, &model)
         .filter(|w| w.metered())
         .map(|w| w.used.clamp(0.0, 1.0))
 }
@@ -1526,15 +1538,15 @@ struct TrayOption {
 fn get_tray_options(app: AppHandle) -> Vec<TrayOption> {
     TRAY_PROVIDER_IDS
         .iter()
-        .map(|id| {
-            let snap = snapshot_of(&app, id);
-            TrayOption {
+        .filter_map(|id| {
+            let snap = snapshot_of(&app, id)?;
+            Some(TrayOption {
                 id: (*id).to_string(),
                 label: provider_label(id).to_string(),
                 status: snap.status,
                 used: ring_pct(&app, id),
                 note: snap.note,
-            }
+            })
         })
         .collect()
 }
@@ -2074,6 +2086,7 @@ pub fn now_ms() -> u64 {
 
 pub fn provider_label(id: &str) -> &'static str {
     match id {
+        "claude" => "Claude",
         "codex" => "Codex",
         "cursor" => "Cursor",
         "grok" => "Grok",
@@ -2086,7 +2099,7 @@ pub fn provider_label(id: &str) -> &'static str {
         "qoder" => "Qoder",
         "mistral" => "Mistral",
         "workbuddy" => "WorkBuddy",
-        _ => "Claude",
+        _ => "Unknown",
     }
 }
 
@@ -2300,9 +2313,9 @@ fn main() {
         }))
         .manage(AppState {
             store: Mutex::new(Default::default()),
+            codex: Mutex::new(codex::Profiles::load(&cfg)),
             cfg: Mutex::new(cfg),
             usage: Mutex::new(usage::load_persisted()),
-            codex: Mutex::new(codex::load_persisted()),
             reset_alerts: reset_alert::AlertQueue::default(),
             cursor: Mutex::new(cursor::load_persisted()),
             grok: Mutex::new(grok::load_persisted()),
@@ -2342,6 +2355,13 @@ fn main() {
             updater::install_update,
             updater::open_update_installer,
             get_codex,
+            codex::profiles::get_codex_accounts,
+            codex::profiles::rescan_codex_accounts,
+            codex::profiles::set_codex_account_enabled,
+            codex::login::add_codex_account,
+            codex::login::connect_codex_account,
+            codex::login::get_codex_auth,
+            codex::login::cancel_codex_login,
             get_reset_notifications,
             set_reset_notifications,
             get_reset_notification_sound,

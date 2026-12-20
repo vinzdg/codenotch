@@ -1,6 +1,6 @@
 //! Codex usage adapter, implemented from the upstream Codenotch's documented behaviour.
 //!
-//! Live endpoint, native-client recovery, and a local rollout fallback:
+//! Extra profiles use only the live endpoint. The default home also has two recovery paths:
 //!   1. Live: borrow the session Codex keeps in `~/.codex/auth.json` (`tokens.access_token` +
 //!      `tokens.account_id`) and GET `https://chatgpt.com/backend-api/wham/usage`. The reply carries
 //!      `rate_limit.{primary_window,secondary_window}` with `used_percent / limit_window_seconds /
@@ -29,22 +29,20 @@
 //! Credentials are borrowed, never managed: the numbers come from Codex's own sign-in and Codex's
 //! own endpoint. No sign-in and no session history at all means absent (no cell is shown).
 
+pub(crate) mod login;
+pub(crate) mod profiles;
+pub(crate) use profiles::{accounts, request_refresh, start, Account, Profiles};
+
 use crate::usage::{duration_from_seconds, LimitWindow, UsageSnapshot};
-use crate::AppState;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter, Manager};
 
-const POLL_SECS: u64 = 300; // Preserve the upstream cadence; a tray refresh interrupts it.
 const TAIL_BYTES: u64 = 256 * 1024;
 const CURRENT_FOR_MS: u64 = 5 * 60 * 1000;
 const ENDPOINT: &str = "https://chatgpt.com/backend-api/wham/usage";
 const BACKOFF_MIN_SECS: u64 = 60; // wait at least this long after a 429; Retry-After only raises it
 
-static REFRESH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// Retry deadline given by the server (ms epoch): neither a manual refresh nor a restart may bypass it
-static BACKOFF_UNTIL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// When the native client may be tried again after it came back with nothing.
 ///
 /// `read_app_server` spawns `codex app-server` and waits on it. On a machine that has Codex
@@ -55,10 +53,6 @@ static BACKOFF_UNTIL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU6
 static NATIVE_RETRY_AFTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 const NATIVE_STAND_DOWN_MS: u64 = 30 * 60 * 1000;
 
-pub fn request_refresh() {
-    REFRESH.store(true, std::sync::atomic::Ordering::Relaxed);
-}
-
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -68,30 +62,6 @@ fn now_ms() -> u64 {
 
 fn codex_home() -> Option<PathBuf> {
     dirs::home_dir().map(|h| h.join(".codex"))
-}
-
-fn store_path() -> PathBuf {
-    crate::config::config_path().with_file_name("codex.json")
-}
-
-pub fn load_persisted() -> UsageSnapshot {
-    std::fs::read_to_string(store_path())
-        .ok()
-        .and_then(|t| serde_json::from_str::<UsageSnapshot>(&t).ok())
-        .map(|mut s| {
-            if !s.windows.is_empty() {
-                s.status = "stale".into();
-            }
-            BACKOFF_UNTIL.store(s.backoff_until, std::sync::atomic::Ordering::Relaxed);
-            s
-        })
-        .unwrap_or_default()
-}
-
-fn persist(s: &UsageSnapshot) {
-    if let Ok(t) = serde_json::to_string_pretty(s) {
-        let _ = std::fs::write(store_path(), t);
-    }
 }
 
 // ---------------- Locating the executable ----------------
@@ -146,16 +116,12 @@ pub fn find_executable() -> Option<PathBuf> {
 
 // ---------------- Live: the usage endpoint ----------------
 
-fn auth_path() -> Option<PathBuf> {
-    codex_home().map(|h| h.join("auth.json"))
-}
-
 struct Credential {
     access_token: String,
     account_id: String,
     /// chatgpt_plan_type from the id_token (pro / plus / free…), used only as a label
     plan: Option<String>,
-    /// The access_token's exp has passed: the request is still sent (the server decides); this only changes the 401 wording
+    /// The default lets the server decide. Extras require a fresh file-backed login.
     expired: bool,
 }
 
@@ -167,8 +133,8 @@ fn jwt_claims(token: &str) -> Option<serde_json::Value> {
 }
 
 /// Reads Codex's sign-in state; a missing file or missing field both mean "not signed in"
-fn load_credential() -> Option<Credential> {
-    let text = std::fs::read_to_string(auth_path()?).ok()?;
+fn load_credential(dir: &Path) -> Option<Credential> {
+    let text = std::fs::read_to_string(profiles::auth_file(dir)?).ok()?;
     let v: serde_json::Value = serde_json::from_str(&text).ok()?;
     let tokens = v.get("tokens")?;
     let access_token = tokens.get("access_token")?.as_str()?.trim().to_string();
@@ -195,9 +161,9 @@ fn load_credential() -> Option<Credential> {
 
 enum LiveErr {
     NeedsAuth,
-    /// Suggested wait in seconds (BACKOFF_MIN_SECS already applied)
+    /// Server-suggested wait in seconds
     RateLimited(u64),
-    Other(String),
+    Other,
 }
 
 fn fetch_usage(cred: &Credential) -> Result<serde_json::Value, LiveErr> {
@@ -210,25 +176,14 @@ fn fetch_usage(cred: &Credential) -> Result<serde_json::Value, LiveErr> {
         .timeout(Duration::from_secs(15))
         .call();
     match resp {
-        Ok(r) => r.into_json().map_err(|e| LiveErr::Other(format!("parse: {e}"))),
-        Err(ureq::Error::Status(code @ (401 | 403), r)) => {
-            // 401 is about the token; 403 can also be an edge node rejecting the user agent — record the status and the start of the body rather than folding both into "please sign in"
-            let head: String = r
-                .into_string()
-                .unwrap_or_default()
-                .chars()
-                .filter(|c| !c.is_control())
-                .take(160)
-                .collect();
-            crate::applog(&format!("codex: usage endpoint HTTP {code}: {head}"));
-            Err(LiveErr::NeedsAuth)
-        }
+        Ok(r) => r.into_json().map_err(|_| LiveErr::Other),
+        Err(ureq::Error::Status(401 | 403, _)) => Err(LiveErr::NeedsAuth),
         Err(ureq::Error::Status(429, r)) => {
-            let ra = r.header("retry-after").and_then(|s| s.trim().parse::<u64>().ok()).unwrap_or(0);
-            Err(LiveErr::RateLimited(ra.max(BACKOFF_MIN_SECS)))
+            let wait = r.header("retry-after").and_then(crate::usage::parse_retry_after).unwrap_or(0);
+            Err(LiveErr::RateLimited(wait))
         }
-        Err(ureq::Error::Status(code, _)) => Err(LiveErr::Other(format!("HTTP {code}"))),
-        Err(e) => Err(LiveErr::Other(format!("{e}"))),
+        // Transport errors and response bodies can contain private data.
+        Err(_) => Err(LiveErr::Other),
     }
 }
 
@@ -398,12 +353,17 @@ pub fn newest_rollout() -> Option<PathBuf> {
 }
 
 fn newest_rollout_in(home: &Path) -> Option<PathBuf> {
-    indexed_rollout(&home.join("state_5.sqlite"))
-        .or_else(|| newest_recent_rollout(&home.join("sessions")))
+    let sessions = home.join("sessions");
+    if profiles::linked(home) || profiles::linked(&sessions) { return None; }
+    let root = sessions.canonicalize().ok()?;
+    let inside = |path: &PathBuf| path.canonicalize().is_ok_and(|p| p.starts_with(&root));
+    indexed_rollout(&home.join("state_5.sqlite")).filter(inside)
+        .or_else(|| newest_recent_rollout(&sessions).filter(inside))
 }
 
 fn indexed_rollout(database: &Path) -> Option<PathBuf> {
     use rusqlite::{Connection, OpenFlags};
+    if profiles::linked(database) { return None; }
     // No immutable=1: resumed-thread updates may still be in the writer's WAL.
     // Never create/migrate the database; schema changes or contention use the bounded fallback.
     let db = Connection::open_with_flags(
@@ -523,7 +483,7 @@ pub fn snapshot_from_rollout(text: &str) -> Option<(Vec<LimitWindow>, Option<u64
 
 /// Inspect the newest lines of a rollout log to recover a missing weekly or model-level limit window.
 /// Malformed entries, entries without a secondary window, or entries older than CURRENT_FOR_MS are skipped.
-pub fn rollout_secondary_window(text: &str, now: u64) -> Option<LimitWindow> {
+fn rollout_secondary_window(text: &str, now: u64, since: u64) -> Option<LimitWindow> {
     for line in text.lines().rev().filter(|l| l.contains("rate_limits")) {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
         let rl = v
@@ -539,7 +499,7 @@ pub fn rollout_secondary_window(text: &str, now: u64) -> Option<LimitWindow> {
             .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
             .map(|d| d.timestamp_millis().max(0) as u64);
         let Some(rec) = recorded else { continue };
-        if rec == 0 || now.saturating_sub(rec) > CURRENT_FOR_MS {
+        if rec == 0 || rec < since || now.saturating_sub(rec) > CURRENT_FOR_MS {
             continue;
         }
 
@@ -585,13 +545,14 @@ pub fn rollout_secondary_window(text: &str, now: u64) -> Option<LimitWindow> {
 /// Merge a missing secondary window from rollout log data into live usage windows.
 /// Preserves existing live windows as the source of truth; if secondary is already present,
 /// or rollout data is absent/stale/malformed, windows is unchanged.
-pub fn merge_missing_secondary(
+fn merge_missing_secondary(
     windows: &mut Vec<LimitWindow>,
     rollout: Option<&str>,
     now: u64,
+    since: u64,
 ) {
     if !windows.is_empty() && !windows.iter().any(|w| w.id == "secondary") {
-        if let Some(sec) = rollout.and_then(|t| rollout_secondary_window(t, now)) {
+        if let Some(sec) = rollout.and_then(|t| rollout_secondary_window(t, now, since)) {
             if let Some(pos) = windows.iter().position(|w| w.id == "primary") {
                 windows.insert(pos + 1, sec);
             } else {
@@ -648,7 +609,7 @@ fn read_app_server() -> Option<UsageSnapshot> {
     use std::io::{BufRead, BufReader, Write};
     use std::process::{Command, Stdio};
     let mut command = Command::new(native_codex()?);
-    command.arg("app-server").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    command.env("CODEX_HOME", codex_home()?).arg("app-server").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
     #[cfg(windows)]
     { use std::os::windows::process::CommandExt; command.creation_flags(0x0800_0000); }
     let mut child = command.spawn().ok()?;
@@ -689,67 +650,74 @@ fn read_app_server() -> Option<UsageSnapshot> {
 pub fn present() -> bool {
     native_codex().is_some()
         || find_executable().is_some()
-        || auth_path().map(|p| p.is_file()).unwrap_or(false)
+        || codex_home().and_then(|dir| profiles::auth_file(&dir)).is_some()
         || codex_home().map(|h| h.join("sessions").is_dir()).unwrap_or(false)
 }
 
-fn read_once() -> UsageSnapshot {
+/// The only read available to an extra profile. The caller borrows both fields from
+/// the same file on every poll and supplies the HTTP transport (fixtures in tests).
+fn read_direct(
+    credential: Option<&Credential>,
+    is_default: bool,
+    backoff_until: u64,
+    fetch: impl FnOnce(&Credential) -> Result<serde_json::Value, LiveErr>,
+) -> UsageSnapshot {
     let mut snap = UsageSnapshot::default();
-    // Note attached to the fallback reading when the live read failed; needs_auth picks the empty state when there is no fallback either
-    let mut live_note: Option<String> = None;
-    let mut needs_auth = false;
-    let held_until = BACKOFF_UNTIL.load(std::sync::atomic::Ordering::Relaxed);
     let now = now_ms();
-    if held_until > now {
-        snap.backoff_until = held_until;
-        live_note = Some(format!("Rate limited — retrying in {}s", (held_until - now) / 1000));
-    } else {
-        match load_credential() {
-            None => {
-                if auth_path().map(|p| p.is_file()).unwrap_or(false) {
-                    crate::applog("codex: auth.json has no usable access_token/account_id, falling back to the rollout");
-                }
+    if backoff_until > now {
+        snap.status = "backoff".into();
+        snap.backoff_until = backoff_until;
+        snap.note = format!("Rate limited — retrying in {}s", (backoff_until - now) / 1000);
+        return snap;
+    }
+    let Some(cred) = credential else {
+        snap.status = "needsAuth".into();
+        return snap;
+    };
+    let result = if !is_default && cred.expired { Err(LiveErr::NeedsAuth) } else { fetch(cred) };
+    match result {
+        Ok(v) => {
+            snap.windows = windows_from_usage(&v);
+            if snap.windows.is_empty() {
+                snap.status = "none".into();
+                snap.note = "Codex reported no usage windows".into();
+            } else {
+                let plan = v.get("plan_type").and_then(|x| x.as_str()).or(cred.plan.as_deref());
+                snap.status = "ok".into();
+                snap.fetched_at = now_ms();
+                snap.note = plan.map(|p| format!("{} · via Codex", cap(p))).unwrap_or_default();
             }
-            Some(cred) => match fetch_usage(&cred) {
-                Ok(v) => {
-                    let mut windows = windows_from_usage(&v);
-                    if !windows.is_empty() {
-                        if !windows.iter().any(|w| w.id == "secondary") {
-                            let rollout = newest_rollout().and_then(|p| tail_text(&p));
-                            merge_missing_secondary(&mut windows, rollout.as_deref(), now);
-                        }
-                        let plan = v.get("plan_type").and_then(|x| x.as_str()).map(String::from).or(cred.plan);
-                        snap.status = "ok".into();
-                        snap.windows = windows;
-                        snap.fetched_at = now_ms();
-                        snap.note = plan.map(|p| format!("{} · via Codex", cap(&p))).unwrap_or_default();
-                        return snap;
-                    }
-                    let keys: Vec<String> = v.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
-                    crate::applog(&format!("codex: usage reply has no windows (top-level keys {keys:?}), falling back to the rollout"));
-                    live_note = Some("Codex reported no usage windows".into());
-                }
-                Err(LiveErr::NeedsAuth) => {
-                    needs_auth = true;
-                    live_note = Some(if cred.expired {
-                        "Codex sign-in expired — open Codex once to refresh it".into()
-                    } else {
-                        "Codex rejected its sign-in — sign in to Codex again".into()
-                    });
-                }
-                Err(LiveErr::RateLimited(secs)) => {
-                    let until = now_ms() + secs * 1000;
-                    BACKOFF_UNTIL.store(until, std::sync::atomic::Ordering::Relaxed);
-                    snap.backoff_until = until;
-                    live_note = Some(format!("Rate limited — retrying in {secs}s"));
-                    crate::applog(&format!("codex: usage endpoint returned 429, retrying in {secs}s"));
-                }
-                Err(LiveErr::Other(e)) => {
-                    crate::applog(&format!("codex: live read failed ({e}), falling back to the rollout"));
-                    live_note = Some(format!("Live read failed ({e})"));
-                }
-            },
         }
+        Err(LiveErr::NeedsAuth) => {
+            snap.status = "needsAuth".into();
+            snap.note = if cred.expired {
+                "Codex sign-in expired — open Codex once to refresh it".into()
+            } else {
+                "Codex rejected its sign-in — sign in to Codex again".into()
+            };
+        }
+        Err(LiveErr::RateLimited(secs)) => {
+            let secs = secs.max(BACKOFF_MIN_SECS);
+            snap.status = "backoff".into();
+            snap.backoff_until = now_ms().saturating_add(secs.saturating_mul(1000));
+            snap.note = format!("Rate limited — retrying in {secs}s");
+        }
+        Err(LiveErr::Other) => {
+            snap.status = "error".into();
+            snap.note = "Live read failed".into();
+        }
+    }
+    snap
+}
+
+/// Only the original profile may use the native client and local rollouts.
+fn recover_default(mut snap: UsageSnapshot, rollouts_since: u64) -> UsageSnapshot {
+    if !snap.windows.is_empty() {
+        if !snap.windows.iter().any(|w| w.id == "secondary") {
+            let rollout = newest_rollout().and_then(|p| tail_text(&p));
+            merge_missing_secondary(&mut snap.windows, rollout.as_deref(), now_ms(), rollouts_since);
+        }
+        return snap;
     }
     // Keep the no-process HTTP path first, and do not use a second transport to bypass
     // its Retry-After. The native client can handle managed sign-in that auth.json cannot.
@@ -765,35 +733,32 @@ fn read_once() -> UsageSnapshot {
         }
     }
     // Fallback: rollout
-    match newest_rollout().and_then(|p| tail_text(&p)).and_then(|t| snapshot_from_rollout(&t)) {
+    match newest_rollout().and_then(|p| tail_text(&p)).and_then(|t| snapshot_from_rollout(&t))
+        .filter(|(_, recorded, _)| recorded.unwrap_or(0) >= rollouts_since)
+    {
         Some((windows, recorded, plan)) => {
             let rec = recorded.unwrap_or(0);
             let fresh = rec > 0 && now_ms().saturating_sub(rec) <= CURRENT_FOR_MS;
             snap.status = if fresh { "ok" } else { "stale" }.into();
             snap.windows = windows;
             snap.fetched_at = rec; // the recorded time is what counts; the UI shows Updated N ago from it
+            let live_note = snap.note;
             snap.note = match plan {
                 Some(p) => format!("{} · from last Codex run", cap(&p)),
                 None => "from last Codex run".into(),
             };
-            if let Some(n) = live_note {
-                snap.note = format!("{n} · {}", snap.note);
+            if !live_note.is_empty() {
+                snap.note = format!("{live_note} · {}", snap.note);
             }
         }
         None => {
-            snap.status = if needs_auth {
-                "needsAuth"
-            } else if present() {
-                "none"
-            } else {
-                "absent"
+            if !present() {
+                snap.status = "absent".into();
+                snap.note.clear();
+            } else if snap.note.is_empty() {
+                snap.status = "none".into();
+                snap.note = "Codex has not recorded a usage snapshot yet".into();
             }
-            .into();
-            snap.note = match live_note {
-                Some(n) => n,
-                None if present() => "Codex has not recorded a usage snapshot yet".into(),
-                None => String::new(),
-            };
         }
     }
     snap
@@ -807,61 +772,14 @@ fn cap(s: &str) -> String {
     }
 }
 
-fn broadcast(app: &AppHandle, snap: UsageSnapshot) {
-    let st = app.state::<AppState>();
-    *st.codex.lock().unwrap() = snap.clone();
-    persist(&snap);
-    let _ = app.emit("codex", &snap);
-}
-
-pub fn start(app: AppHandle) {
-    std::thread::spawn(move || {
-        {
-            let st = app.state::<AppState>();
-            let snap = st.codex.lock().unwrap().clone();
-            let _ = app.emit("codex", &snap);
-        }
-        if !present() {
-            broadcast(&app, UsageSnapshot { status: "absent".into(), ..Default::default() });
-            // Codex is not installed: look again every 10 minutes
-            loop {
-                for _ in 0..600 {
-                    if REFRESH.swap(false, std::sync::atomic::Ordering::Relaxed) {
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_secs(1));
-                }
-                if present() {
-                    break;
-                }
-            }
-        }
-        loop {
-            let snap = read_once();
-            let hold = snap.backoff_until.saturating_sub(now_ms()) / 1000;
-            broadcast(&app, snap);
-            for _ in 0..POLL_SECS.max(hold) {
-                if REFRESH.swap(false, std::sync::atomic::Ordering::Relaxed) {
-                    break;
-                }
-                std::thread::sleep(Duration::from_secs(1));
-            }
-        }
-    });
-}
-
-/// For doctor: contains no secrets
+/// For doctor: include only availability and age, never a path or sign-in field.
 pub fn probe() -> String {
-    let auth = match load_credential() {
-        Some(c) => format!(
-            "auth.json usable{}{}",
-            if c.expired { " (access_token expired)" } else { "" },
-            c.plan.map(|p| format!(", plan={p}")).unwrap_or_default()
-        ),
-        None if auth_path().map(|p| p.is_file()).unwrap_or(false) => "auth.json present but has no token".to_string(),
-        None => "auth.json not found".to_string(),
+    let auth = match codex_home().and_then(|dir| load_credential(&dir)) {
+        Some(c) if c.expired => "expired",
+        Some(_) => "usable",
+        None => "unavailable",
     };
-    let exe = find_executable();
+    let exe = if find_executable().is_some() { "found" } else { "not found" };
     let roll = newest_rollout();
     let age = roll
         .as_ref()
@@ -870,12 +788,7 @@ pub fn probe() -> String {
         .and_then(|t| SystemTime::now().duration_since(t).ok())
         .map(|d| format!("{} min ago", d.as_secs() / 60))
         .unwrap_or_else(|| "?".into());
-    format!(
-        "Codex: {auth} | executable {} | newest rollout {} (modified {})",
-        exe.map(|p| p.display().to_string()).unwrap_or_else(|| "not found".into()),
-        roll.map(|p| p.display().to_string()).unwrap_or_else(|| "none".into()),
-        age
-    )
+    format!("Codex: login {auth} | executable {exe} | newest rollout modified {age}")
 }
 
 #[cfg(test)]
@@ -1287,7 +1200,7 @@ mod tests {
             }
         }).to_string();
 
-        merge_missing_secondary(&mut ws, Some(&rollout), now);
+        merge_missing_secondary(&mut ws, Some(&rollout), now, 0);
         assert_eq!(ids(&ws), ["primary", "secondary"]);
         assert_eq!(labels(&ws), ["Weekly limit", "Weekly limit"]);
         assert_eq!(groups(&ws), [None, Some("Spark")]);
@@ -1321,7 +1234,7 @@ mod tests {
             }
         }).to_string();
 
-        merge_missing_secondary(&mut ws, Some(&rollout), now);
+        merge_missing_secondary(&mut ws, Some(&rollout), now, 0);
         assert_eq!(ids(&ws), ["primary", "secondary"]);
         assert_eq!(groups(&ws), [None, None]);
         assert!((ws[1].used - 0.10).abs() < 1e-9);
@@ -1353,7 +1266,7 @@ mod tests {
             }
         }).to_string();
 
-        merge_missing_secondary(&mut ws, Some(&rollout), now);
+        merge_missing_secondary(&mut ws, Some(&rollout), now, 0);
         assert_eq!(ids(&ws), ["primary"]);
     }
 
@@ -1380,7 +1293,7 @@ mod tests {
             r#"{"rate_limits":{"secondary":{"used_percent":50}}}"#.to_string(), // missing timestamp
         ] {
             let mut ws = windows(live);
-            merge_missing_secondary(&mut ws, Some(&malformed), now);
+            merge_missing_secondary(&mut ws, Some(&malformed), now, 0);
             assert_eq!(ids(&ws), ["primary"], "malformed case: {malformed}");
         }
     }
@@ -1407,7 +1320,9 @@ mod tests {
             }
         }).to_string();
 
-        merge_missing_secondary(&mut ws, Some(&rollout), now);
+        merge_missing_secondary(&mut ws, Some(&rollout), now, now + 1);
+        assert_eq!(ids(&ws), ["primary"], "an earlier login cannot fill this week's reading");
+        merge_missing_secondary(&mut ws, Some(&rollout), now, 0);
         assert_eq!(ids(&ws), ["primary", "secondary"]);
         assert_eq!(groups(&ws), [None, None]);
         assert_eq!(ws[1].used, 0.75);

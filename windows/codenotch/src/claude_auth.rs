@@ -121,7 +121,7 @@ fn login_command(cli: &std::path::Path, profile_dir: &std::path::Path) -> Result
     Ok(cmd)
 }
 
-fn terminate(child: &mut Child) {
+pub(crate) fn terminate(child: &mut Child) {
     #[cfg(windows)] {
         use std::os::windows::process::CommandExt;
         use std::process::Stdio;
