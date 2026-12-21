@@ -90,16 +90,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The snapshots as the rings draw them: the vendor's own, with the weekly
     /// window leading where that is switched on, the fullest limit over that
-    /// where it is, and the daily pace laid over both where it is. One place, so the notch and the phone agree on what a
-    /// ring means. The menu bar and the alert watchers are deliberately fed the
-    /// vendor's own order instead — see their sink.
+    /// where it is, OpenCode's per-provider period over both when explicitly
+    /// chosen, and the daily pace laid over Claude where it is. One place, so
+    /// the notch and the phone agree on what a ring means. The menu bar and the
+    /// alert watchers are deliberately fed the vendor's own order instead — see
+    /// their sink.
     static func drawn(_ snapshots: [ProviderSnapshot], weekly: Bool, paced: Bool,
-                      fullest: Bool)
+                      fullest: Bool,
+                      openCodeRingPeriod: OpenCodeRingPeriod = .default)
     -> [ProviderSnapshot] {
         DailyPace.apply(
-            to: FullestHeadline.apply(
-                to: WeeklyHeadline.apply(to: snapshots, enabled: weekly),
-                enabled: fullest),
+            to: OpenCodeHeadline.apply(
+                to: FullestHeadline.apply(
+                    to: WeeklyHeadline.apply(to: snapshots, enabled: weekly),
+                    enabled: fullest),
+                period: openCodeRingPeriod),
             enabled: paced)
     }
 
@@ -1040,23 +1045,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Auto-order rides along after the derivations, so "most left"
             // means the window actually leading each ring.
             // The preferences ride as one publisher: `combineLatest` takes four
-            // publishers at most, and the snapshots plus the five display
-            // choices are six, so the two ring-lead choices are nested.
+            // publishers at most, so the ring-lead choices are nested.
+            let headlineOptions = preferences.$weeklyHeadline.combineLatest(
+                preferences.$fullestLimitHeadline,
+                preferences.$openCodeRingPeriod)
             let displayOptions = preferences.$claudeDailyPaceRing.combineLatest(
-                preferences.$weeklyHeadline.combineLatest(preferences.$fullestLimitHeadline),
+                headlineOptions,
                 preferences.$ringOrder, preferences.$hideDepletedAccounts)
             store.$notchSnapshots
                 .combineLatest(displayOptions)
                 .receive(on: RunLoop.main)
                 .sink { [weak fleet] snapshots, options in
-                    let (paced, (weekly, fullest), order, hideDepleted) = options
+                    let (paced, (weekly, fullest, openCodePeriod), order, hideDepleted) = options
                     // Before the derivations: the daily pace ring is advisory,
                     // not a spending gate, and judging off it would hide an
                     // account that overspent today's share while the session
                     // still has room.
                     let usable = hideDepleted ? snapshots.filter { !$0.isDepleted } : snapshots
                     var drawn = Self.drawn(usable, weekly: weekly, paced: paced,
-                                           fullest: fullest)
+                                           fullest: fullest,
+                                           openCodeRingPeriod: openCodePeriod)
                     switch order.canonical {
                     case .deficit:   drawn = ProviderOrder.byBurnDeficit(drawn, now: Date())
                     case .expiring:  drawn = ProviderOrder.byExpiringFirst(drawn, now: Date())
