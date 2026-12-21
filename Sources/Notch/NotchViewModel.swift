@@ -214,6 +214,7 @@ final class NotchViewModel: ObservableObject {
     @Published var weeklyRing: WeeklyRing = .off
     @Published var weeklyRingDashed: Bool = false
     @Published var weeklyReading: Bool = false
+    @Published var showUsageCadence: Bool = false
     @Published var watchLimit: Double = 0.50
     @Published var criticalLimit: Double = 0.70
     /// Mirrored from Settings like `surfaceStyle`, just below.

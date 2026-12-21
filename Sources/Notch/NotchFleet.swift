@@ -69,6 +69,7 @@ final class NotchFleet {
     private var weeklyRingDashed: Bool = false
     private var showsNotchReadings: Bool = true
     private var weeklyReading: Bool = false
+    private var showUsageCadence: Bool = false
     private var showsRemainingInNotch: Bool = false
     private var shutRingsWhenSpent: Bool = true
     private var autoHideMode: AutoHideMode = .onFullscreen
@@ -270,6 +271,13 @@ final class NotchFleet {
         self.weeklyRingDashed = weeklyRingDashed
         for model in models {
             model.weeklyRingDashed = weeklyRingDashed
+        }
+    }
+
+    func apply(showUsageCadence: Bool) {
+        self.showUsageCadence = showUsageCadence
+        for model in models {
+            model.showUsageCadence = showUsageCadence
         }
     }
 
@@ -588,6 +596,7 @@ final class NotchFleet {
         controller.model.weeklyRingDashed = weeklyRingDashed
         controller.model.showsNotchReadings = showsNotchReadings
         controller.model.weeklyReading = weeklyReading
+        controller.model.showUsageCadence = showUsageCadence
         controller.model.showsRemainingInNotch = showsRemainingInNotch
         controller.model.shutRingsWhenSpent = shutRingsWhenSpent
         controller.model.surfaceStyle = surfaceStyle
