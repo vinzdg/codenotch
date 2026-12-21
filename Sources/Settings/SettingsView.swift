@@ -2736,6 +2736,9 @@ private struct AccountRow: View {
             if provider.id == "venice" {
                 veniceKeyEntry
             }
+            if provider.id == "bf16" {
+                bf16KeyEntry
+            }
             if provider.id == "higgsfield" {
                 higgsfieldKeyEntry
             }
@@ -2899,6 +2902,41 @@ private struct AccountRow: View {
                 }
             }
             Text(L10n.t("Create a key at venice.ai › Settings › API. Not needed with VENICE_API_KEY exported. Stored in your login keychain."))
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, 2)
+    }
+
+    /// The API key input for bf16.ai. Stored in the keychain on Save, then a
+    /// refresh is triggered so the ring picks up the key without a relaunch.
+    @State private var bf16Key = ""
+    @State private var bf16KeySaved = false
+
+    private var bf16KeyEntry: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(L10n.t("bf16.ai API key"))
+                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                SecureField(L10n.t("Paste your key"), text: $bf16Key)
+                    .textContentType(.password)
+                    .textFieldStyle(.roundedBorder)
+                    .labelsHidden()
+                    .frame(maxWidth: 260)
+                Button(L10n.t("Save")) {
+                    guard !bf16Key.isEmpty else { return }
+                    BF16Credentials.storeAPIKey(bf16Key)
+                    bf16Key = ""
+                    bf16KeySaved = true
+                    _ = signIn(provider.id)
+                }
+                .disabled(bf16Key.isEmpty)
+                if bf16KeySaved {
+                    Text(L10n.t("Saved"))
+                        .foregroundStyle(.green)
+                }
+            }
+            Text(L10n.t("Create a key at bf16.ai › Dashboard › API Keys. Not needed with BF16_API_KEY exported. Stored in your login keychain."))
                 .foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
