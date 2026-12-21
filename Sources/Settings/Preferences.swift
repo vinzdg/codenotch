@@ -317,6 +317,12 @@ final class Preferences: ObservableObject {
         didSet { defaults.set(fullestLimitHeadline, forKey: Keys.fullestLimitHeadline) }
     }
 
+    /// Which OpenCode Go window leads the main ring. `default` follows the
+    /// provider default and global ring-lead preferences. See `OpenCodeHeadline`.
+    @Published var openCodeRingPeriod: OpenCodeRingPeriod {
+        didSet { defaults.set(openCodeRingPeriod.rawValue, forKey: Keys.openCodeRingPeriod) }
+    }
+
     /// Whether Spark and code-review Codex windows appear in the hover card.
     /// On by default so a first launch shows them; the ring still follows
     /// the main Codex window either way.
@@ -895,6 +901,7 @@ final class Preferences: ObservableObject {
         static let minimaxRegion = "minimaxRegion"
         static let qoderRegion = "qoderRegion"
         static let fullestLimitHeadline = "fullestLimitHeadline"
+        static let openCodeRingPeriod = "openCodeRingPeriod"
         static let antigravityHeadlineLimit = "antigravityHeadlineLimit"
         static let antigravityHeadlineModel = "antigravityHeadlineModel"
         static let showAntigravityOtherModels = "showAntigravityOtherModels"
@@ -1338,6 +1345,8 @@ final class Preferences: ObservableObject {
         // Off by default for the same reason: it changes what every ring means.
         self.weeklyHeadline = defaults.bool(forKey: Keys.weeklyHeadline)
         self.fullestLimitHeadline = defaults.bool(forKey: Keys.fullestLimitHeadline)
+        self.openCodeRingPeriod = defaults.string(forKey: Keys.openCodeRingPeriod)
+            .flatMap(OpenCodeRingPeriod.init(rawValue:)) ?? .default
         self.showCodexExtraLimits = Self.storedShowCodexExtraLimits(defaults: defaults)
         self.deepSeekPricingEnabled = defaults.object(forKey: Keys.deepSeekPricingEnabled) as? Bool ?? true
         if let data = defaults.data(forKey: Keys.deepSeekPricingSchedule),

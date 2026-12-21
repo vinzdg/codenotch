@@ -390,13 +390,15 @@ final class UsageStore: ObservableObject {
     var providerSummaries: [ProviderSummary] {
         let models = localModelSummaries
         let summaries = orderedProviders.flatMap { provider in
+            let reportedWindowIDs = snapshots.first { $0.id == provider.id }?.windows.map(\.id) ?? []
             let summary = ProviderSummary(kind: provider.kind, id: provider.id, name: provider.displayName,
                             glyph: provider.glyph,
                             customIconFilename: provider.customIconFilename,
                             account: disconnected.contains(provider.id) ? nil : provider.account(),
                             signIn: provider.signInRoute,
                             wasRefusedAccess: refusedAccess.contains(provider.id),
-                            needsSignInRenewal: needsRenewal.contains(provider.id))
+                            needsSignInRenewal: needsRenewal.contains(provider.id),
+                            reportedWindowIDs: reportedWindowIDs)
             return [summary] + models.filter { $0.sourceProviderID == provider.id }
         }
         return ProviderOrder.arrange(summaries, by: order, id: \.id)
