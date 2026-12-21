@@ -422,6 +422,12 @@ final class Preferences: ObservableObject {
         didSet { defaults.set(weeklyRingDashed, forKey: Keys.weeklyRingDashed) }
     }
 
+    /// Whether multi-cadence providers show three tiny pills under each ring
+    /// indicating 5-hour, weekly, or monthly cadence. Off by default.
+    @Published var showUsageCadence: Bool {
+        didSet { defaults.set(showUsageCadence, forKey: Keys.showUsageCadence) }
+    }
+
     /// Whether the reading under each ring adds the weekly ring's percentage,
     /// as "30%/70%". Only while the weekly ring is on.
     @Published var weeklyReading: Bool {
@@ -852,6 +858,7 @@ final class Preferences: ObservableObject {
         // A new key, so there is nothing under the old app name to migrate.
         static let weeklyRing = "weeklyRing"
         static let weeklyRingDashed = "weeklyRingDashed"
+        static let showUsageCadence = "showUsageCadence"
         static let showsNotchReadings = "showsNotchReadings"
         static let weeklyReading = "weeklyReading"
         static let shutRingsWhenSpent = "shutRingsWhenSpent"
@@ -1361,6 +1368,7 @@ final class Preferences: ObservableObject {
         // Off by default: an extra arc in a 44pt circle is a change to how
         // every reading looks, and nobody asked for it on their behalf.
         self.weeklyRingDashed = defaults.object(forKey: Keys.weeklyRingDashed) as? Bool ?? false
+        self.showUsageCadence = defaults.object(forKey: Keys.showUsageCadence) as? Bool ?? false
         self.showsNotchReadings = defaults.object(forKey: Keys.showsNotchReadings) as? Bool ?? true
         self.weeklyReading = defaults.object(forKey: Keys.weeklyReading) as? Bool ?? false
         // Off by default: it swaps what every meter means, and that is a

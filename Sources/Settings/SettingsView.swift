@@ -1225,6 +1225,12 @@ struct SettingsView: View {
                     Toggle(L10n.t("Weekly ring % in the reading"), isOn: $preferences.weeklyReading)
                 }
 
+                Toggle(L10n.t("Usage window cadence"), isOn: $preferences.showUsageCadence)
+                Text(L10n.t("Three tiny pills under each ring show whether the reading is a 5-hour, weekly, or monthly window. Shown only for providers with more than one window cadence."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
                 Toggle(L10n.t("Weekly limit as the main ring"), isOn: $preferences.weeklyHeadline)
                 Text(L10n.t("For every provider with a weekly limit beside a shorter one, the main ring shows the week. The shorter window moves to the thin ring and the card. Alerts, the menu bar and providers with no weekly limit are unchanged, and Claude's daily pace ring still leads when it is on."))
                     .font(.caption)
