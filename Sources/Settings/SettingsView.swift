@@ -2736,6 +2736,9 @@ private struct AccountRow: View {
             if provider.id == "venice" {
                 veniceKeyEntry
             }
+            if provider.id == "teamorouter" {
+                teamoRouterKeyEntry
+            }
             if provider.id == "higgsfield" {
                 higgsfieldKeyEntry
             }
@@ -2899,6 +2902,41 @@ private struct AccountRow: View {
                 }
             }
             Text(L10n.t("Create a key at venice.ai › Settings › API. Not needed with VENICE_API_KEY exported. Stored in your login keychain."))
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, 2)
+    }
+
+    /// The API key input for TeamoRouter. Stored in the keychain on Save, then a
+    /// refresh is triggered so the ring picks up the key without a relaunch.
+    @State private var teamoRouterKey = ""
+    @State private var teamoRouterKeySaved = false
+
+    private var teamoRouterKeyEntry: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(L10n.t("TeamoRouter API key"))
+                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                SecureField(L10n.t("Paste your key"), text: $teamoRouterKey)
+                    .textContentType(.password)
+                    .textFieldStyle(.roundedBorder)
+                    .labelsHidden()
+                    .frame(maxWidth: 260)
+                Button(L10n.t("Save")) {
+                    guard !teamoRouterKey.isEmpty else { return }
+                    TeamoRouterCredentials.storeSettingsKey(teamoRouterKey)
+                    teamoRouterKey = ""
+                    teamoRouterKeySaved = true
+                    _ = signIn(provider.id)
+                }
+                .disabled(teamoRouterKey.isEmpty)
+                if teamoRouterKeySaved {
+                    Text(L10n.t("Saved"))
+                        .foregroundStyle(.green)
+                }
+            }
+            Text(L10n.t("Create a key at teamorouter.com › Dashboard › API Keys. Not needed with TEAMOROUTER_API_KEY exported or Claude Code / OpenCode configured for TeamoRouter. Stored in your login keychain."))
                 .foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
