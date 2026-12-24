@@ -30,6 +30,9 @@ jobs:
       - name: Check local signing detection
         run: bash Scripts/test-signing.sh
 
+      - name: Check Homebrew cask
+        run: bash Scripts/test-cask.sh
+
       # Unsigned on purpose: no identity exists on a runner, and the tests
       # read fixtures rather than keychains — see `make test-ci`.
       - name: Run unit tests

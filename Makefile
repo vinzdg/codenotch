@@ -140,8 +140,9 @@ APP_NAME    := Codenotch
 # needs an app-specific password, so the label simply stays as it is.
 NOTARY_PROFILE := UsageNotch
 DMG := $(RELEASE_DIR)/$(APP_NAME).dmg
+CASK := Casks/codenotch.rb
 
-.PHONY: archive dmg notarize release verify-release publish
+.PHONY: archive dmg notarize release verify-release publish appcast cask
 
 # Release configuration, exported with the Developer ID identity. `xcodebuild
 # archive` + `-exportArchive` rather than a plain build: it re-signs the bundle
@@ -240,8 +241,16 @@ appcast: $(DMG)
 	$(SPARKLE_BIN)/generate_appcast $(PAGES_DIR) --download-url-prefix $(DOWNLOAD_PREFIX)
 	@echo "Publish by committing $(PAGES_DIR)/ and pushing."
 
-release: notarize verify-release appcast
+# Keep the Homebrew cask in sync with the notarized dmg that `make publish`
+# uploads to the v$(VERSION) GitHub release. Local only, like `appcast`:
+# commit Casks/codenotch.rb alongside site/ when cutting a release.
+cask: $(DMG)
+	@test -n "$(VERSION)" || (echo "No MARKETING_VERSION in project.yml" && exit 1)
+	bash Scripts/update-cask.sh "$(VERSION)" "$(DMG)" "$(CASK)"
+
+release: notarize verify-release appcast cask
 	@echo "Notarized: $(DMG)"
+	@echo "Publish by committing $(PAGES_DIR)/ and $(CASK), pushing, then running make publish."
 
 # The GitHub release page is where someone who has never installed the app
 # looks first; the appcast feed is only ever read by copies already running.
