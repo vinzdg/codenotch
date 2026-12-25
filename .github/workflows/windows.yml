@@ -1,0 +1,136 @@
+name: Windows
+
+# The port under windows/ is Rust, and CI and Package only ever run Xcode, so a
+# Windows change could merge on a green check that never compiled it. Its own
+# file, so those two stay about the Mac app.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'windows/**'
+      - '.github/workflows/windows.yml'
+  pull_request:
+    paths:
+      - 'windows/**'
+      - '.github/workflows/windows.yml'
+
+jobs:
+  build:
+    if: github.repository == 'vinzdg/codenotch'
+    name: Build and test
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v7
+
+      # First, and quick: cargo never reads the pages, so a syntax error in
+      # their script stays green through the build and ships as an empty
+      # window. Node is already on the runner.
+      - name: Check the UI pages parse
+        run: node scripts/check-ui-scripts.mjs
+
+      - name: Test update controls
+        run: node scripts/test-update-ui.cjs
+
+      - name: Test light surface theme
+        run: node --test test-light-surface.cjs
+
+      - name: Test the carried notch's spring and border
+        run: node --test test-carry.cjs
+
+      - name: Test Claude sign-in controls
+        run: node scripts/test-claude-auth-ui.cjs
+
+      - name: Test Claude quota freshness
+        run: node scripts/test-claude-quota-freshness.cjs
+      - name: Test account and taskbar controls
+        run: node --test test-accounts-taskbar.cjs
+
+      - name: Test Korean card localization
+        run: node --test scripts/test-ko-i18n.cjs
+
+      - name: Test Spanish card localization
+        run: node --test scripts/test-es-i18n.cjs
+
+      - name: Test a missing card string falls back to English
+        run: node --test scripts/test-ui-fallback.cjs
+
+      - name: Test notch percentage text
+        run: node scripts/test-notch-pct.cjs
+
+      - name: Test usage pace deficit
+        run: node --test test-deficit.cjs
+
+      - name: Test Qoder usage parsing
+        run: node test-qoder-usage.cjs
+
+      - name: Test Linux notch hover and contour
+        run: node --test scripts/test-linux-notch.cjs
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: windows/package-lock.json
+
+      - name: Test Settings layout at Windows display scales
+        run: |
+          npm ci
+          npx playwright install chromium
+          npm run test:settings-layout
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      # Tauri and the windows crate make a cold build several minutes long.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows
+
+      - name: Build
+        run: cargo build --locked
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Test Codex headline selection
+        run: node --test test-codex-headline.cjs
+
+      # Reported rather than enforced: the crate already carries warnings, and
+      # failing on them would hold every change hostage to that cleanup.
+      - name: Clippy
+        run: cargo clippy --all-targets --locked
+
+  # The same crate builds on Linux, where the Win32 paths compile out. Kept to a
+  # build and the tests: there is no runner with a desktop to show a notch on.
+  linux:
+    if: github.repository == 'vinzdg/codenotch'
+    name: Build and test (Linux)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install GTK and WebKit
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev \
+                                  libayatana-appindicator3-dev librsvg2-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows
+          key: linux
+
+      - name: Build
+        run: cargo build --locked
+
+      - name: Test
+        run: cargo test --locked
