@@ -122,7 +122,8 @@ enum OpenAIAPICosts {
             try await OpenAIAPIReporting.page(from: endpoint, key: key, start: start, end: end, cursor: cursor, session: session)
         }
         let today = Int(OpenAIAPIUsage.utc.startOfDay(for: end).timeIntervalSince1970)
-        let firstMissing = min(today, (report.daily.keys.max().map { $0 + 86400 } ?? Int(start.timeIntervalSince1970)))
+        let firstMissing = max(Int(start.timeIntervalSince1970),
+            min(today - 86400, report.daily.keys.max().map { $0 + 86400 } ?? Int(start.timeIntervalSince1970)))
         do {
             let usage = try await OpenAIAPIUsage.unpostedTextCosts(
                 key: key, start: Date(timeIntervalSince1970: Double(firstMissing)), end: end, session: session)
@@ -142,7 +143,7 @@ enum OpenAIAPICosts {
         var provisional = false
         for (day, cost) in usage.daily {
             let posted = report.daily[day] ?? 0
-            if report.daily[day] == nil || day == today {
+            if report.daily[day] == nil || day >= today - 86400 {
                 if cost > posted { total += cost - posted; provisional = true }
             }
         }

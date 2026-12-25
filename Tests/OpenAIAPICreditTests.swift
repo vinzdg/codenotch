@@ -198,8 +198,10 @@ final class OpenAIAPICreditTests: XCTestCase {
         let early = OpenAIAPICosts.Report(daily: [0: 20, day: 5])
         XCTAssertEqual(OpenAIAPICosts.reconciled(report: early, usage: usage, today: day).total,
                        Decimal(string: "30.56"))
+        XCTAssertEqual(OpenAIAPICosts.reconciled(report: early, usage: usage, today: day + 86400).total,
+                       Decimal(string: "30.56"))
         let settled = OpenAIAPICosts.Report(daily: [0: 20, day: 11])
-        XCTAssertEqual(OpenAIAPICosts.reconciled(report: settled, usage: usage, today: day + 86400).total, 31)
+        XCTAssertEqual(OpenAIAPICosts.reconciled(report: settled, usage: usage, today: day + 2 * 86400).total, 31)
     }
 
     func testUnknownModelDoesNotPretendToBeFullyPriced() async throws {
