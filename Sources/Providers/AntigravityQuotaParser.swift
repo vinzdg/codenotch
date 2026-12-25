@@ -98,7 +98,7 @@ enum AntigravityQuotaParser {
             self.buckets = try? container.decodeIfPresent([Bucket].self, forKey: .buckets)
             self.groups = try? container.decodeIfPresent([Group].self, forKey: .groups)
             self.quotaGroups = try? container.decodeIfPresent([Group].self, forKey: .quotaGroups)
-            // `agy -p /usage --output-format json` puts a TSV summary string in
+            // `agy usage --output-format json` puts a TSV summary string in
             // `"response"` while the local language server puts a GroupBody object
             // there, so tolerate a non-object value here.
             self.response = try? container.decodeIfPresent(GroupBody.self, forKey: .response)
