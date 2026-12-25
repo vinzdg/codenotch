@@ -19,6 +19,10 @@ final class OpenCodeActivityMonitor: ObservableObject, AgentActivityMonitor {
     private let isAlive: (Int32, Date) -> Bool
     private var timer: Timer?
     private var files: [String: OpenCodeActivityFile] = [:]
+    /// Decoded plugin state files keyed by path and `(inode, mtime, size)` so
+    /// 1-second rescans skip re-reading unchanged files while still checking
+    /// process liveness (#661).
+    private var decodedEnvelopes: [String: (stamp: FileStamp, envelope: OpenCodeActivityEnvelope?)] = [:]
     private var watchingSince: Double
 
     init(providerID: String, modelID: String = "", directory: URL = OpenCodeActivityMonitor.directory,
@@ -48,6 +52,7 @@ final class OpenCodeActivityMonitor: ObservableObject, AgentActivityMonitor {
         timer?.invalidate()
         timer = nil
         files.removeAll()
+        decodedEnvelopes.removeAll()
         sessions = []
     }
 
@@ -61,14 +66,34 @@ final class OpenCodeActivityMonitor: ObservableObject, AgentActivityMonitor {
             let rhs = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
             return lhs == rhs ? $0.path < $1.path : lhs > rhs
         }
+        let window = Array(candidates.prefix(512))
+        let seenPaths = Set(window.map(\.path))
+        decodedEnvelopes = decodedEnvelopes.filter { seenPaths.contains($0.key) }
+
         var found: [String: OpenCodeActivityEnvelope] = [:]
-        for url in candidates.prefix(512) {
+        for url in window {
             if found.count == 64 { break }
             guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isSymbolicLinkKey]),
                   values.isSymbolicLink != true, let size = values.fileSize, size <= 1_048_576,
-                  let data = try? Data(contentsOf: url), data.count <= 1_048_576,
-                  let envelope = try? JSONDecoder().decode(OpenCodeActivityEnvelope.self, from: data),
-                  envelope.isValid,
+                  let stamp = FileStamp.ofFile(atPath: url.path)
+            else { continue }
+
+            let envelope: OpenCodeActivityEnvelope?
+            if let cached = decodedEnvelopes[url.path], cached.stamp == stamp {
+                envelope = cached.envelope
+            } else {
+                let decoded: OpenCodeActivityEnvelope?
+                if let data = try? Data(contentsOf: url), data.count <= 1_048_576,
+                   let parsed = try? JSONDecoder().decode(OpenCodeActivityEnvelope.self, from: data),
+                   parsed.isValid {
+                    decoded = parsed
+                } else {
+                    decoded = nil
+                }
+                decodedEnvelopes[url.path] = (stamp, decoded)
+                envelope = decoded
+            }
+            guard let envelope,
                   isAlive(envelope.pid, Date(timeIntervalSince1970: envelope.startedAt / 1000))
             else { continue }
             found[url.path] = envelope
