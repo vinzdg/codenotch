@@ -1224,14 +1224,18 @@ fn set_scale(app: AppHandle, scale: f64) -> f64 {
     value
 }
 
-/// The saved choice as a window theme. `None` is "follow Windows", which is also what an
-/// unreadable value falls back to, and what a window gets when it is built without asking.
-pub fn theme_choice(app: &AppHandle) -> Option<tauri::Theme> {
+/// Return a validated name without keeping the settings lock across window calls.
+fn saved_theme(app: &AppHandle) -> &'static str {
     let st = app.state::<AppState>();
     let c = st.cfg.lock().unwrap();
-    match c.theme.as_str() {
+    config::theme_name(&c.theme)
+}
+
+/// Native windows use dark chrome for both translucent materials. None follows Windows.
+pub fn theme_choice(app: &AppHandle) -> Option<tauri::Theme> {
+    match saved_theme(app) {
         "light" => Some(tauri::Theme::Light),
-        "dark" => Some(tauri::Theme::Dark),
+        "dark" | "transparent" | "glass" => Some(tauri::Theme::Dark),
         _ => None,
     }
 }
@@ -1245,16 +1249,14 @@ pub fn theme_script(theme: &str) -> String {
     )
 }
 
-/// Which of the two appearances is actually on: the choice, or what Windows is set to when it is
-/// "system". Read from the notch window, whose theme tao keeps in step with Windows.
+/// Only System follows Windows. The WebView needs the material even when native chrome is dark.
 pub fn resolved_theme(app: &AppHandle) -> &'static str {
-    match theme_choice(app) {
-        Some(tauri::Theme::Light) => "light",
-        Some(tauri::Theme::Dark) => "dark",
-        _ => match app.get_webview_window("notch").and_then(|w| w.theme().ok()) {
+    match saved_theme(app) {
+        "system" => match app.get_webview_window("notch").and_then(|w| w.theme().ok()) {
             Some(tauri::Theme::Light) => "light",
             _ => "dark",
         },
+        name => name,
     }
 }
 
@@ -1297,7 +1299,7 @@ fn set_theme(app: AppHandle, theme: String) -> String {
     let value = {
         let st = app.state::<AppState>();
         let mut c = st.cfg.lock().unwrap();
-        if ["system", "light", "dark"].contains(&theme.as_str()) {
+        if config::theme_name(&theme) == theme {
             c.theme = theme;
             config::save(&c);
         }
@@ -2795,11 +2797,10 @@ mod tests {
 
     /// A name declared in one palette and not the other keeps its dark value under a light page —
     /// black ink on a black surface, and nothing in the build would say so, since nothing reads the
-    /// page. The two blocks are found by the ink they declare; `notch.html`'s third `:root` holds
-    /// ring metrics rather than colours.
+    /// page. The two base palettes declare ink. Material overrides inherit the dark palette.
     #[test]
     fn both_palettes_declare_the_same_names() {
-        let page = include_str!("../ui/notch.html");
+        let page = include_str!("../ui/notch-theme.css");
         let mut palettes: Vec<Vec<String>> = Vec::new();
         let mut rest = page;
         while let Some(at) = rest.find(":root") {
@@ -2835,7 +2836,7 @@ mod tests {
             }
             rest = &body[end..];
         }
-        assert_eq!(palettes.len(), 2, "one palette per appearance, dark and light");
+        assert_eq!(palettes.len(), 2, "dark and light base palettes");
         assert_eq!(palettes[0], palettes[1], "the two palettes declare different names");
         assert!(palettes[0].len() >= 15, "{:?} is too short to be the palette", palettes[0]);
     }

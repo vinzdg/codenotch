@@ -2,31 +2,9 @@
 <html>
 <head>
 <meta charset="UTF-8">
+<link rel="stylesheet" href="notch-theme.css">
 <style>
-  /* The palette. Dark is the notch as it has always been drawn; light is the same shapes in the
-     inks Settings already uses, plus the Mac's own light secondary (#6b6b6b, Palette.textSecondary).
-     Which of the two is drawn is Rust's answer to get_theme_resolved, never a guess made here. */
-  :root{
-    --pill:#000; --edge:#2e2e2e; --rest-edge:#5c5c5c; --card:#0a0a0a; --card-line:#242424; --card-rule:#1e1e1e;
-    --bar:#2d2d2d; --track:#303030; --hole:#2a2a2a;
-    --ample:#00FF88; --watch:#F2FF00; --crit:#FF3F00;
-    --ink:#ffffff; --ink-2:#e8e8ea; --ink-3:#c8c8c8; --ink-4:#b0b0b3; --ink-dim:#808080;
-    --btn:#252525; --btn-line:#555; --btn-hover:#383838; --btn-line-hover:#aaa;
-    --edge-w:2.5px; --aa-feather:0px;
-  }
-  /* Rust resolves the choice — Light, Dark, or what Windows is set to — and the page is told, rather
-     than reading prefers-color-scheme: correcting a live window's theme does not reliably reach
-     WebView2's own scheme, which left a dark page under a light Mica. */
-  :root[data-theme="light"]{
-    --pill:#f5f5f7; --edge:#d2d2d7; --rest-edge:#86868b; --card:#ffffff; --card-line:#e4e4e8; --card-rule:#e8e8ec;
-    --bar:rgba(0,0,0,.15); --track:rgba(0,0,0,.16); --hole:#ffffff;
-    /* Palette.ample and .watch carry a light value of their own; .critical is "already 3.5:1 on
-       white", in its words, so it is the one band that does not change. */
-    --ample:#00A356; --watch:#B08800; --crit:#FF3F00;
-    --ink:#1d1d1f; --ink-2:#1d1d1f; --ink-3:#3c3c43; --ink-4:#4a4a4f; --ink-dim:#6b6b6b;
-    --btn:#ffffff; --btn-line:#c6c6cc; --btn-hover:#f0f0f2; --btn-line-hover:#8e8e93;
-    --edge-w:2.5px; --aa-feather:0px;
-  }
+  :root{--edge-w:2.5px; --aa-feather:0px}
   .c-auth{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
   .c-auth button{font:inherit;font-size:11px;color:var(--ink);background:var(--btn);border:1px solid var(--btn-line);border-radius:7px;padding:6px 9px;cursor:pointer}
   .c-auth button:hover,.c-auth button:focus-visible{background:var(--btn-hover);border-color:var(--btn-line-hover)}
@@ -351,6 +329,13 @@
   #grip .dot{fill:var(--pill);stroke:var(--edge);stroke-width:var(--edge-w)}
   #grip .liquid .dot,#grip .liquid .core,#grip .liquid .neck{fill:#000;stroke:none}
   #gripGoo .rim{flood-color:var(--edge)} #gripGoo .fill{flood-color:var(--pill)}
+
+  /* The bevel overlays both the CSS and SVG contours without affecting hit testing. */
+  :root[data-theme="glass"] #root #pill,
+  :root[data-theme="glass"] .h-disc,
+  :root[data-theme="glass"] body:not([data-behind]) #rest{
+    background-image:var(--reflection,none);box-shadow:var(--bevel,none);
+  }
 </style>
 </head>
 <body>
@@ -571,7 +556,7 @@ readPalette();
    var() does not reach it. `dark` is the default the CSS already holds, so a failed ask changes
    nothing rather than leaving the page half-painted. */
 function applyTheme(name){
-  document.documentElement.dataset.theme = name === 'light' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = ['light','transparent','glass'].includes(name) ? name : 'dark';
   readPalette();
   renderRing();
   if(card&&card.classList.contains('show')) renderCard();

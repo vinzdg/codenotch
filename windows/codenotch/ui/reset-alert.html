@@ -3,12 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <title>Codenotch</title>
+<link rel="stylesheet" href="notch-theme.css">
 <style>
-  /* The same surface and ink tokens as the notch's hover card. */
-  :root{
-    --card:#0a0a0a;--line:#242424;--ink:#fff;--muted:#c8c8c8;--ample:#00ff88;
-    --button:#252525;--button-hover:#383838;--focus:#83baff;
-  }
+  :root{--line:var(--card-line);--muted:var(--ink-3);--button:var(--btn);--button-hover:var(--btn-hover);--focus:#83baff}
   :root[data-theme="light"]{
     --card:#fff;--line:#e4e4e8;--ink:#1d1d1f;--muted:#3c3c43;--ample:#007d42;
     --button:#f0f0f2;--button-hover:#e6e6e9;--focus:#0a7aff;
