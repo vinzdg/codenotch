@@ -40,7 +40,7 @@
 
   /* The pill on the right edge */
   #pill{
-    position:absolute;right:0;top:50%;transform:translateY(-50%);
+    position:absolute;right:0;top:calc(50% + var(--pill-shift, 0px));transform:translateY(-50%);
     width:70px;padding:18px 0;background:var(--pill);
     border-radius:20px 0 0 20px;
     /* Stays visible on dark wallpapers: a thin stroke plus a faint glow, the only outline when black sits on black */
@@ -171,7 +171,7 @@
   /* Top and bottom: the pill lies flat, so it is a row and its thickness comes from the cells rather
      than a fixed 70 px column. The card is centred under (or over) the hovered ring by `placeCard`. */
   body[data-edge="top"] #pill,body[data-edge="bottom"] #pill{
-    right:auto;left:50%;top:auto;transform:translateX(-50%);
+    right:auto;left:calc(50% + var(--pill-shift, 0px));top:auto;transform:translateX(-50%);
     flex-direction:row;width:auto;height:auto;padding:12px 18px;
     /* Both ends have a flare here, and each flare's edge line runs on into the pill's own: without this
        one, the far flare's line stopped short at the pill and stood out of it as a stub */
@@ -259,7 +259,7 @@
      wallpaper or a light one on a white page, so it has an edge of its own: at least 3:1 against the
      pill's fill in either palette, where --edge is 1.5:1. */
   #rest{position:absolute;box-sizing:border-box;background:var(--pill);border:var(--edge-w) solid var(--rest-edge);pointer-events:none;
-    right:0;top:50%;translate:0 -50%;width:10px;height:79px;border-right:none;border-radius:6px 0 0 6px;
+    right:0;top:calc(50% + var(--pill-shift, 0px));translate:0 -50%;width:10px;height:79px;border-right:none;border-radius:6px 0 0 6px;
     opacity:0;transition:opacity .16s ease,background-color .3s ease,border-color .3s ease}
   body.folded #rest{opacity:1;transition:opacity .2s ease .18s,background-color .3s ease,border-color .3s ease} /* arrives as the clip does */
   /* With Adaptive pill on, it follows what is behind it instead, as the iPhone's home indicator does:
@@ -268,7 +268,7 @@
   body[data-behind="dark"] #rest{--pill:#f5f5f7;--rest-edge:#86868b}
   body[data-behind="light"] #rest{--pill:#000;--rest-edge:#5c5c5c}
   body[data-edge="left"] #rest{right:auto;left:0;border-right:var(--edge-w) solid var(--rest-edge);border-left:none;border-radius:0 6px 6px 0}
-  body[data-edge="top"] #rest,body[data-edge="bottom"] #rest{right:auto;left:50%;top:auto;translate:-50% 0;width:79px;height:10px;border:var(--edge-w) solid var(--rest-edge)}
+  body[data-edge="top"] #rest,body[data-edge="bottom"] #rest{right:auto;left:calc(50% + var(--pill-shift, 0px));top:auto;translate:-50% 0;width:79px;height:10px;border:var(--edge-w) solid var(--rest-edge)}
   body[data-edge="top"] #rest{top:0;border-top:none;border-radius:0 0 6px 6px}
   body[data-edge="bottom"] #rest{bottom:0;border-bottom:none;border-radius:6px 6px 0 0}
   /* The rings leave by fading and sliding a little toward the edge, one after another — the Mac's
@@ -305,6 +305,10 @@
   /* The quarter that faces the fillet: up and outward past the far end on the right */
   body[data-edge="left"] #orb,body[data-edge="top"] #orb{--arc:180deg}
   body[data-edge="bottom"] #orb{--arc:90deg}
+  /* Near the far corner the handles move to the other end of the pill: turn the resting arc over too. */
+  body[data-edge="right"] #orb.flipped{--arc:90deg}
+  body[data-edge="left"] #orb.flipped,body[data-edge="top"] #orb.flipped{--arc:0deg}
+  body[data-edge="bottom"] #orb.flipped{--arc:270deg}
   @media (prefers-reduced-motion: reduce){.handle > *{transition:none}}
   /* Carried, the orb's parts are drawn frame by frame from the carry's times (drawCarriedHandle) */
   .handle.carried > *{transition:none}
@@ -661,6 +665,31 @@ function applyInsets(v){
 // Pushed on every placement, and asked for once in case the placement happened before this page was listening
 listen('notch_insets',e=>applyInsets(e.payload)).catch(()=>{});
 invoke('get_notch_insets').then(applyInsets).catch(()=>{});
+/* Where the pill's centre sits in the fixed-length window (Rust's notch_slide, CSS px). The window
+   stops at the work area's ends, so away from the middle the pill slides inside it instead of the
+   whole window hanging off screen; this is what lets it reach a corner. Clamped by the pill's own
+   half-length so the whole pill stays visible. */
+let slideTarget=null;
+function layoutSlide(){
+  if(CARD_ONLY) return;
+  const L=edgeIsVertical()?innerHeight:innerWidth;
+  if(!(L>0)) return;
+  let center=L/2;
+  if(slideTarget!=null){
+    const half=(edgeIsVertical()?pill.offsetHeight:pill.offsetWidth)/2||0;
+    center=Math.min(Math.max(slideTarget,half),L-half);
+  }
+  document.documentElement.style.setProperty('--pill-shift',(center-L/2)+'px');
+}
+function applySlide(v){
+  slideTarget=(typeof v==='number'&&Number.isFinite(v))?v:null;
+  layoutSlide();
+  if(CARD_ONLY) return;
+  if(card&&card.classList.contains('show')) placeCard();
+  reportHot();
+}
+listen('notch_slide',e=>applySlide(e.payload)).catch(()=>{});
+invoke('get_notch_slide').then(applySlide).catch(()=>{});
 function applyEdge(e){
   if(CARD_ONLY) return;
   const next=(e==='left'||e==='top'||e==='bottom')?e:'right';
@@ -670,6 +699,7 @@ function applyEdge(e){
   // The window changes shape with the edge, and so does the width the zoom correction measures against
   reportDpr();
   // The pill changes shape, so both the hot rectangles and the card's anchor have to be measured again
+  layoutSlide();
   if(card&&card.classList.contains('show')) placeCard();
   reportHot();
 }
@@ -1761,6 +1791,7 @@ function renderRing(){
     glyph.classList.toggle('dim', !!(h && h.used>=1));
     wrap.classList.toggle('stale', staleOf(p.snap));
   }
+  if(typeof layoutSlide==='function') layoutSlide();
   reportHot(); // a provider appearing or leaving resizes the pill
 }
 
@@ -2059,7 +2090,7 @@ function reportDpr(settled){
 // Not measured yet: the width to measure against depends on the edge, and only Rust knows it. The
 // ask is at the bottom of this file and answers in a round trip; measuring first would zoom a flat
 // window by 520/360 for that moment.
-window.addEventListener('resize',()=>{clearTimeout(window._dprT);window._dprT=setTimeout(()=>{reportDpr(true);reportHot();},120);});
+window.addEventListener('resize',()=>{clearTimeout(window._dprT);window._dprT=setTimeout(()=>{reportDpr(true);layoutSlide();reportHot();},120);});
 matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener('change',()=>reportDpr());
 // A landing on a screen at another scale: empty the page, which leaves the transparent window
 // invisible while it is resized and re-zoomed, and say so once that has painted — hiding the window
@@ -2243,7 +2274,13 @@ function put(el,x,y,z){
   return {x,y,reach:HANDLE_REACH*z};
 }
 // The orb hangs off the pill's far end on every edge, so away from the notch is on along the edge
-const away=()=>edgeIsVertical()?[0,1]:[1,0];
+// - unless the pill has reached the far corner and the handles moved to its other end.
+let handleFlipped=false;
+const away=()=>{
+  const [dx,dy]=edgeIsVertical()?[0,1]:[1,0];
+  const f=handleFlipped?-1:1;
+  return [dx*f,dy*f];
+};
 function placeHandles(){
   const r=pill.getBoundingClientRect();
   if(!r.width) return false;
@@ -2252,9 +2289,23 @@ function placeHandles(){
   const R=(parseFloat(getComputedStyle(pill).getPropertyValue('--fillet'))||38.7)*z;
   // The fillet's centre: the corner of its square diagonally opposite the one on the screen edge. The
   // square is placed from the pill's padding box, so the border at that end is not part of it
-  const cs=getComputedStyle(pill), bb=(parseFloat(cs.borderBottomWidth)||0)*z, br=(parseFloat(cs.borderRightWidth)||0)*z;
-  const far=notchEdge==='left'?[r.left+R,r.bottom-bb+R]:notchEdge==='top'?[r.right-br+R,r.top+R]
-    :notchEdge==='bottom'?[r.right-br+R,r.bottom-R]:[r.right-R,r.bottom-bb+R];
+  const cs=getComputedStyle(pill);
+  const bt=(parseFloat(cs.borderTopWidth)||0)*z, bb=(parseFloat(cs.borderBottomWidth)||0)*z;
+  const bl=(parseFloat(cs.borderLeftWidth)||0)*z, br=(parseFloat(cs.borderRightWidth)||0)*z;
+  const padTop=r.top+bt, padBottom=r.bottom-bb, padLeft=r.left+bl, padRight=r.right-br;
+  const plus=notchEdge==='left'?[padLeft+R,padBottom+R]:notchEdge==='top'?[padRight+R,padTop+R]
+    :notchEdge==='bottom'?[padRight+R,padBottom-R]:[padRight-R,padBottom+R];
+  const minus=notchEdge==='left'?[padLeft+R,padTop-R]:notchEdge==='top'?[padLeft-R,padTop+R]
+    :notchEdge==='bottom'?[padLeft-R,padBottom-R]:[padRight-R,padTop-R];
+  // Past the far end there must be room for the orb and the whole dotted grip, or the buttons move
+  // to the other end of the pill (near a corner the window itself ends there).
+  const L=edgeIsVertical()?innerHeight:innerWidth;
+  const plusRoom=L-(edgeIsVertical()?plus[1]:plus[0]);
+  const minusRoom=edgeIsVertical()?minus[1]:minus[0];
+  const need=(GRIP_REACH+GRIP_HOT+2)*z;
+  handleFlipped=plusRoom<need&&minusRoom>plusRoom;
+  const far=handleFlipped?minus:plus;
+  orb.classList.toggle('flipped',handleFlipped);
   orbAt=put(orb,far[0],far[1],z);
   grip.style.left=(far[0]/z)+'px'; grip.style.top=(far[1]/z)+'px';
   grip.classList.add('placed');
@@ -2485,7 +2536,12 @@ const ARC_DIVIDES=340, ARC_RETURN=400, ARC_QUICK=260, TURNS_BACK=500;
 const ARC_DIVIDE=bezier(.35,0,.25,1), EASE_IN_OUT=bezier(.42,0,.58,1), EASE_OUT=bezier(0,0,.58,1), RELEASE=bezier(.3,0,.2,1);
 let arcSep=1, arcRun=null, arcHome=-Infinity, release=null, tuckTimer=null;
 // Into the notch from the fillet's centre: the middle of the quarter the arc lies in
-function pocket(){ const s=Math.SQRT1_2; return notchEdge==='right'?[s,-s]:notchEdge==='bottom'?[-s,s]:[-s,-s]; }
+function pocket(){
+  const s=Math.SQRT1_2;
+  const p=notchEdge==='right'?[s,-s]:notchEdge==='bottom'?[-s,s]:[-s,-s];
+  if(handleFlipped){ if(edgeIsVertical()) p[1]=-p[1]; else p[0]=-p[0]; }
+  return p;
+}
 
 /* The part `a` to `b` (0 to 1) of the quarter circle facing `m` round the fillet's centre, `r` out
    and moved by (sx, sy): the Mac's FlareArc, whose flare is a circle here */

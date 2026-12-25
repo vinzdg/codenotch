@@ -342,6 +342,10 @@ fn work_insets(s: &Screen, x: i32, y: i32, ww: i32, wh: i32) -> [i32; 4] {
 
 /// The last insets pushed to the page, in its CSS px, for a page that asks before it was listening.
 static NOTCH_INSETS: Mutex<[f64; 4]> = Mutex::new([0.0; 4]);
+/// Where the pill's centre sits along the window, in CSS px from the window's start (0..NOTCH_LONG).
+/// The window keeps its fixed length and stops at the work area's ends; away from the middle the pill
+/// slides inside it so it can still reach a corner, and the handles flip to the side with room.
+static NOTCH_SLIDE: Mutex<Option<f64>> = Mutex::new(None);
 
 /// Pins the notch to the configured edge of the configured monitor.
 /// The notch window's logical size for an edge.
@@ -416,6 +420,16 @@ pub fn place_notch(app: &AppHandle) {
         let insets = work_insets(&mon, placed.0, placed.1, placed.2, placed.3).map(|v| v as f64 / css);
         *NOTCH_INSETS.lock().unwrap() = insets;
         let _ = w.emit("notch_insets", insets);
+        // Where the pill's centre falls inside the fixed-length window: the page keeps the pill
+        // within its own half-length of the window's ends, so at ratio 0/1 it lands flush in a corner.
+        let (ax, ay, aw, ah) = mon.area();
+        let slide = if config::edge_is_vertical(&edge) {
+            (ah as f64 * ratio - (placed.1 - ay) as f64) / css
+        } else {
+            (aw as f64 * ratio - (placed.0 - ax) as f64) / css
+        };
+        *NOTCH_SLIDE.lock().unwrap() = Some(slide);
+        let _ = w.emit("notch_slide", slide);
         // Placement log line: the first thing to check when the notch is not visible. Appended, not
         // overwritten (#240) — place_notch runs after every drag as well as at startup, and a
         // truncating write wiped the rest of the session's diagnostic trail on every drag.
@@ -1908,6 +1922,11 @@ fn get_notch_insets() -> [f64; 4] {
     *NOTCH_INSETS.lock().unwrap()
 }
 
+#[tauri::command]
+fn get_notch_slide() -> Option<f64> {
+    *NOTCH_SLIDE.lock().unwrap()
+}
+
 /// Which screen edge the notch is pinned to.
 #[tauri::command]
 fn get_notch_edge(app: AppHandle) -> String {
@@ -2423,6 +2442,7 @@ fn main() {
             reset_notch_position,
             get_notch_edge,
             get_notch_insets,
+            get_notch_slide,
             set_notch_edge,
             get_monitors,
             set_notch_monitor,
