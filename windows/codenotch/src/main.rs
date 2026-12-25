@@ -1431,72 +1431,10 @@ pub(crate) fn snapshot_of(app: &AppHandle, id: &str) -> usage::UsageSnapshot {
     }
 }
 
-/// A provider's ring as a whole percentage, for the tray icon and the settings picker. A count
-/// window has no percentage to draw, so it is a dash.
-pub(crate) fn antigravity_composite_fraction(windows: &[usage::LimitWindow]) -> Option<f64> {
-    let is_argon = |w: &usage::LimitWindow| {
-        w.id.to_lowercase().contains("argon") || w.label.to_lowercase().contains("argon")
-    };
-    let is_claude_5h = |w: &usage::LimitWindow| {
-        !is_argon(w)
-            && (w.id.to_lowercase().contains("claude")
-                || w.id.to_lowercase().contains("gpt")
-                || w.id.to_lowercase().contains("3p")
-                || w.group.as_deref().unwrap_or("").to_lowercase().contains("claude"))
-            && (lane_is(w, "5h")
-                || w.id.to_lowercase().contains("five hour")
-                || w.id.to_lowercase().contains("5h"))
-    };
-    let is_gemini_5h = |w: &usage::LimitWindow| {
-        (w.id.to_lowercase().contains("gemini")
-            || w.group.as_deref().unwrap_or("").to_lowercase().contains("gemini"))
-            && (lane_is(w, "5h")
-                || w.id.to_lowercase().contains("five hour")
-                || w.id.to_lowercase().contains("5h"))
-    };
-
-    let w_argon = windows.iter().find(|w| is_argon(w));
-    let w_claude = windows.iter().find(|w| is_claude_5h(w));
-    let w_gemini = windows.iter().find(|w| is_gemini_5h(w));
-
-    let mut sum = 0.0f64;
-    let mut total_weight = 0.0f64;
-
-    if let Some(w) = w_argon {
-        if w.used.is_finite() {
-            sum += 0.25 * w.used.clamp(0.0, 1.0);
-            total_weight += 0.25;
-        }
-    }
-    if let Some(w) = w_claude {
-        if w.used.is_finite() {
-            sum += 0.25 * w.used.clamp(0.0, 1.0);
-            total_weight += 0.25;
-        }
-    }
-    if let Some(w) = w_gemini {
-        if w.used.is_finite() {
-            sum += 0.50 * w.used.clamp(0.0, 1.0);
-            total_weight += 0.50;
-        }
-    }
-
-    if total_weight > 0.0 {
-        Some((sum / total_weight).clamp(0.0, 1.0))
-    } else {
-        None
-    }
-}
-
 pub(crate) fn ring_fraction(app: &AppHandle, provider: &str) -> Option<f64> {
     let snap = snapshot_of(app, provider);
     if snap.status == "absent" {
         return None;
-    }
-    if provider == "gemini" {
-        if let Some(f) = antigravity_composite_fraction(&snap.windows) {
-            return Some(f);
-        }
     }
     let (limit, model) = {
         let st = app.state::<AppState>();
@@ -2527,7 +2465,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        antigravity_composite_fraction, cursor_in_hot, glide_curve, notch_window_size, provider_page, ring_window,
+        cursor_in_hot, glide_curve, notch_window_size, provider_page, ring_window,
         work_insets, Screen, HOT_PAD, NOTCH_W, TRAY_PROVIDER_IDS,
     };
     use crate::usage::LimitWindow;
@@ -2894,37 +2832,5 @@ mod tests {
     fn a_request_count_still_leads_when_it_is_all_there_is() {
         let requests = LimitWindow { id: "requests".into(), count: Some(79), ..Default::default() };
         assert_eq!(pick("gemini", std::slice::from_ref(&requests)), Some("requests"));
-    }
-
-    #[test]
-    fn antigravity_composite_fraction_uses_25_argon_25_claude_50_gemini_5h() {
-        let windows = [
-            LimitWindow {
-                id: "Claude and GPT models Argon Weekly Limit".into(),
-                label: "Argon".into(),
-                used: 0.40,
-                ..Default::default()
-            },
-            LimitWindow {
-                id: "Claude and GPT models Five Hour Limit".into(),
-                label: "Claude/GPT · 5h".into(),
-                used: 0.20,
-                ..Default::default()
-            },
-            LimitWindow {
-                id: "Gemini Models Five Hour Limit".into(),
-                label: "Gemini Models · 5h".into(),
-                used: 0.10,
-                ..Default::default()
-            },
-            LimitWindow {
-                id: "Gemini Models Weekly Limit".into(),
-                label: "Gemini Models · Weekly".into(),
-                used: 0.90,
-                ..Default::default()
-            },
-        ];
-        let frac = antigravity_composite_fraction(&windows).expect("composite fraction");
-        assert!((frac - 0.20).abs() < 1e-5);
     }
 }
