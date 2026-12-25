@@ -1605,34 +1605,6 @@ function headlineOf(snap,id){
   if(id==='mistral') return ws[0];
   // The context window is WorkBuddy's only real share of a limit; its credits row carries no arc
   if(id==='workbuddy') return byId('context')||ws.find(w=>w.count==null&&w.amount==null)||ws[0];
-  const isArgon=w=>(w.id&&w.id.toLowerCase().includes('argon'))||(w.label&&w.label.toLowerCase().includes('argon'));
-  const isClaude5h=w=>!isArgon(w)&&((w.id&&(w.id.toLowerCase().includes('claude')||w.id.toLowerCase().includes('gpt')||w.id.toLowerCase().includes('3p')))||(w.group&&w.group.toLowerCase().includes('claude')))&&laneIs(w,'5h');
-  const isGemini5h=w=>((w.id&&w.id.toLowerCase().includes('gemini'))||(w.group&&w.group.toLowerCase().includes('gemini')))&&laneIs(w,'5h');
-  const wArgon=ws.find(isArgon);
-  const wClaude=ws.find(isClaude5h);
-  const wGemini=ws.find(isGemini5h);
-  let totalWeight=0, sum=0;
-  const resets=[];
-  if(wArgon && typeof wArgon.used==='number' && Number.isFinite(wArgon.used)){
-    sum+=0.25*Math.min(Math.max(wArgon.used,0),1);
-    totalWeight+=0.25;
-    if(wArgon.resets_at) resets.push(wArgon.resets_at);
-  }
-  if(wClaude && typeof wClaude.used==='number' && Number.isFinite(wClaude.used)){
-    sum+=0.25*Math.min(Math.max(wClaude.used,0),1);
-    totalWeight+=0.25;
-    if(wClaude.resets_at) resets.push(wClaude.resets_at);
-  }
-  if(wGemini && typeof wGemini.used==='number' && Number.isFinite(wGemini.used)){
-    sum+=0.50*Math.min(Math.max(wGemini.used,0),1);
-    totalWeight+=0.50;
-    if(wGemini.resets_at) resets.push(wGemini.resets_at);
-  }
-  if(totalWeight>0){
-    const used=Math.min(Math.max(sum/totalWeight,0),1);
-    const resets_at=resets.length?Math.min(...resets):null;
-    return {id:'antigravity-total',label:'Total',used,resets_at,duration_ms:5*3600*1000};
-  }
   const fam=ws.filter(w=>laneFamily(w)===agPrefs.model), lanes=fam.length?fam:ws;
   if(agPrefs.limit!=='automatic'){ const w=tightestOf(lanes.filter(w=>laneIs(w,agPrefs.limit))); if(w) return w; }
   return tightestOf(lanes.filter(w=>w.used<1))||tightestOf(lanes)||lanes[0];

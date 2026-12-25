@@ -176,17 +176,7 @@ fn indicator(item: &Item, cfg: &Config, appearance: &Appearance, now: u64) -> In
     let snap = &item.snapshot;
     let current = |window: &&LimitWindow| item.provider != "claude" || claude_current(snap, window, now);
     let head = item.headline_id.as_deref().and_then(|id| by_id(&snap.windows, id)).filter(current);
-    let composite = if item.provider == "gemini" {
-        crate::antigravity_composite_fraction(&snap.windows).map(|used| LimitWindow {
-            id: "antigravity-total".into(),
-            label: "Total".into(),
-            used,
-            ..Default::default()
-        })
-    } else {
-        None
-    };
-    let effective_head = composite.as_ref().or(head);
+    let effective_head = head;
     let work_state = match item.work_state.as_str() { "busy" => "busy", "waiting" => "waiting", _ => "idle" };
     // Inside, the weekly ring shares its gap with the activity arc, so it stands down while that shows.
     let ring_on = match appearance.weekly_ring.as_str() { "outside" => true, "inside" => work_state == "idle", _ => false };
