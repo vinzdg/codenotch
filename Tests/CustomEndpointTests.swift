@@ -941,6 +941,131 @@ final class CustomEndpointTests: XCTestCase {
         }
     }
 
+    func testCurrencyBudgetDisplayRemainingStoresSpentFraction() async throws {
+        let network = presetNetwork { _ in (200, Data(#"{"data":[]}"#.utf8)) }
+
+        let cases: [(spend: Double, used: Double, remText: String, usedText: String, depleted: Bool, pacePoints: Double, deficit: Bool)] = [
+            (0.0, 0.0, "100%", "0%", false, -50.0, false),
+            (2.0, 0.02, "98%", "2%", false, -48.0, false),
+            (100.0, 1.0, "0%", "100%", true, 50.0, true),
+        ]
+
+        for item in cases {
+            let endpoint = CustomEndpoint(
+                name: "Currency",
+                baseURL: "https://api.example.test/v1",
+                trackingUnit: .currency,
+                monthlyBudgetUSD: 100.0,
+                currentSpendUSD: item.spend,
+                displayRemaining: true,
+                showCurrency: false
+            )
+            let provider = CustomEndpointProvider(endpoint: endpoint, network: network, endpointLoader: { _ in endpoint })
+            let snapshot = try await provider.fetchSnapshot()
+            let window = try XCTUnwrap(snapshot.headline)
+
+            XCTAssertEqual(window.id, "monthly-budget")
+            XCTAssertEqual(window.usedFraction ?? -1, item.used, accuracy: 0.001)
+            XCTAssertNil(window.bandOverride)
+            XCTAssertEqual(window.label, L10n.t("Remaining Budget"))
+            let expectedAmount = String(format: "$%.2f", 100.0 - item.spend)
+            XCTAssertEqual(window.usedText, expectedAmount)
+            XCTAssertEqual(window.detail, String(format: L10n.t("%@ / %@ remaining"), expectedAmount, "$100.00"))
+            XCTAssertEqual(snapshot.isDepleted, item.depleted)
+            XCTAssertEqual(snapshot.headlineText(showingRemaining: true), item.remText)
+            XCTAssertEqual(snapshot.headlineText(showingRemaining: false), item.usedText)
+
+            let resetsAt = try XCTUnwrap(window.resetsAt)
+            let midCycle = resetsAt.addingTimeInterval(-15 * 86400)
+            let pace = try XCTUnwrap(window.usagePace(now: midCycle))
+            XCTAssertEqual(pace.isDeficit, item.deficit)
+            XCTAssertEqual(pace.percentagePoints, item.pacePoints, accuracy: 0.1)
+        }
+    }
+
+    func testTokenBudgetDisplayRemainingStoresSpentFraction() async throws {
+        let network = presetNetwork { _ in (200, Data(#"{"data":[]}"#.utf8)) }
+
+        let cases: [(usedM: Double, used: Double, remText: String, usedText: String, depleted: Bool, pacePoints: Double, deficit: Bool)] = [
+            (25.0, 0.25, "75%", "25%", false, -25.0, false),
+            (100.0, 1.0, "0%", "100%", true, 50.0, true),
+        ]
+
+        for item in cases {
+            let endpoint = CustomEndpoint(
+                name: "Tokens",
+                baseURL: "https://api.example.test/v1",
+                trackingUnit: .tokens,
+                monthlyBudgetTokensM: 100.0,
+                currentTokensUsedM: item.usedM,
+                displayRemaining: true,
+                showCurrency: false
+            )
+            let provider = CustomEndpointProvider(endpoint: endpoint, network: network, endpointLoader: { _ in endpoint })
+            let snapshot = try await provider.fetchSnapshot()
+            let window = try XCTUnwrap(snapshot.headline)
+
+            XCTAssertEqual(window.id, "token-budget")
+            XCTAssertEqual(window.usedFraction ?? -1, item.used, accuracy: 0.001)
+            XCTAssertNil(window.bandOverride)
+            XCTAssertEqual(window.label, L10n.t("Remaining Tokens"))
+            let expectedAmount = CustomEndpoint.formatTokenMillions(100.0 - item.usedM)
+            XCTAssertEqual(window.usedText, expectedAmount)
+            XCTAssertEqual(window.detail, String(format: L10n.t("%@ / %@ tokens remaining"), expectedAmount, "100M"))
+            XCTAssertEqual(snapshot.isDepleted, item.depleted)
+            XCTAssertEqual(snapshot.headlineText(showingRemaining: true), item.remText)
+            XCTAssertEqual(snapshot.headlineText(showingRemaining: false), item.usedText)
+
+            let resetsAt = try XCTUnwrap(window.resetsAt)
+            let midCycle = resetsAt.addingTimeInterval(-15 * 86400)
+            let pace = try XCTUnwrap(window.usagePace(now: midCycle))
+            XCTAssertEqual(pace.isDeficit, item.deficit)
+            XCTAssertEqual(pace.percentagePoints, item.pacePoints, accuracy: 0.1)
+        }
+    }
+
+    func testBudgetDisplaySpentKeepsSpentCopyAndFraction() async throws {
+        let network = presetNetwork { _ in (200, Data(#"{"data":[]}"#.utf8)) }
+
+        let currencyEndpoint = CustomEndpoint(
+            name: "Currency Spent",
+            baseURL: "https://api.example.test/v1",
+            trackingUnit: .currency,
+            monthlyBudgetUSD: 100.0,
+            currentSpendUSD: 25.0,
+            displayRemaining: false,
+            showCurrency: false
+        )
+        let currencySnap = try await CustomEndpointProvider(
+            endpoint: currencyEndpoint, network: network, endpointLoader: { _ in currencyEndpoint }
+        ).fetchSnapshot()
+        let currencyWindow = try XCTUnwrap(currencySnap.headline)
+        XCTAssertEqual(currencyWindow.usedFraction ?? -1, 0.25, accuracy: 0.001)
+        XCTAssertNil(currencyWindow.bandOverride)
+        XCTAssertEqual(currencyWindow.label, L10n.t("Monthly Budget"))
+        XCTAssertEqual(currencyWindow.usedText, "$25.00")
+        XCTAssertEqual(currencyWindow.detail, "$25.00 / $100.00")
+
+        let tokenEndpoint = CustomEndpoint(
+            name: "Tokens Spent",
+            baseURL: "https://api.example.test/v1",
+            trackingUnit: .tokens,
+            monthlyBudgetTokensM: 100.0,
+            currentTokensUsedM: 40.0,
+            displayRemaining: false,
+            showCurrency: false
+        )
+        let tokenSnap = try await CustomEndpointProvider(
+            endpoint: tokenEndpoint, network: network, endpointLoader: { _ in tokenEndpoint }
+        ).fetchSnapshot()
+        let tokenWindow = try XCTUnwrap(tokenSnap.headline)
+        XCTAssertEqual(tokenWindow.usedFraction ?? -1, 0.40, accuracy: 0.001)
+        XCTAssertNil(tokenWindow.bandOverride)
+        XCTAssertEqual(tokenWindow.label, L10n.t("Monthly Tokens"))
+        XCTAssertEqual(tokenWindow.usedText, "40M")
+        XCTAssertEqual(tokenWindow.detail, String(format: L10n.t("%@ / %@ tokens"), "40M", "100M"))
+    }
+
     private func presetNetwork(_ handler: @escaping (URLRequest) -> (Int, Data)) -> CustomEndpointNetwork {
         PresetUsageStubProtocol.handler = handler
         let configuration = URLSessionConfiguration.ephemeral
