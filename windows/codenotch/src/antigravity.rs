@@ -9,7 +9,10 @@
 //!   1. Local bridge: find the IDE's `language_server*` process or, in newer builds and in VS Code's
 //!      Antigravity extension, `agy.exe --hub` (its command line carries `--csrf_token <t>` or
 //!      `--csrf_token=<t>`; the port is random at runtime, and can only be found in the listening
-//!      table; it opens two ports and only one answers this RPC, so both are tried),
+//!      table; it opens two ports and only one answers this RPC, so both are tried). Newer
+//!      servers hide the token from the command line and write
+//!      `~/.gemini/antigravity*/daemon/hub_<port>.json` instead (`csrfToken` with `httpsPort`,
+//!      or `httpPort` over plain HTTP when 2.43+ leaves `httpsPort` at 0),
 //!      POST `https://127.0.0.1:<port>/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary`
 //!      with header `x-codeium-csrf-token: <t>` (Antigravity sits on the Codeium stack; the header
 //!      name never changed) and body `{"forceRefresh":true}` (otherwise the server answers from
@@ -165,6 +168,8 @@ fn legacy_present() -> bool {
 struct Endpoint {
     ports: Vec<u16>,
     csrf: String,
+    /// false for the plain-HTTP hub port newer Antigravity builds publish (`httpPort`).
+    tls: bool,
 }
 
 fn run_hidden(program: &str, args: &[&str]) -> String {
@@ -203,7 +208,7 @@ fn discover() -> Option<Endpoint> {
     if ports.is_empty() {
         return None;
     }
-    Some(Endpoint { ports, csrf })
+    Some(Endpoint { ports, csrf, tls: true })
 }
 
 /// The newest hub whose HTTPS port is actually in LISTENING, with the token that goes with it.
@@ -233,9 +238,13 @@ fn hub_endpoint_in(roots: &[PathBuf], listening: &[u16]) -> Option<Endpoint> {
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
         let Ok(hub) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
         let Some(csrf) = hub.get("csrfToken").and_then(|v| v.as_str()) else { continue };
-        let port = hub.get("httpsPort").and_then(|v| v.as_u64()).unwrap_or(0) as u16;
-        if port != 0 && listening.contains(&port) {
-            return Some(Endpoint { ports: vec![port], csrf: csrf.to_string() });
+        let https = hub.get("httpsPort").and_then(|v| v.as_u64()).unwrap_or(0) as u16;
+        if https != 0 && listening.contains(&https) {
+            return Some(Endpoint { ports: vec![https], csrf: csrf.to_string(), tls: true });
+        }
+        let http = hub.get("httpPort").and_then(|v| v.as_u64()).unwrap_or(0) as u16;
+        if http != 0 && listening.contains(&http) {
+            return Some(Endpoint { ports: vec![http], csrf: csrf.to_string(), tls: false });
         }
     }
     None
@@ -280,7 +289,7 @@ fn discover() -> Option<Endpoint> {
     if ports.is_empty() {
         return None;
     }
-    Some(Endpoint { ports, csrf })
+    Some(Endpoint { ports, csrf, tls: true })
 }
 
 /// The IDE's `language_server` first, as on the Mac, then `agy.exe --hub`. Only a server with a
@@ -341,10 +350,15 @@ fn local_agent() -> Option<ureq::Agent> {
 }
 
 fn bridge_quota(ep: &Endpoint) -> Result<Vec<LimitWindow>, String> {
-    let agent = local_agent().ok_or("TLS setup failed")?;
+    let agent = if ep.tls {
+        local_agent().ok_or("TLS setup failed")?
+    } else {
+        ureq::AgentBuilder::new().try_proxy_from_env(false).timeout(Duration::from_secs(10)).build()
+    };
+    let scheme = if ep.tls { "https" } else { "http" };
     let mut last = String::from("no port answered");
     for port in &ep.ports {
-        let url = format!("https://127.0.0.1:{port}{LS_SERVICE}");
+        let url = format!("{scheme}://127.0.0.1:{port}{LS_SERVICE}");
         match agent
             .post(&url)
             .set("Content-Type", "application/json")
@@ -1051,7 +1065,7 @@ mod tests {
         std::env::set_var("HTTPS_PROXY", format!("http://127.0.0.1:{proxy_port}"));
         std::env::set_var("NO_PROXY", "localhost,127.0.0.1");
         assert!(super::local_agent().is_some(), "local TLS setup failed");
-        let _ = super::bridge_quota(&super::Endpoint { ports: vec![bridge_port], csrf: "fixture".into() });
+        let _ = super::bridge_quota(&super::Endpoint { ports: vec![bridge_port], csrf: "fixture".into(), tls: true });
         let bridge_bytes = bridge.join().unwrap();
         let proxy_bytes = proxy.join().unwrap();
         assert!(bridge_bytes.is_some(), "bridge did not connect directly; proxy CONNECT observed: {}",
@@ -1066,7 +1080,7 @@ mod tests {
 
         std::env::remove_var("HTTPS_PROXY");
         let (bridge_port, bridge) = capture();
-        let _ = super::bridge_quota(&super::Endpoint { ports: vec![bridge_port], csrf: "fixture".into() });
+        let _ = super::bridge_quota(&super::Endpoint { ports: vec![bridge_port], csrf: "fixture".into(), tls: true });
         assert!(bridge.join().unwrap().is_some());
     }
 
@@ -1294,7 +1308,7 @@ mod tests {
         let roots = super::state_roots_in(&home);
         assert_eq!(
             super::hub_endpoint_in(&roots, &[60938]),
-            Some(super::Endpoint { ports: vec![60938], csrf: "live-token".into() }),
+            Some(super::Endpoint { ports: vec![60938], csrf: "live-token".into(), tls: true }),
             "the listening port is the endpoint, with the token beside it"
         );
 
@@ -1306,17 +1320,25 @@ mod tests {
             .unwrap();
         assert_eq!(
             super::hub_endpoint_in(&roots, &[60938, 50001]),
-            Some(super::Endpoint { ports: vec![50001], csrf: "newer-token".into() })
+            Some(super::Endpoint { ports: vec![50001], csrf: "newer-token".into(), tls: true })
         );
         // …and is skipped when that port is gone, rather than hiding the one that still works.
         assert_eq!(
             super::hub_endpoint_in(&roots, &[60938]),
-            Some(super::Endpoint { ports: vec![60938], csrf: "live-token".into() })
+            Some(super::Endpoint { ports: vec![60938], csrf: "live-token".into(), tls: true })
         );
 
         // Without a token the hub answers 401; the command line remains the fallback then.
         std::fs::write(daemon.join("hub_50001.json"), r#"{"httpsPort":50001}"#).unwrap();
         assert_eq!(super::hub_endpoint_in(&roots, &[50001]), None);
+
+        // Antigravity 2.43 publishes a plain-HTTP port and leaves httpsPort at 0.
+        std::fs::write(daemon.join("hub_50001.json"),
+            r#"{"httpsPort":0,"httpPort":50001,"csrfToken":"http-token"}"#).unwrap();
+        assert_eq!(
+            super::hub_endpoint_in(&roots, &[50001]),
+            Some(super::Endpoint { ports: vec![50001], csrf: "http-token".into(), tls: false })
+        );
 
         let _ = std::fs::remove_dir_all(&home);
     }
