@@ -34,12 +34,12 @@ struct OpenAIAPICreditGrant: Codable, Equatable, Sendable {
         return Self(issued: issued, expires: expires, granted: granted, available: available, recordedAt: now)
     }
 
-    func windows(cost: Decimal? = nil) -> [LimitWindow] {
+    func windows(cost: Decimal? = nil, costDetail: String? = nil) -> [LimitWindow] {
         let estimate = cost.flatMap { total in costsBaseline.map { max(0, available - max(0, total - $0)) } }
         let fraction = NSDecimalNumber(decimal: (granted - (estimate ?? available)) / granted).doubleValue
         return [
             LimitWindow(id: "credit-grant", label: estimate == nil ? L10n.t("Saved credit balance") : L10n.t("Estimated credit usage"),
-                        usedFraction: fraction, resetDateLabel: expires)
+                        usedFraction: fraction, detail: costDetail, resetDateLabel: expires)
         ]
     }
 }
@@ -55,7 +55,7 @@ enum OpenAIAPIReporting {
     }
 
     static func page<T: Decodable>(from endpoint: URL, key: String, start: Date, end: Date,
-                                    cursor: String?, session: URLSession) async throws -> T {
+                                    cursor: String?, session: URLSession, groupBy: [String] = []) async throws -> T {
         var url = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)!
         url.queryItems = [
             URLQueryItem(name: "start_time", value: String(Int(start.timeIntervalSince1970))),
@@ -63,6 +63,7 @@ enum OpenAIAPIReporting {
             URLQueryItem(name: "bucket_width", value: "1d"),
             URLQueryItem(name: "limit", value: "31")
         ]
+        url.queryItems?.append(contentsOf: groupBy.map { URLQueryItem(name: "group_by", value: $0) })
         if let cursor { url.queryItems?.append(URLQueryItem(name: "page", value: cursor)) }
         var request = URLRequest(url: url.url!, timeoutInterval: 10)
         request.httpMethod = "GET"
@@ -105,14 +106,60 @@ enum OpenAIAPICosts {
         let nextPage: String?
     }
 
-    static func total(key: String, start: Date, end: Date, session: URLSession = .shared) async throws -> Decimal {
-        try await total(start: Int(start.timeIntervalSince1970)) { cursor in
+    struct Report: Sendable {
+        var daily: [Int: Decimal] = [:]
+        var total: Decimal { daily.values.reduce(0, +) }
+    }
+
+    struct Estimate: Sendable {
+        let total: Decimal
+        let detail: String
+        let canCalibrate: Bool
+    }
+
+    static func estimate(key: String, start: Date, end: Date, session: URLSession = .shared) async throws -> Estimate {
+        let report = try await report(start: Int(start.timeIntervalSince1970)) { cursor in
             try await OpenAIAPIReporting.page(from: endpoint, key: key, start: start, end: end, cursor: cursor, session: session)
+        }
+        let today = Int(OpenAIAPIUsage.utc.startOfDay(for: end).timeIntervalSince1970)
+        let firstMissing = min(today, (report.daily.keys.max().map { $0 + 86400 } ?? Int(start.timeIntervalSince1970)))
+        do {
+            let usage = try await OpenAIAPIUsage.unpostedTextCosts(
+                key: key, start: Date(timeIntervalSince1970: Double(firstMissing)), end: end, session: session)
+            return reconciled(report: report, usage: usage, today: today)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            try Task.checkCancellation()
+            return Estimate(total: report.total,
+                detail: L10n.t("Reported costs only; recent usage may be missing. Verify Credit Grants."),
+                canCalibrate: false)
         }
     }
 
+    static func reconciled(report: Report, usage: OpenAIAPIUsage.ProvisionalCosts, today: Int) -> Estimate {
+        var total = report.total
+        var provisional = false
+        for (day, cost) in usage.daily {
+            let posted = report.daily[day] ?? 0
+            if report.daily[day] == nil || day == today {
+                if cost > posted { total += cost - posted; provisional = true }
+            }
+        }
+        let detail = usage.incomplete
+            ? L10n.t("Partial estimate; some recent usage could not be priced. Verify Credit Grants.")
+            : provisional
+                ? L10n.t("Includes unposted text usage at short-context rates; actual charges may differ. Verify Credit Grants.")
+                : L10n.t("Reported costs may lag. Verify Credit Grants for the exact balance.")
+        return Estimate(total: total, detail: detail, canCalibrate: !usage.incomplete)
+    }
+
     static func total(start: Int, fetch: (String?) async throws -> Page) async throws -> Decimal {
-        var sum: Decimal = 0
+        try await report(start: start, fetch: fetch).total
+    }
+
+    static func report(start: Int, fetch: (String?) async throws -> Page) async throws -> Report {
+        var result = Report()
         var previous = start
         var cursor: String?
         var seen = Set<String>()
@@ -123,14 +170,16 @@ enum OpenAIAPICosts {
                     throw UsageProviderError.apiError(L10n.t("OpenAI returned overlapping cost buckets."))
                 }
                 previous = bucket.endTime
+                var sum: Decimal = 0
                 for row in bucket.results {
                     guard row.amount.currency.lowercased() == "usd", !row.amount.value.isNaN else {
                         throw UsageProviderError.apiError(L10n.t("OpenAI returned an invalid amount or currency."))
                     }
                     sum += row.amount.value
                 }
+                if !bucket.results.isEmpty { result.daily[bucket.startTime] = sum }
             }
-            if !page.hasMore { return sum }
+            if !page.hasMore { return result }
             guard let next = page.nextPage, !next.isEmpty, seen.insert(next).inserted else { break }
             cursor = next
         }
@@ -203,8 +252,8 @@ actor OpenAIAPICreditsProvider: UsageProvider {
             }
             return key
         })
-        return try await fetchSnapshot(grant: grant, now: Date(), readCost: { start, end in
-            try await OpenAIAPICosts.total(key: key, start: start, end: end)
+        return try await fetchSnapshot(grant: grant, now: Date(), readEstimate: { start, end in
+            try await OpenAIAPICosts.estimate(key: key, start: start, end: end)
         }, persistCalibration: { updated in
             guard Self.configuredGrant() == grant, let data = try? JSONEncoder().encode(updated) else { return }
             UserDefaults.standard.set(data, forKey: Self.preference)
@@ -215,6 +264,7 @@ actor OpenAIAPICreditsProvider: UsageProvider {
 
     func fetchSnapshot(grant: OpenAIAPICreditGrant, now: Date,
                        readCost: ((Date, Date) async throws -> Decimal)? = nil,
+                       readEstimate: ((Date, Date) async throws -> OpenAIAPICosts.Estimate)? = nil,
                        persistCalibration: ((OpenAIAPICreditGrant) -> Void)? = nil,
                        read: (Date) async throws -> CodexTokenUsage) async throws -> ProviderSnapshot {
         guard let expiry = OpenAIAPICreditGrant.midnight(grant.expires, timeZone: .current) else {
@@ -234,15 +284,22 @@ actor OpenAIAPICreditsProvider: UsageProvider {
 
         var calibrated = grant
         var cost: Decimal?
-        if now < expiry, let readCost,
+        var costDetail: String?
+        if now < expiry, readCost != nil || readEstimate != nil,
            let start = OpenAIAPICreditGrant.midnight(grant.issued, timeZone: TimeZone(secondsFromGMT: 0)!) {
             do {
-                let total = try await readCost(start, now)
-                if calibrated.costsBaseline == nil {
-                    calibrated.costsBaseline = total
+                let estimate: OpenAIAPICosts.Estimate
+                if let readEstimate {
+                    estimate = try await readEstimate(start, now)
+                } else if let readCost {
+                    estimate = OpenAIAPICosts.Estimate(total: try await readCost(start, now), detail: "", canCalibrate: true)
+                } else { throw UsageProviderError.needsAuth }
+                if calibrated.costsBaseline == nil, estimate.canCalibrate {
+                    calibrated.costsBaseline = estimate.total
                     persistCalibration?(calibrated)
                 }
-                cost = total
+                if calibrated.costsBaseline != nil { cost = estimate.total }
+                costDetail = estimate.detail.isEmpty ? nil : estimate.detail
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
@@ -252,7 +309,7 @@ actor OpenAIAPICreditsProvider: UsageProvider {
         let windows = now >= expiry
             ? [LimitWindow(id: "credit-expiry", label: L10n.t("Resets"), usedText: grant.expires,
                            detail: L10n.t("Check Credit Grants for expiration or renewal."), prefersUsedText: true)]
-            : calibrated.windows(cost: cost)
+            : calibrated.windows(cost: cost, costDetail: costDetail)
         return ProviderSnapshot(id: id, displayName: displayName, glyph: glyph,
                                 fidelity: cost == nil ? .manual : .derived, status: .ok, windows: windows,
                                 headlineID: windows.first?.id, tokenUsage: metrics)

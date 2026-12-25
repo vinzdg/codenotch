@@ -35,7 +35,7 @@ struct OpenAIAPICreditSettings: View {
                 Text("\(L10n.t("Balance saved")): \(stamp.formatted(date: .abbreviated, time: .shortened))")
                     .foregroundStyle(.secondary)
             }
-            Text(L10n.t("Token activity and estimated credit usage refresh automatically. The estimate starts from the saved Credit Grants balance and uses reported API spend. Check Credit Grants for the exact balance and enter new grant dates and amounts after renewal."))
+            Text(L10n.t("Token activity and estimated credit usage refresh automatically. The estimate starts from the saved Credit Grants balance, uses reported API spend, and estimates unposted supported text usage at short-context rates. Costs can lag and actual charges may differ. Check Credit Grants for the exact balance and enter new grant dates and amounts after renewal."))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }

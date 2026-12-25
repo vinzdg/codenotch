@@ -81,4 +81,103 @@ enum OpenAIAPIUsage {
         }
         throw UsageProviderError.badResponse(status: 200)
     }
+
+    struct ProvisionalCosts: Sendable {
+        var daily: [Int: Decimal] = [:]
+        var incomplete = false
+    }
+
+    struct CostPage: Decodable {
+        struct Bucket: Decodable {
+            struct Result: Decodable {
+                let model: String?
+                let serviceTier: String?
+                let batch: Bool?
+                let completionWindow: String?
+                let inputTokens: Int
+                let inputCachedTokens: Int?
+                let inputUncachedTokens: Int?
+                let inputCacheWriteTokens: Int?
+                let inputCacheWrite30MTokens: Int?
+                let inputCacheWrite12HTokens: Int?
+                let inputAudioTokens: Int?
+                let inputImageTokens: Int?
+                let inputCachedAudioTokens: Int?
+                let inputCachedImageTokens: Int?
+                let outputTokens: Int
+                let outputTextTokens: Int?
+                let outputAudioTokens: Int?
+                let outputImageTokens: Int?
+            }
+            let startTime: Int
+            let endTime: Int
+            let results: [Result]
+        }
+        let data: [Bucket]
+        let hasMore: Bool
+        let nextPage: String?
+    }
+
+    // Standard short-context text prices, USD/million: https://developers.openai.com/api/docs/pricing
+    // Longer contexts and other billable capabilities are not observable in usage aggregates.
+    private static let textPrices: [String: [Decimal]] = [
+        "gpt-6.3-astra": [8, 0.4, 10, 20, 40],
+        "gpt-6.2-sol": [2, 0.1, 2.5, 5, 10],
+        "gpt-6.1-terra": [1, 0.05, 1.25, 2.5, 5],
+        "gpt-6-luna": [0.1, 0.01, 0.125, 0.25, 0.5]
+    ]
+
+    static func textCost(_ row: CostPage.Bucket.Result) -> Decimal? {
+        if row.serviceTier == "incentivized-tier" { return 0 } // Complimentary data-sharing usage
+        guard let model = row.model, let prices = textPrices[model],
+              row.serviceTier == "default", row.batch == false,
+              row.completionWindow == nil || row.completionWindow == "unlabeled",
+              let cached = row.inputCachedTokens, let uncached = row.inputUncachedTokens,
+              let allWrites = row.inputCacheWriteTokens, let shortWrites = row.inputCacheWrite30MTokens,
+              let longWrites = row.inputCacheWrite12HTokens,
+              row.inputAudioTokens == 0, row.inputImageTokens == 0,
+              row.inputCachedAudioTokens == 0, row.inputCachedImageTokens == 0,
+              row.outputAudioTokens == 0, row.outputImageTokens == 0,
+              row.outputTextTokens == row.outputTokens else { return nil }
+        let counts = [uncached, cached, shortWrites, longWrites, row.outputTokens]
+        guard counts.allSatisfy({ $0 >= 0 }), row.inputTokens >= 0, allWrites >= 0,
+              Decimal(shortWrites) + Decimal(longWrites) == Decimal(allWrites),
+              Decimal(uncached) + Decimal(cached) + Decimal(allWrites) == Decimal(row.inputTokens) else { return nil }
+        return zip(counts, prices).reduce(Decimal.zero) { $0 + Decimal($1.0) * $1.1 } / 1_000_000
+    }
+
+    static func unpostedTextCosts(key: String, start: Date, end: Date,
+                                  session: URLSession = .shared) async throws -> ProvisionalCosts {
+        try await unpostedTextCosts(start: Int(start.timeIntervalSince1970)) { cursor in
+            try await OpenAIAPIReporting.page(from: endpoint, key: key, start: start, end: end,
+                cursor: cursor, session: session, groupBy: ["model", "service_tier", "batch", "completion_window"])
+        }
+    }
+
+    static func unpostedTextCosts(start: Int, fetch: (String?) async throws -> CostPage) async throws -> ProvisionalCosts {
+        var result = ProvisionalCosts()
+        var previous = start
+        var cursor: String?
+        var seen = Set<String>()
+        for _ in 0..<10 {
+            let page = try await fetch(cursor)
+            for bucket in page.data {
+                guard bucket.startTime >= previous, bucket.endTime > bucket.startTime else {
+                    throw UsageProviderError.badResponse(status: 200)
+                }
+                previous = bucket.endTime
+                var total: Decimal = 0
+                for row in bucket.results {
+                    if let cost = textCost(row) { total += cost }
+                    else { result.incomplete = true }
+                }
+                result.daily[bucket.startTime] = total
+            }
+            if !page.hasMore { return result }
+            guard let next = page.nextPage, !next.isEmpty, seen.insert(next).inserted else { break }
+            cursor = next
+        }
+        throw UsageProviderError.badResponse(status: 200)
+    }
+
 }

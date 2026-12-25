@@ -171,4 +171,49 @@ final class OpenAIAPICreditTests: XCTestCase {
         let encoded = try JSONEncoder().encode(usage)
         XCTAssertEqual(try JSONDecoder().decode(CodexTokenUsage.self, from: encoded), usage)
     }
+    func testUnpostedUsageIsEstimatedAndReplacedWhenCostsArrive() async throws {
+        let day = 86400
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let json = """
+        {"data":[{"start_time":86400,"end_time":172800,"results":[
+          {"model":"gpt-6.3-astra","service_tier":"default","batch":false,
+           "completion_window":"unlabeled","input_tokens":1000000,"input_cached_tokens":400000,
+           "input_uncached_tokens":300000,"input_cache_write_tokens":300000,
+           "input_cache_write_30m_tokens":200000,"input_cache_write_12h_tokens":100000,
+           "input_audio_tokens":0,"input_image_tokens":0,"input_cached_audio_tokens":0,
+           "input_cached_image_tokens":0,"output_tokens":100000,"output_text_tokens":100000,
+           "output_audio_tokens":0,"output_image_tokens":0},
+          {"model":"gpt-6-luna","service_tier":"incentivized-tier","input_tokens":1000000,"output_tokens":100000}
+        ]}],"has_more":false}
+        """
+        let usage = try await OpenAIAPIUsage.unpostedTextCosts(start: day) { _ in
+            try decoder.decode(OpenAIAPIUsage.CostPage.self, from: Data(json.utf8))
+        }
+        XCTAssertFalse(usage.incomplete)
+        XCTAssertEqual(usage.daily[day], Decimal(string: "10.56"))
+        let posted = OpenAIAPICosts.Report(daily: [0: 20])
+        XCTAssertEqual(OpenAIAPICosts.reconciled(report: posted, usage: usage, today: day).total,
+                       Decimal(string: "30.56"))
+        let early = OpenAIAPICosts.Report(daily: [0: 20, day: 5])
+        XCTAssertEqual(OpenAIAPICosts.reconciled(report: early, usage: usage, today: day).total,
+                       Decimal(string: "30.56"))
+        let settled = OpenAIAPICosts.Report(daily: [0: 20, day: 11])
+        XCTAssertEqual(OpenAIAPICosts.reconciled(report: settled, usage: usage, today: day + 86400).total, 31)
+    }
+
+    func testUnknownModelDoesNotPretendToBeFullyPriced() async throws {
+        let page = #"{"data":[{"start_time":0,"end_time":86400,"results":[{"model":"unknown-model","service_tier":"default","batch":false,"input_tokens":1000,"output_tokens":10}]}],"has_more":false}"#
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let usage = try await OpenAIAPIUsage.unpostedTextCosts(start: 0) { _ in
+            try decoder.decode(OpenAIAPIUsage.CostPage.self, from: Data(page.utf8))
+        }
+        XCTAssertTrue(usage.incomplete)
+        let estimate = OpenAIAPICosts.reconciled(report: .init(daily: [0: 4]), usage: usage, today: 0)
+        XCTAssertEqual(estimate.total, 4)
+        XCTAssertFalse(estimate.canCalibrate)
+        XCTAssertTrue(estimate.detail.contains("Partial estimate"))
+    }
+
 }
