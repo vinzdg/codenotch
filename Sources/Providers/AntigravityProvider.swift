@@ -42,7 +42,7 @@ actor AntigravityProvider: UsageProvider {
     private var completionPausedUntil: Date = .distantPast
     private var everBridged = false
 
-    /// Official `agy` CLI (`agy -p /usage --output-format json`), tried first on
+    /// Official `agy` CLI (`agy usage --output-format json`), tried first on
     /// the default profile so quota reads stay inside Google's unmodified runtime
     /// without touching Keychain OAuth tokens or calling `cloudcode-pa` directly.
     nonisolated private let cli: AntigravityUsageCLI?
@@ -531,7 +531,7 @@ actor AntigravityProvider: UsageProvider {
         return nil
     }
 
-    /// Set once `agy /usage` has returned a reading on this Mac — see `account()`.
+    /// Set once `agy usage` has returned a reading on this Mac — see `account()`.
     static let cliAnsweredKey = "AntigravityCLIAnswered"
 
     private func fetchFromOfficialCLI(freshness: UsageFreshness) async -> [LimitWindow]? {
@@ -569,11 +569,11 @@ actor AntigravityProvider: UsageProvider {
             lastCLIReading = (windows, currentNow)
             lastCLIFailure = nil
             UserDefaults.standard.set(true, forKey: Self.cliAnsweredKey)
-            Log.usage.debug("\(self.id, privacy: .public): read \(windows.count) window(s) from agy /usage")
+            Log.usage.debug("\(self.id, privacy: .public): read \(windows.count) window(s) from agy usage")
             return windows
         } catch {
             lastCLIFailure = currentNow
-            Log.usage.debug("\(self.id, privacy: .public): agy /usage failed: \(String(describing: error), privacy: .public)")
+            Log.usage.debug("\(self.id, privacy: .public): agy usage failed: \(String(describing: error), privacy: .public)")
             if freshness == .fromSource, let last = lastCLIReading {
                 return last.windows
             }

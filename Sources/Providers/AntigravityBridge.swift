@@ -123,9 +123,11 @@ enum AntigravityBridge {
             && !isOneShot(line)
     }
 
-    /// `agy -p …` / `agy --print …` answers one question and exits — Codenotch
-    /// runs one itself to read `/usage` — so it is no CLI session in use (#598).
+    /// `agy -p …` / `agy --print …` and `agy usage …` answer one question and
+    /// exit — Codenotch runs `agy usage` itself to read quota — so they are no
+    /// CLI session in use (#598).
     static func isOneShot(_ line: Substring) -> Bool {
+        if executableAndSubcommand(line)?.subcommand == "usage" { return true }
         let fields = line.split(separator: " ")
         return fields.contains("-p") || fields.contains("--print")
             || fields.contains(where: { $0.hasPrefix("--print=") })
