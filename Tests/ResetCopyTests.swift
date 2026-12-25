@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Codenotch
 
@@ -497,5 +498,38 @@ final class ResetStampFitTests: XCTestCase {
             NotchLayout.splitRowFits(leading: "All models",
                                      trailing: "Resets in 2 Days 10h (Fri 18:59)",
                                      width: MenuUsageCard.contentWidth))
+    }
+
+    /// Issue #691: in German, "Aktuelle Sitzung" + "Zurücksetzung Do. 13:37"
+    /// exceeded the notch card's body column and truncated the reset time to
+    /// "Zurücksetzung Do. 13...".
+    func testGermanResetTimeFitsWithoutTruncatingDigits() {
+        let de = Locale(identifier: "de_DE")
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Berlin")!
+        let now = ISO8601DateFormatter().date(from: "2026-12-23T09:00:00Z")!
+        let resetsAt = ISO8601DateFormatter().date(from: "2026-12-24T12:37:00Z")!
+
+        let leading = L10n.t("Current session", locale: de)
+        let trailing = ResetCopy.text(for: resetsAt, now: now, calendar: calendar,
+                                      format: .automatic, locale: de)
+        let rowHost = NSHostingView(rootView: SplitRow(leading: leading, trailing: trailing))
+        let requiredWidth = rowHost.fittingSize.width
+
+        XCTAssertLessThanOrEqual(
+            requiredWidth,
+            NotchLayout.cardTextWidth,
+            "SplitRow('\(leading)', '\(trailing)') needs \(requiredWidth)pt > cardTextWidth (\(NotchLayout.cardTextWidth)pt)"
+        )
+    }
+
+    func testSplitRowLeavesSingleMinimumGapBetweenLeadingAndTrailing() {
+        let leadingHost = NSHostingView(rootView: Text("ab").font(Typography.cardBody()).lineLimit(1))
+        let trailingHost = NSHostingView(rootView: Text("cd").font(Typography.cardBody()).lineLimit(1))
+        let rowHost = NSHostingView(rootView: SplitRow(leading: "ab", trailing: "cd"))
+
+        let expected = leadingHost.fittingSize.width + trailingHost.fittingSize.width + NotchLayout.splitRowGap
+        XCTAssertEqual(rowHost.fittingSize.width, expected, accuracy: 1.0,
+                       "SplitRow must reserve one splitRowGap, not two around Spacer")
     }
 }
