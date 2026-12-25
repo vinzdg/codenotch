@@ -87,43 +87,88 @@ final class DockChatController: NSObject {
         model.watch(monitors)
     }
 
+    struct Placement: Equatable {
+        let frame: NSRect
+        let scale: CGFloat
+    }
+
     /// Beside the Dock's icons, level with them, where the Dock is at the
     /// bottom and Accessibility lets it be measured: to the right of it, or
     /// to the left where the right has no room. Otherwise just above the
     /// Dock, centred.
     private func place() {
-        let screens = NSScreen.screens
-        let base = DockChatView.size
+        let screens = NSScreen.screens.map { (frame: $0.frame, visibleFrame: $0.visibleFrame) }
+        let onLeft = UserDefaults.standard.string(forKey: Preferences.codedockSideKey) == "left"
+        guard let result = Self.placement(
+            dockRow: DockFrame.iconRow(),
+            screens: screens,
+            mainScreenFrame: NSScreen.main?.frame,
+            baseSize: DockChatView.size,
+            extraHeight: extraHeight,
+            preferredLeft: onLeft
+        ) else { return }
+        apply(result.frame, scale: result.scale)
+    }
+
+    static func placement(
+        dockRow: CGRect?,
+        screens: [(frame: CGRect, visibleFrame: CGRect)],
+        mainScreenFrame: CGRect?,
+        baseSize: CGSize = DockChatView.size,
+        extraHeight: CGFloat = DockChatController.roomAbove,
+        preferredLeft: Bool
+    ) -> Placement? {
         let gap: CGFloat = 14
-        if let row = DockFrame.iconRow(),
+        let margin: CGFloat = 6
+        if let row = dockRow,
            let screen = screens.first(where: { $0.frame.contains(CGPoint(x: row.midX, y: row.midY)) }),
            row.width > row.height {
             // The Dock's plate, not its icon list: the list Accessibility
             // reports sits a little above the plate the Dock draws, so a pill
             // centred on the list stood a few points proud of the Dock.
             let plate = row.offsetBy(dx: 0, dy: -Self.plateDrop)
-            let scale = min(1.2, max(0.5, plate.height / base.height))
-            let size = CGSize(width: base.width * scale, height: (base.height + extraHeight) * scale)
-            let rowHeight = base.height * scale
+            let scale = min(1.2, max(0.5, plate.height / baseSize.height))
+            let size = CGSize(width: baseSize.width * scale, height: (baseSize.height + extraHeight) * scale)
+            let rowHeight = baseSize.height * scale
             // The side chosen in Settings; the other where it has no room.
-            let onLeft = UserDefaults.standard.string(forKey: Preferences.codedockSideKey) == "left"
+            // Both horizontal edges must stay on screen: falling back across
+            // a wide Dock without checking `maxX` overflowed the display (#652).
             let right = row.maxX + gap, left = row.minX - gap - size.width
-            var x = onLeft ? left : right
-            if onLeft, x < screen.frame.minX + 6 { x = right }
-            if !onLeft, x + size.width > screen.frame.maxX - 6 { x = left }
-            if x >= screen.frame.minX + 6 {
-                apply(NSRect(x: x, y: plate.midY - rowHeight / 2, width: size.width, height: size.height),
-                      scale: scale)
-                return
+            let fits: (CGFloat) -> Bool = { x in
+                x >= screen.frame.minX + margin && x + size.width <= screen.frame.maxX - margin
             }
+            let candidates = preferredLeft ? [left, right] : [right, left]
+            if let x = candidates.first(where: fits) {
+                let y = max(screen.frame.minY + margin, plate.midY - rowHeight / 2)
+                return Placement(
+                    frame: NSRect(x: x, y: y, width: size.width, height: size.height),
+                    scale: scale
+                )
+            }
+            // Neither side has room beside this visible bottom Dock. Place the
+            // pill centred above it — `visibleFrame.minY` stays at `frame.minY`
+            // when the Dock auto-hides, so relying on `visibleFrame` alone
+            // parks the pill on top of the revealed Dock.
+            let dockTop = max(screen.visibleFrame.minY, row.maxY)
+            let x = min(max(screen.frame.midX - baseSize.width / 2, screen.frame.minX + margin),
+                        screen.frame.maxX - margin - baseSize.width)
+            return Placement(
+                frame: NSRect(x: x, y: dockTop + 8, width: baseSize.width, height: baseSize.height + extraHeight),
+                scale: 1
+            )
         }
-        let screen = screens.first { $0.visibleFrame.minY > $0.frame.minY } ?? NSScreen.main ?? screens.first
-        guard let screen else { return }
+        let main = mainScreenFrame.flatMap { frame in screens.first { $0.frame == frame } }
+        let screen = screens.first { $0.visibleFrame.minY > $0.frame.minY } ?? main ?? screens.first
+        guard let screen else { return nil }
         let bottom = screen.visibleFrame.minY > screen.frame.minY
             ? screen.visibleFrame.minY + 8
             : screen.frame.minY + 14
-        apply(NSRect(x: screen.frame.midX - base.width / 2, y: bottom,
-                     width: base.width, height: base.height + extraHeight), scale: 1)
+        let x = min(max(screen.frame.midX - baseSize.width / 2, screen.frame.minX + margin),
+                    screen.frame.maxX - margin - baseSize.width)
+        return Placement(
+            frame: NSRect(x: x, y: bottom, width: baseSize.width, height: baseSize.height + extraHeight),
+            scale: 1
+        )
     }
 
     // MARK: - Following the Dock
