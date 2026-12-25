@@ -31,12 +31,65 @@ import SQLite3
 ///
 /// Hermes records no "waiting for you" state on disk, so the answer is busy or
 /// nothing, like Cursor and Antigravity rather than Claude.
+/// Caches Hermes activity rows by `(inode, mtime, size)` of `state.db` and
+/// `-wal`, re-evaluating recency and lease expiry in memory on idle ticks (#661).
+final class HermesGeminiActivityCache {
+    struct Entry {
+        let lastActivitySeconds: Double
+        let leaseExpiresSeconds: Double?
+        let session: AgentSession
+    }
+
+    private var stamp: FileStamp.Database?
+    private var queriedAt: Date = .distantPast
+    private var queriedStaleAfter: TimeInterval = 0
+    private var entries: [Entry] = []
+
+    func sessions(
+        database: URL,
+        staleAfter: TimeInterval,
+        now: Date,
+        load: () -> [Entry]
+    ) -> [AgentSession] {
+        let current = FileStamp.ofDatabase(at: database)
+        let nowSeconds = now.timeIntervalSince1970
+        let cutoffSeconds = nowSeconds - staleAfter
+        func isLive(_ entry: Entry) -> Bool {
+            entry.lastActivitySeconds >= cutoffSeconds
+                || (entry.leaseExpiresSeconds.map { $0 > nowSeconds } ?? false)
+        }
+        if let stamp, stamp == current, now >= queriedAt, staleAfter <= queriedStaleAfter {
+            return entries.filter(isLive).map(\.session)
+        }
+        let fetched = current.exists ? load() : []
+        stamp = current
+        queriedAt = now
+        queriedStaleAfter = staleAfter
+        entries = fetched
+        return fetched.filter(isLive).map(\.session)
+    }
+}
+
 enum HermesGeminiActivity {
     static func read(
         database: URL = HermesGeminiUsage.database,
         staleAfter: TimeInterval,
-        now: Date = Date()
+        now: Date = Date(),
+        cache: HermesGeminiActivityCache? = nil
     ) -> [AgentSession] {
+        if let cache {
+            return cache.sessions(database: database, staleAfter: staleAfter, now: now) {
+                fetchEntries(database: database, staleAfter: staleAfter, now: now)
+            }
+        }
+        return fetchEntries(database: database, staleAfter: staleAfter, now: now).map(\.session)
+    }
+
+    private static func fetchEntries(
+        database: URL,
+        staleAfter: TimeInterval,
+        now: Date
+    ) -> [HermesGeminiActivityCache.Entry] {
         guard let db = SQLiteStore.open(database) else { return [] }
         defer { sqlite3_close(db) }
 
@@ -58,7 +111,11 @@ enum HermesGeminiActivity {
         // the bounds go in as integer literals.
         let nowSeconds = Int(now.timeIntervalSince1970)
         let cutoffSeconds = nowSeconds - Int(staleAfter)
-        let lease = tables.contains("session_turn_leases")
+        let hasLeases = tables.contains("session_turn_leases")
+        let leaseSelect = hasLeases
+            ? "(SELECT MAX(l.expires_at) FROM session_turn_leases l WHERE l.conversation_id = s.id)"
+            : "NULL"
+        let lease = hasLeases
             ? """
 
                      OR EXISTS (SELECT 1 FROM session_turn_leases l
@@ -69,13 +126,13 @@ enum HermesGeminiActivity {
         let rows = SQLiteStore.rows(
             in: db,
             sql: """
-            SELECT s.id, s.title, s.cwd, s.started_at, s.last_activity_at
+            SELECT s.id, s.title, s.cwd, s.started_at, s.last_activity_at, \(leaseSelect)
             FROM sessions s
             WHERE s.billing_provider = 'gemini' AND s.ended_at IS NULL
               AND (s.last_activity_at >= \(cutoffSeconds)\(lease))
             ORDER BY s.last_activity_at DESC
             """,
-            columns: 5
+            columns: 6
         )
 
         return rows.map { row in
@@ -92,13 +149,18 @@ enum HermesGeminiActivity {
             // A session that somehow lost its start time is still running; the
             // tooltip's elapsed time is the only thing that suffers.
             let started = Double(row[3]).map(Date.init(timeIntervalSince1970:)) ?? now
-            return AgentSession(
+            let session = AgentSession(
                 id: "gemini-api.hermes.\(row[0])",
                 name: "Hermes",
                 detail: detail,
                 state: .busy,
                 waitingFor: nil,
                 since: started
+            )
+            return .init(
+                lastActivitySeconds: Double(row[4]) ?? 0,
+                leaseExpiresSeconds: Double(row[5]),
+                session: session
             )
         }
     }

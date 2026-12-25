@@ -21,6 +21,37 @@ import SQLite3
 /// that flag tells SQLite to ignore the write-ahead log, which means reading
 /// whatever was true at the last checkpoint. It is the difference between a
 /// spinner that tracks the agent and one that lags minutes behind.
+/// Caches raw `composerHeaders` rows by `(inode, mtime, size)` of `state.vscdb`
+/// and its `-wal` so 2-second polls skip SQLite when Cursor has not written (#661).
+final class CursorStoreCache {
+    private var stamp: FileStamp.Database?
+    private var rows: [[String]] = []
+
+    func composerHeaderRows(in store: URL) -> [[String]] {
+        let current = FileStamp.ofDatabase(at: store)
+        if let stamp, stamp == current {
+            return rows
+        }
+        guard current.exists, let db = SQLiteStore.open(store) else {
+            stamp = current
+            rows = []
+            return []
+        }
+        defer { sqlite3_close(db) }
+        let fetched = SQLiteStore.rows(
+            in: db,
+            sql: """
+            SELECT value, isSubagent FROM composerHeaders
+            WHERE isArchived = 0 ORDER BY recency DESC LIMIT 40
+            """,
+            columns: 2
+        )
+        stamp = current
+        rows = fetched
+        return fetched
+    }
+}
+
 @MainActor
 final class CursorActivityMonitor: ObservableObject, AgentActivityMonitor {
     @Published private(set) var sessions: [AgentSession] = []
@@ -41,6 +72,7 @@ final class CursorActivityMonitor: ObservableObject, AgentActivityMonitor {
     /// by the launch check rather than by waiting this out.
     private let staleAfter: TimeInterval
     private var timer: Timer?
+    private let storeCache = CursorStoreCache()
 
     init(store: URL = CursorCredentials.storeURL,
          interval: TimeInterval = 2,
@@ -69,7 +101,7 @@ final class CursorActivityMonitor: ObservableObject, AgentActivityMonitor {
 
     private func rescan() {
         let found = Self.read(store: store, cursorLaunchedAt: Self.cursorLaunchDate(),
-                              staleAfter: staleAfter)
+                              staleAfter: staleAfter, cache: storeCache)
         guard found != sessions else { return }
         sessions = found
     }
@@ -104,23 +136,28 @@ final class CursorActivityMonitor: ObservableObject, AgentActivityMonitor {
     }
 
     static func read(store: URL, cursorLaunchedAt: Date?,
-                     staleAfter: TimeInterval, now: Date = Date()) -> [AgentSession] {
-        guard let db = SQLiteStore.open(store) else { return [] }
-        defer { sqlite3_close(db) }
-
-        // `isSubagent` lives on the row, not always in the JSON value. Nested
-        // composers (continual-learning, explore, …) are not their own notch
-        // rows: the parent chat already carries the busy/waiting state, and
-        // finished subagents are what left `hasBlockingPendingActions` set for
-        // months after the run ended.
-        let rows = SQLiteStore.rows(
-            in: db,
-            sql: """
-            SELECT value, isSubagent FROM composerHeaders
-            WHERE isArchived = 0 ORDER BY recency DESC LIMIT 40
-            """,
-            columns: 2
-        )
+                     staleAfter: TimeInterval, now: Date = Date(),
+                     cache: CursorStoreCache? = nil) -> [AgentSession] {
+        let rows: [[String]]
+        if let cache {
+            rows = cache.composerHeaderRows(in: store)
+        } else {
+            guard let db = SQLiteStore.open(store) else { return [] }
+            defer { sqlite3_close(db) }
+            // `isSubagent` lives on the row, not always in the JSON value. Nested
+            // composers (continual-learning, explore, …) are not their own notch
+            // rows: the parent chat already carries the busy/waiting state, and
+            // finished subagents are what left `hasBlockingPendingActions` set for
+            // months after the run ended.
+            rows = SQLiteStore.rows(
+                in: db,
+                sql: """
+                SELECT value, isSubagent FROM composerHeaders
+                WHERE isArchived = 0 ORDER BY recency DESC LIMIT 40
+                """,
+                columns: 2
+            )
+        }
         return rows
             .compactMap { row in
                 session(fromHeader: row[0],

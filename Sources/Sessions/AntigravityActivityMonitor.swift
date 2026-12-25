@@ -19,6 +19,42 @@ import SQLite3
 /// Without this the Gemini ring never showed the working state that Claude,
 /// Cursor and Codex all had, and the store never learned Antigravity was busy,
 /// so it stayed on its slow idle poll while usage was actively being spent.
+/// Caches parsed transcript tails and conversation-database step statuses by
+/// `(inode, mtime, size)` so idle 2-second polls do not re-read 64 KiB tails
+/// and re-open SQLite files that have not changed (#661).
+@MainActor
+final class AntigravityActivityCache {
+    private var tailStates: [String: (stamp: FileStamp, state: AgentSession.State, waitingFor: String?)] = [:]
+    private var liveStepStates: [String: (stamp: FileStamp.Database, result: (waiting: Bool, working: Bool)?)] = [:]
+
+    func tailState(for trajectory: URL, stamp: FileStamp?) -> (state: AgentSession.State, waitingFor: String?) {
+        if let stamp, let cached = tailStates[trajectory.path], cached.stamp == stamp {
+            return (cached.state, cached.waitingFor)
+        }
+        let parsed = AntigravityActivityMonitor.tail(of: trajectory)
+            .map(AntigravityActivityMonitor.parseState(inTail:)) ?? (.idle, nil)
+        if let stamp {
+            if tailStates.count >= 128 { tailStates.removeAll(keepingCapacity: true) }
+            tailStates[trajectory.path] = (stamp, parsed.state, parsed.waitingFor)
+        }
+        return parsed
+    }
+
+    func liveSteps(forTranscript trajectory: URL) -> (waiting: Bool, working: Bool)? {
+        let url = AntigravityActivityMonitor.conversationDatabaseURL(forTranscript: trajectory)
+        let stamp = FileStamp.ofDatabase(at: url)
+        if let cached = liveStepStates[url.path], cached.stamp == stamp {
+            return cached.result
+        }
+        let result: (waiting: Bool, working: Bool)? = stamp.exists
+            ? AntigravityActivityMonitor.readLiveSteps(at: url)
+            : nil
+        if liveStepStates.count >= 128 { liveStepStates.removeAll(keepingCapacity: true) }
+        liveStepStates[url.path] = (stamp, result)
+        return result
+    }
+}
+
 final class AntigravityActivityMonitor: AgentActivityMonitor {
     @Published private(set) var sessions: [AgentSession] = []
     var sessionsPublisher: AnyPublisher<[AgentSession], Never> { $sessions.eraseToAnyPublisher() }
@@ -29,6 +65,7 @@ final class AntigravityActivityMonitor: AgentActivityMonitor {
     /// Generous, because a model can think for a while between two lines.
     private let staleAfter: TimeInterval
     private var timer: Timer?
+    private let cache = AntigravityActivityCache()
 
     /// How long a step in flight is believed through transcript silence. A
     /// hard-killed `agy` leaves its row at 2 or 8 for good (SIGTERM was seen to
@@ -67,7 +104,7 @@ final class AntigravityActivityMonitor: AgentActivityMonitor {
     }
 
     private func poll() {
-        let found = Self.read(roots: roots, staleAfter: staleAfter)
+        let found = Self.read(roots: roots, staleAfter: staleAfter, cache: cache)
         guard found != sessions else { return }
         sessions = found
     }
@@ -75,22 +112,24 @@ final class AntigravityActivityMonitor: AgentActivityMonitor {
     /// The most recent turn across every install — the same reasoning as
     /// `AntigravityActivity.transcriptRoots`. Watching one directory meant the
     /// ring never span for anyone whose Antigravity wrote to another.
-    static func read(roots: [URL], staleAfter: TimeInterval, now: Date = Date()) -> [AgentSession] {
+    static func read(roots: [URL], staleAfter: TimeInterval, now: Date = Date(),
+                     cache: AntigravityActivityCache? = nil) -> [AgentSession] {
         // A turn paid for by an API key is the Gemini API ring's, and one turn must not spin two rings.
         roots
             .filter { !AntigravityCLIGeminiUsage.usesAPIKey(store: $0.deletingLastPathComponent()) }
-            .flatMap { read(root: $0, staleAfter: staleAfter, now: now) }
+            .flatMap { read(root: $0, staleAfter: staleAfter, now: now, cache: cache) }
             .max { $0.since < $1.since }
             .map { [$0] } ?? []
     }
 
-    static func read(root: URL, staleAfter: TimeInterval, now: Date = Date()) -> [AgentSession] {
+    static func read(root: URL, staleAfter: TimeInterval, now: Date = Date(),
+                     cache: AntigravityActivityCache? = nil) -> [AgentSession] {
         let manager = FileManager.default
         guard let trajectories = try? manager.contentsOfDirectory(
             at: root, includingPropertiesForKeys: nil
         ) else { return [] }
 
-        var newest: (url: URL, modified: Date)?
+        var newest: (url: URL, modified: Date, stamp: FileStamp)?
         // Parallel sessions: one still working must not hide behind a newer
         // conversation that has just finished.
         var recent: [(url: URL, modified: Date)] = []
@@ -108,18 +147,19 @@ final class AntigravityActivityMonitor: AgentActivityMonitor {
             let modified = Date(timeIntervalSince1970:
                 TimeInterval(info.st_mtimespec.tv_sec)
                 + TimeInterval(info.st_mtimespec.tv_nsec) / 1_000_000_000)
-            let entry = (url: URL(fileURLWithPath: transcriptPath), modified: modified)
+            let url = URL(fileURLWithPath: transcriptPath)
             if now.timeIntervalSince(modified) <= liveStepWindow {
-                recent.append(entry)
+                recent.append((url: url, modified: modified))
             }
             if newest == nil || modified > newest!.modified {
-                newest = entry
+                newest = (url: url, modified: modified, stamp: FileStamp(stat: info))
             }
         }
 
         guard let newest else { return [] }
         let latest = session(trajectory: newest.url, modified: newest.modified,
-                             staleAfter: staleAfter, now: now)
+                             staleAfter: staleAfter, now: now,
+                             stamp: newest.stamp, cache: cache)
         if let latest, latest.state == .busy || latest.state == .waiting {
             return [latest]
         }
@@ -130,7 +170,7 @@ final class AntigravityActivityMonitor: AgentActivityMonitor {
             .filter { $0.url.path != newest.url.path }
             .sorted { $0.modified > $1.modified }
         for other in others {
-            guard let live = liveSteps(forTranscript: other.url) else { continue }
+            guard let live = liveSteps(forTranscript: other.url, cache: cache) else { continue }
             if live.waiting {
                 return [makeSession(trajectory: other.url, modified: other.modified,
                                     state: .waiting, waitingFor: L10n.t("Permission"))]
@@ -143,6 +183,13 @@ final class AntigravityActivityMonitor: AgentActivityMonitor {
         return latest.map { [$0] } ?? []
     }
 
+    static func conversationDatabaseURL(forTranscript trajectory: URL) -> URL {
+        let conversation = trajectory.deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let store = conversation.deletingLastPathComponent().deletingLastPathComponent()
+        return store.appendingPathComponent("conversations/\(conversation.lastPathComponent).db")
+    }
+
     /// What the CLI's conversation database says is in flight, beside the
     /// transcript at `store/brain/<id>/.system_generated/logs/transcript.jsonl`.
     ///
@@ -150,11 +197,15 @@ final class AntigravityActivityMonitor: AgentActivityMonitor {
     /// 2 a tool step running, 8 the model generating, 9 a tool step waiting for
     /// the user's approval. `nil` when there is no readable database, which is
     /// always the case for the editor's stores.
-    static func liveSteps(forTranscript trajectory: URL) -> (waiting: Bool, working: Bool)? {
-        let conversation = trajectory.deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent()
-        let store = conversation.deletingLastPathComponent().deletingLastPathComponent()
-        let url = store.appendingPathComponent("conversations/\(conversation.lastPathComponent).db")
+    static func liveSteps(forTranscript trajectory: URL,
+                          cache: AntigravityActivityCache? = nil) -> (waiting: Bool, working: Bool)? {
+        if let cache {
+            return cache.liveSteps(forTranscript: trajectory)
+        }
+        return readLiveSteps(at: conversationDatabaseURL(forTranscript: trajectory))
+    }
+
+    fileprivate static func readLiveSteps(at url: URL) -> (waiting: Bool, working: Bool)? {
         guard let db = SQLiteStore.open(url) else { return nil }
         defer { sqlite3_close(db) }
         let statuses = SQLiteStore.rows(in: db, sql: "SELECT DISTINCT status FROM steps WHERE status IN (2, 8, 9)")
@@ -226,11 +277,20 @@ final class AntigravityActivityMonitor: AgentActivityMonitor {
     /// finished turn, and showing it as work in progress would be a guess
     /// dressed as a fact.
     static func session(
-        trajectory: URL, modified: Date, staleAfter: TimeInterval, now: Date
+        trajectory: URL, modified: Date, staleAfter: TimeInterval, now: Date,
+        stamp: FileStamp? = nil, cache: AntigravityActivityCache? = nil
     ) -> AgentSession? {
-        var (state, waitingFor) = tail(of: trajectory).map(parseState(inTail:)) ?? (.idle, nil)
+        var (state, waitingFor): (AgentSession.State, String?)
+        if let cache {
+            (state, waitingFor) = cache.tailState(
+                for: trajectory,
+                stamp: stamp ?? FileStamp.ofFile(atPath: trajectory.path)
+            )
+        } else {
+            (state, waitingFor) = tail(of: trajectory).map(parseState(inTail:)) ?? (.idle, nil)
+        }
 
-        let live = liveSteps(forTranscript: trajectory)
+        let live = liveSteps(forTranscript: trajectory, cache: cache)
         if live?.waiting == true {
             // A step awaiting approval is never in the transcript; a tail that
             // already names a Question or an Approval keeps its own label.
