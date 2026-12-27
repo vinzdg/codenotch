@@ -360,6 +360,53 @@ pub fn notch_window_size(edge: &str) -> (f64, f64) {
     }
 }
 
+/// The length the page last asked for its upright pill, both ends' curves and handles included (#613).
+static NOTCH_NEED: Mutex<f64> = Mutex::new(0.0);
+
+/// `notch_window_size`, longer when an upright pill has more rings than that holds. A flat one stays
+/// as wide as its design width, which `fitZoom` measures the page against; its rings shrink instead.
+fn notch_window_for(edge: &str, need: f64) -> (f64, f64) {
+    let (width, height) = notch_window_size(edge);
+    if config::edge_is_vertical(edge) {
+        (width, height.max(need))
+    } else {
+        (width, height)
+    }
+}
+
+/// How long an upright notch window is now, in the page's px.
+pub(crate) fn notch_length() -> f64 {
+    NOTCH_LONG.max(*NOTCH_NEED.lock().unwrap())
+}
+
+/// The page measured its pill: makes the window long enough and answers with the length along the
+/// edge it really has, which a small screen can keep below what was asked.
+#[tauri::command]
+fn set_notch_need(app: AppHandle, length: f64) -> f64 {
+    let edge = {
+        let st = app.state::<AppState>();
+        let c = st.cfg.lock().unwrap();
+        config::edge_or_right(&c.notch_edge)
+    };
+    let need = if length.is_finite() { length.clamp(0.0, 4000.0).ceil() } else { 0.0 };
+    let before = notch_window_for(&edge, notch_length());
+    *NOTCH_NEED.lock().unwrap() = need;
+    let after = notch_window_for(&edge, need);
+    // Not in the hand: the landing places it, at the size asked for by then
+    if before != after && !DRAGGING.load(std::sync::atomic::Ordering::SeqCst) {
+        place_notch(&app);
+    }
+    let vertical = config::edge_is_vertical(&edge);
+    let long = if vertical { after.1 } else { after.0 };
+    match target_screen(&app) {
+        Some(mon) => {
+            let css = (mon.scale * ui_scale(&app)).max(0.01);
+            long.min(if vertical { mon.h } else { mon.w } as f64 / css)
+        }
+        None => long,
+    }
+}
+
 pub fn place_notch(app: &AppHandle) {
     *GLIDE.lock().unwrap() += 1;
     let Some(w) = app.get_webview_window("notch") else {
@@ -380,7 +427,7 @@ pub fn place_notch(app: &AppHandle) {
             let c = st.cfg.lock().unwrap();
             config::edge_or_right(&c.notch_edge)
         };
-        let (width, height) = notch_window_size(&edge);
+        let (width, height) = notch_window_for(&edge, notch_length());
         // Never taller or wider than the screen: Large on a small, highly scaled display can ask for more
         let target = tauri::PhysicalSize::new(
             ((width * ms * size).round() as u32).min(mon.w.max(1) as u32),
@@ -2439,6 +2486,7 @@ fn main() {
             refresh_ring,
             notchmenu::show_notch_menu,
             set_hot,
+            set_notch_need,
             report_dpr,
             notch_hidden,
             log_js,
@@ -2788,6 +2836,19 @@ mod tests {
         for edge in ["left", "right"] {
             let (_, h) = notch_window_size(edge);
             assert!(h / 2.0 >= pill / 2.0 + 38.7 + 28.5, "{edge}: {h} px leaves no room for the orb");
+        }
+    }
+
+    #[test]
+    fn an_upright_window_grows_with_its_pill_and_a_flat_one_does_not() {
+        // The eight rings of #613: a 698 px pill, and the curves and handles past both its ends
+        let need = 698.0 + 2.0 * 94.0;
+        for edge in ["left", "right"] {
+            assert_eq!(super::notch_window_for(edge, need), (NOTCH_W, need));
+            assert_eq!(super::notch_window_for(edge, 300.0), notch_window_size(edge), "the card still needs its room");
+        }
+        for edge in ["top", "bottom"] {
+            assert_eq!(super::notch_window_for(edge, need), notch_window_size(edge));
         }
     }
 

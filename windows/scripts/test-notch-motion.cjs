@@ -176,3 +176,14 @@ test('the working arc keeps turning through a reading, and can be switched off',
   state='attention'; c.renderRing(); assert.equal(arc.class,'activity arc-pulse');
   c.showActivity=false; c.renderRing(); assert.equal(arc.class,'activity'); assert.equal(arc.html,'');
 });
+
+test('rings shrink only when the screen is too short for them',()=>{
+  const c=page('FIT'), pill=n=>n*71+(n-1)*14+36+5; // a 44 px ring, 6 and its 21 px figure
+  assert.equal(c.fitFor(pill(5),650),1,'five always fitted');
+  assert.equal(c.fitFor(pill(8),pill(8)+2*94),1,'eight fit a window grown for them');
+  const fit=c.fitFor(pill(8),650);
+  assert.ok(fit>.6&&fit<1);
+  assert.ok((pill(8)-5)*fit+5+2*94<=650.001);
+  assert.ok(Math.abs(c.fullLength((pill(8)-5)*fit+5,fit)-pill(8))<1e-6,'and is measured back to full size from there');
+  assert.equal(c.fitFor(pill(40),650),.5);
+});
