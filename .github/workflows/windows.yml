@@ -60,6 +60,9 @@ jobs:
       - name: Test notch percentage text
         run: node scripts/test-notch-pct.cjs
 
+      - name: Test which limit the ring and its percentage read
+        run: node --test test-ring-limit.cjs
+
       - name: Test usage pace deficit
         run: node --test test-deficit.cjs
 

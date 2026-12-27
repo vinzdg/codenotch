@@ -1190,6 +1190,29 @@ fn set_theme(app: AppHandle, theme: String) -> String {
     value
 }
 
+/// Which limit the main ring and its figure read: "5h" or "weekly".
+#[tauri::command]
+fn get_headline_limit(app: AppHandle) -> String {
+    let st = app.state::<AppState>();
+    let c = st.cfg.lock().unwrap();
+    c.headline_limit.clone()
+}
+
+#[tauri::command]
+fn set_headline_limit(app: AppHandle, limit: String) -> String {
+    let value = {
+        let st = app.state::<AppState>();
+        let mut c = st.cfg.lock().unwrap();
+        if ["5h", "weekly"].contains(&limit.as_str()) {
+            c.headline_limit = limit;
+            config::save(&c);
+        }
+        c.headline_limit.clone()
+    };
+    let _ = app.emit("headline_limit", &value);
+    value
+}
+
 /// Where the weekly limit's ring sits, if it is drawn at all.
 #[tauri::command]
 fn get_weekly_ring(app: AppHandle) -> String {
@@ -1334,6 +1357,7 @@ fn tightest<'a>(
 /// The window a provider's ring shows, declared per provider as the macOS providers declare
 /// `headlineID`: a window dropping out of a reply shows a dash instead of promoting another one
 /// into its place. `headlineOf` in ui/notch.html is the same rule, so the ring and the tray agree.
+/// A Claude plan with weekly limits alone is not missing a session, it has none, so the week leads.
 fn ring_window<'a>(
     provider: &str,
     windows: &'a [usage::LimitWindow],
@@ -1343,7 +1367,9 @@ fn ring_window<'a>(
     let by_id = |id: &str| windows.iter().find(|w| w.id == id);
     match provider {
         // An Enterprise seat has no session, only its spend limit (upstream #359 headlineID)
-        "claude" => by_id("session").or_else(|| by_id("spend")),
+        "claude" => by_id("session")
+            .or_else(|| by_id("spend"))
+            .or_else(|| taskbar_model::weekly_window(provider, windows, antigravity_model)),
         "codex" => by_id("primary"),
         "cursor" => by_id("included").or_else(|| by_id("api")),
         "grok" => by_id("credits").or_else(|| windows.first()),
@@ -1366,6 +1392,29 @@ fn ring_window<'a>(
         "workbuddy" => by_id("context").or_else(|| windows.iter().find(|w| w.metered())),
         _ => antigravity_lane(windows, antigravity_limit, antigravity_model),
     }
+}
+
+/// What the main ring and the thin one read, in that order, with the "Ring and percentage" setting
+/// applied. `ringPair` in ui/notch.html is the same rule.
+///
+/// Swapped by how long the windows run, as the Mac's `WeeklyHeadline` does, not by what they are
+/// called: Codex can report the week as its primary window, and Command Code leads with a month.
+/// Antigravity is left alone, since it has a "Notch reads" choice of its own.
+pub(crate) fn ring_windows<'a>(
+    provider: &str,
+    windows: &'a [usage::LimitWindow],
+    cfg: &config::Config,
+) -> (Option<&'a usage::LimitWindow>, Option<&'a usage::LimitWindow>) {
+    const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+    let head = ring_window(provider, windows, &cfg.antigravity_limit, &cfg.antigravity_model);
+    let week = taskbar_model::weekly_window(provider, windows, &cfg.antigravity_model);
+    let week_leads = cfg.headline_limit == "weekly"
+        && provider != "gemini"
+        && week.and_then(|w| w.duration_ms).is_some_and(|length| {
+            (6 * DAY_MS..=8 * DAY_MS).contains(&length)
+                && head.and_then(|w| w.duration_ms).is_none_or(|short| short < length)
+        });
+    if week_leads { (week, head) } else { (head, week) }
 }
 
 /// Antigravity's lane, chosen as the Mac app's "Notch reads" and "Model data" choose it: within the
@@ -1498,12 +1547,9 @@ pub(crate) fn ring_fraction(app: &AppHandle, provider: &str) -> Option<f64> {
             return Some(f);
         }
     }
-    let (limit, model) = {
-        let st = app.state::<AppState>();
-        let c = st.cfg.lock().unwrap();
-        (c.antigravity_limit.clone(), c.antigravity_model.clone())
-    };
-    ring_window(provider, &snap.windows, &limit, &model)
+    let cfg = app.state::<AppState>().cfg.lock().unwrap().clone();
+    ring_windows(provider, &snap.windows, &cfg)
+        .0
         .filter(|w| w.metered())
         .map(|w| w.used.clamp(0.0, 1.0))
 }
@@ -2378,6 +2424,8 @@ fn main() {
             set_lang,
             get_scale,
             set_scale,
+            get_headline_limit,
+            set_headline_limit,
             get_weekly_ring,
             set_weekly_ring,
             get_weekly_ring_dashed,
@@ -2527,7 +2575,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        antigravity_composite_fraction, cursor_in_hot, glide_curve, notch_window_size, provider_page, ring_window,
+        antigravity_composite_fraction, cursor_in_hot, glide_curve, notch_window_size, provider_page, ring_window, ring_windows,
         work_insets, Screen, HOT_PAD, NOTCH_W, TRAY_PROVIDER_IDS,
     };
     use crate::usage::LimitWindow;
@@ -2819,6 +2867,58 @@ mod tests {
         assert_eq!(pick("claude", &[win("session", 0.10), win("weekly_all", 0.60)]), Some("session"));
     }
 
+    #[test]
+    fn a_claude_plan_with_only_weekly_limits_leads_with_the_week() {
+        let weeks = [win("weekly_all", 0.20), win("weekly_scoped", 0.06)];
+        assert_eq!(pick("claude", &weeks), Some("weekly_all"));
+        // A credit seat still leads with its spend limit, and a model's own week is never promoted.
+        assert_eq!(pick("claude", &[win("spend", 0.4), win("weekly_all", 0.2)]), Some("spend"));
+        assert_eq!(pick("claude", &[win("weekly_scoped", 0.06)]), None);
+    }
+
+    /// `limits` drops the session as it resets, but `five_hour` still carries it. That is what tells a
+    /// session starting over from a plan that has none, so the ring never changes subject on a reset.
+    #[test]
+    fn a_session_starting_over_keeps_the_ring_and_only_a_plan_without_one_gives_it_up() {
+        let week = serde_json::json!([{ "kind": "weekly_all", "percent": 60, "resets_at": "2099-01-07T00:00:00Z" }]);
+        let reset = serde_json::json!({ "limits": week.clone(), "five_hour": { "utilization": 0, "resets_at": null } });
+        assert_eq!(pick("claude", &crate::usage::parse_response(&reset)), Some("session"));
+        let without = serde_json::json!({ "limits": week, "five_hour": null });
+        assert_eq!(pick("claude", &crate::usage::parse_response(&without)), Some("weekly_all"));
+    }
+
+    #[test]
+    fn the_setting_swaps_the_week_with_a_shorter_window_and_nothing_else() {
+        const HOUR: u64 = 60 * 60 * 1000;
+        let timed = |id: &str, hours: u64| LimitWindow { duration_ms: Some(hours * HOUR), ..win(id, 0.1) };
+        let pair = |provider: &str, windows: &[LimitWindow], limit: &str| {
+            let cfg = crate::config::Config { headline_limit: limit.into(), ..Default::default() };
+            let (head, thin) = ring_windows(provider, windows, &cfg);
+            (head.map(|w| w.id.clone()), thin.map(|w| w.id.clone()))
+        };
+        let ids = |head: &str, thin: &str| (Some(head.to_string()), Some(thin.to_string()));
+        for (provider, short, week) in [
+            ("claude", "session", "weekly_all"),
+            ("codex", "primary", "secondary"),
+            ("glm", "session", "weekly"),
+            ("opencode", "rolling", "weekly"),
+        ] {
+            let windows = [timed(short, 5), timed(week, 168)];
+            assert_eq!(pair(provider, &windows, "5h"), ids(short, week), "{provider}");
+            assert_eq!(pair(provider, &windows, "weekly"), ids(week, short), "{provider}");
+        }
+        // Codex reporting the week as its primary already leads with it.
+        let reversed = [timed("primary", 168), timed("secondary", 5)];
+        assert_eq!(pair("codex", &reversed, "weekly"), ids("primary", "secondary"));
+        // Nothing weekly to lead with, or a length nobody reported, leaves the declared window.
+        assert_eq!(pair("claude", &[timed("session", 5)], "weekly"), (Some("session".into()), None));
+        assert_eq!(pair("commandcode", &[win("monthly", 0.1), win("weekly", 0.5)], "weekly"), ids("monthly", "weekly"));
+        assert_eq!(pair("claude", &[timed("weekly_all", 168)], "weekly"), ids("weekly_all", "weekly_all"));
+        // Antigravity has its own "Notch reads".
+        let lanes = [timed("gemini-5h", 5), LimitWindow { label: "Weekly".into(), ..timed("gemini-weekly", 168) }];
+        assert_eq!(pair("gemini", &lanes, "weekly"), pair("gemini", &lanes, "5h"));
+    }
+
     /// getUsageInfo's plan bucket is the headline; an add-on row never replaces a missing quota
     #[test]
     fn qoder_means_the_plan_window() {
@@ -2841,7 +2941,9 @@ mod tests {
 
     #[test]
     fn a_missing_declared_window_is_a_dash_not_a_stand_in() {
-        assert_eq!(pick("claude", &[win("weekly_all", 0.60)]), None);
+        assert_eq!(pick("glm", &[win("weekly", 0.60)]), None);
+        assert_eq!(pick("opencode", &[win("weekly", 0.60)]), None);
+        assert_eq!(pick("codex", &[win("secondary", 0.60)]), None);
     }
 
     #[test]

@@ -90,6 +90,9 @@ pub struct Config {
     /// window grows and its WebView zooms, so the rings, text and hover card keep their proportions.
     #[serde(default = "default_scale")]
     pub scale: f64,
+    /// Which limit the main ring and its figure read where a provider has both: "5h" or "weekly".
+    #[serde(default = "default_headline_limit")]
+    pub headline_limit: String,
     /// Where the weekly limit gets a ring of its own: "off", "inside" or "outside".
     #[serde(default = "default_weekly_ring")]
     pub weekly_ring: String,
@@ -268,6 +271,9 @@ impl Config {
 fn default_scale() -> f64 {
     1.0
 }
+fn default_headline_limit() -> String {
+    "5h".into()
+}
 fn default_weekly_ring() -> String {
     "off".into()
 }
@@ -313,6 +319,14 @@ where
         .flatten()
         .and_then(|value| value.as_str().map(theme_or_system))
         .unwrap_or_else(default_theme))
+}
+
+/// The shorter limit leads unless the week was asked for by name.
+pub fn headline_limit_or_5h(value: &str) -> String {
+    match value {
+        "weekly" => value.to_string(),
+        _ => default_headline_limit(),
+    }
 }
 
 /// A second arc changes how every reading looks, so an unreadable value means off rather than a
@@ -430,6 +444,7 @@ impl Default for Config {
             notch_edge: default_notch_edge(),
             notch_monitor: None,
             scale: default_scale(),
+            headline_limit: default_headline_limit(),
             weekly_ring: default_weekly_ring(),
             weekly_ring_dashed: false,
             color_transition: default_color_transition(),
@@ -543,6 +558,7 @@ pub fn load() -> Config {
 
     // The old slider's 40–100 %, or a hand-edited file, lands on one of the three sizes
     cfg.scale = snap_scale(cfg.scale);
+    cfg.headline_limit = headline_limit_or_5h(&cfg.headline_limit);
     cfg.weekly_ring = weekly_ring_or_off(&cfg.weekly_ring);
     cfg.color_transition = color_transition_or_step(&cfg.color_transition);
     cfg.theme = theme_or_system(&cfg.theme);
@@ -719,7 +735,7 @@ mod tests {
     use super::{
         antialias_border_or_default, antialias_internal_or_default, carry_shared_position, clamp_critical_limit,
         clamp_watch_limit, color_transition_or_step, keep_open_on_upgrade, snap_scale, theme_or_system,
-        weekly_ring_or_off, without_bom, Config, shown_providers, TraySlot,
+        headline_limit_or_5h, weekly_ring_or_off, without_bom, Config, shown_providers, TraySlot,
     };
 
     #[test]
@@ -859,6 +875,15 @@ mod tests {
         assert_eq!(snap_scale(1.0), 1.0);
         assert_eq!(snap_scale(1.2), 1.25);
         assert_eq!(snap_scale(3.0), 1.25);
+    }
+
+    #[test]
+    fn the_main_ring_reads_the_short_limit_unless_the_week_is_chosen() {
+        assert_eq!(Config::default().headline_limit, "5h");
+        assert_eq!(serde_json::from_str::<Config>("{}").unwrap().headline_limit, "5h");
+        assert_eq!(headline_limit_or_5h("weekly"), "weekly");
+        assert_eq!(headline_limit_or_5h("Weekly"), "5h");
+        assert_eq!(headline_limit_or_5h(""), "5h");
     }
 
     #[test]

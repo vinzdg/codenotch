@@ -95,7 +95,7 @@ candidates. No `.cmd`/Node wrapper is launched. The owned process is hidden,
 limited to 20 seconds, and terminated/reaped after the read; no inference or
 login command is sent. Existing HTTP 429 backoff and five-minute polling remain.
 
-The main ring/tray selects only core `primary`, never a weekly, Spark or
+By default the main ring/tray selects only core `primary`, never a weekly, Spark or
 code-review replacement. If `primary` is absent the headline stays blank;
 `secondary` remains available to the separate weekly ring. App-server
 multi-bucket replies prefer `codex`. Rollout fallback ignores explicitly different
@@ -390,7 +390,8 @@ on Windows.
 Tray menu: the readings themselves — a line per provider with its headline figure, and under it
 one line per limit window — then **Refresh all**, **Settings…** and **Quit Codenotch**. Clicking a
 provider's line re-reads that provider. Everything else is in the settings window: which rings the
-notch shows, its size, the weekly ring, which screen edge it sits on and which screen,
+notch shows, its size, whether the ring and its percentage read the 5-hour or the weekly
+limit, the weekly ring, which screen edge it sits on and which screen,
 start with Windows, the language, Claude Code hooks, reset
 position, and the data folder (`%APPDATA%\codenotch` — logs, persisted readings, icon overrides).
 
