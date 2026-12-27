@@ -2002,16 +2002,18 @@ function tailReach(){
 function reportHot(){
   if(CARD_ONLY) return;
   paintPillContour();
-  if(folded){ callq('set_hot',{rects:[wakeRect()],expanded:false,probe:probeRect()}).catch(()=>{}); return; }
+  if(folded){ callq('set_hot',{rects:[wakeRect()],expanded:false,folded:true,probe:probeRect()}).catch(()=>{}); return; }
   const open=card.classList.contains('show');
   const rects=open?[rectOf(pill),tailReach(),rectOf(card)]:[rectOf(pill)];
   if(placeHandles()){ rects.push(rectOf(orb)); if(gripOut()||handleCarry) rects.push(gripRect()); }
   callq('set_hot',{rects,expanded:open}).catch(()=>{});
 }
-/* What wakes the folded notch: the resting pill, as long along the edge as the pill and deepened into
-   the screen by the Mac's pillHotZone — Design.px(90), 34 here — because the pill is small and the
-   place that opens it should not be (NotchViewModel.wakeLength and wakeDepth). */
-const WAKE_BAND=34;
+/* What wakes the folded notch: the resting pill itself. The Mac deepens it into the screen by
+   pillHotZone and makes the pointer wait in that band; here the band sat over other windows' scroll
+   bars and close buttons, opening on the way to them and taking their clicks. The pill touches the
+   screen edge, so pushing the pointer against it is enough to find it. Linux keeps the band: it opens
+   on the window's own crossing events, not on WakeGate in main.rs. */
+const WAKE_BAND=isLinux?34:0;
 function wakeRect(){
   const r=document.getElementById('rest').getBoundingClientRect(), k=window.devicePixelRatio||1;
   const b=WAKE_BAND*(parseFloat(document.documentElement.style.zoom)||1); // rects come back zoomed
