@@ -197,6 +197,8 @@
           <div class="item cap">The figure under each ring reads what is left — 87% instead of 13% used, the same number the card prints beside it. The rings themselves still fill by what is spent.</div>
           <div class="item"><span>Show usage pace</span><button class="switch" id="sw-pace" role="switch" aria-checked="false" aria-label="Show usage pace"></button></div>
           <div class="item cap">The card adds how far a timed window is ahead of its clock — 12% deficit means 12 points more spent than the time gone would allow.</div>
+          <div class="item"><span>Show what the work would cost</span><button class="switch" id="sw-costs" role="switch" aria-checked="false" aria-label="Show what the work would cost"></button></div>
+          <div class="item cap">The Claude and Codex cards add today, 7 days and 30 days at API prices, worked out from the logs on this computer. A subscription is not billed this way. Fetches a public price list once a day.</div>
           <div class="item aa-row">
             <div class="aa-col">
               <label for="select-antialias-border">Borders anti-aliasing</label>
@@ -390,6 +392,8 @@ const PT_BR_STATIC = {
   'Easier to read at a glance, and harder to ignore.':'Mais fácil de ler de relance, e mais difícil de ignorar.',
   'Weekly ring':'Anel semanal',
   'Dashed weekly ring':'Anel semanal tracejado',
+  'Show what the work would cost':'Mostrar quanto o trabalho custaria',
+  'The Claude and Codex cards add today, 7 days and 30 days at API prices, worked out from the logs on this computer. A subscription is not billed this way. Fetches a public price list once a day.':'Os cartões do Claude e do Codex mostram hoje, 7 e 30 dias a preços de API, calculados a partir dos registros deste computador. Uma assinatura não é cobrada assim. Baixa uma lista pública de preços uma vez por dia.',
   'Off':'Desativado',
   'Inside':'Dentro',
   'Outside':'Fora',
@@ -533,6 +537,8 @@ const RU_STATIC = {
   'Easier to read at a glance, and harder to ignore.':'Легче читать одним взглядом, но сложнее не заметить.',
   'Weekly ring':'Недельное кольцо', 'Off':'Выкл.', 'Inside':'Внутри', 'Outside':'Снаружи',
   'Dashed weekly ring':'Пунктирное недельное кольцо',
+  'Show what the work would cost':'Показывать, сколько стоила бы работа',
+  'The Claude and Codex cards add today, 7 days and 30 days at API prices, worked out from the logs on this computer. A subscription is not billed this way. Fetches a public price list once a day.':'Карточки Claude и Codex показывают сегодня, 7 и 30 дней по ценам API, посчитанные по журналам на этом компьютере. Подписка так не оплачивается. Раз в день загружается открытый список цен.',
   'One ring per provider, showing the headline limit. The weekly allowance stays in the hover card.':'Одно кольцо на провайдера с основным лимитом. Недельная квота остаётся в карточке при наведении.',
   'A thinner ring for the weekly limit, drawn inside the main one. It shares the gap with the working indicator.':'Тонкое кольцо недельного лимита внутри основного. Оно делит зазор с индикатором работы.',
   'A thinner ring for the weekly limit, drawn around the main one, in the margin between the ring and the notch edge.':'Тонкое кольцо недельного лимита вокруг основного, в промежутке между кольцом и краем панели.',
@@ -628,6 +634,8 @@ const ZH_STATIC = {
   'Easier to read at a glance, and harder to ignore.':'一眼更好读，也更难忽视。',
   'Weekly ring':'每周圆环',
   'Dashed weekly ring':'虚线每周圆环',
+  'Show what the work would cost':'显示这些工作的费用',
+  'The Claude and Codex cards add today, 7 days and 30 days at API prices, worked out from the logs on this computer. A subscription is not billed this way. Fetches a public price list once a day.':'Claude 和 Codex 的卡片会显示今天、7 天和 30 天按 API 价格计算的费用，依据本机日志得出。订阅并不这样计费。每天获取一次公开价格表。',
   'Off':'关闭',
   'Inside':'内侧',
   'Outside':'外侧',
@@ -740,6 +748,8 @@ const ZH_HANT_STATIC = {
   'Easier to read at a glance, and harder to ignore.':'一眼更好讀，也更難忽視。',
   'Weekly ring':'每週圓環',
   'Dashed weekly ring':'虛線每週圓環',
+  'Show what the work would cost':'顯示這些工作的費用',
+  'The Claude and Codex cards add today, 7 days and 30 days at API prices, worked out from the logs on this computer. A subscription is not billed this way. Fetches a public price list once a day.':'Claude 和 Codex 的卡片會顯示今天、7 天和 30 天依 API 價格計算的費用，依據本機記錄得出。訂閱並不這樣計費。每天取得一次公開價格表。',
   'Off':'關閉',
   'Inside':'內側',
   'Outside':'外側',
@@ -852,6 +862,8 @@ const JA_STATIC = {
   'Easier to read at a glance, and harder to ignore.':'ひと目で読みやすく、無視しにくいサイズ。',
   'Weekly ring':'週間のリング',
   'Dashed weekly ring':'週間のリングを破線にする',
+  'Show what the work would cost':'作業にかかる費用の目安を表示',
+  'The Claude and Codex cards add today, 7 days and 30 days at API prices, worked out from the logs on this computer. A subscription is not billed this way. Fetches a public price list once a day.':'Claude と Codex のカードに、今日・7日・30日の費用を API 料金で表示します。このコンピューターのログから計算したもので、サブスクリプションの請求額ではありません。公開の料金表を1日1回取得します。',
   'Off':'オフ',
   'Inside':'内側',
   'Outside':'外側',
@@ -951,6 +963,8 @@ const KO_STATIC = {
   'Easier to read at a glance, and harder to ignore.':'한눈에 읽기 쉽고 눈에 잘 띄어요.',
   'Weekly ring':'주간 링',
   'Dashed weekly ring':'주간 링을 점선으로 표시',
+  'Show what the work would cost':'작업 비용 추정치 표시',
+  'The Claude and Codex cards add today, 7 days and 30 days at API prices, worked out from the logs on this computer. A subscription is not billed this way. Fetches a public price list once a day.':'Claude와 Codex 카드에 오늘, 7일, 30일 비용을 API 가격으로 보여줘요. 이 컴퓨터의 로그로 계산하며, 구독 요금은 이렇게 청구되지 않아요. 공개 가격표를 하루에 한 번 가져와요.',
   'Off':'끄기',
   'Inside':'안쪽',
   'Outside':'바깥쪽',
@@ -1071,6 +1085,8 @@ const UK_STATIC = {
   'Easier to read at a glance, and harder to ignore.':'Легше прочитати одним поглядом і важче не помітити.',
   'Weekly ring':'Тижневе кільце',
   'Dashed weekly ring':'Пунктирне тижневе кільце',
+  'Show what the work would cost':'Показувати, скільки коштувала б робота',
+  'The Claude and Codex cards add today, 7 days and 30 days at API prices, worked out from the logs on this computer. A subscription is not billed this way. Fetches a public price list once a day.':'Картки Claude і Codex показують сьогодні, 7 і 30 днів за цінами API, пораховані з журналів на цьому комп\u2019ютері. Підписка так не оплачується. Раз на день завантажується відкритий перелік цін.',
   'Off':'Вимк.',
   'Inside':'Усередині',
   'Outside':'Ззовні',
@@ -1187,6 +1203,8 @@ const ES_STATIC = {
   'Easier to read at a glance, and harder to ignore.':'Más fácil de leer de un vistazo, y más difícil de ignorar.',
   'Weekly ring':'Anillo semanal',
   'Dashed weekly ring':'Anillo semanal discontinuo',
+  'Show what the work would cost':'Mostrar cuánto costaría el trabajo',
+  'The Claude and Codex cards add today, 7 days and 30 days at API prices, worked out from the logs on this computer. A subscription is not billed this way. Fetches a public price list once a day.':'Las tarjetas de Claude y Codex añaden hoy, 7 y 30 días a precios de API, calculados con los registros de este equipo. Una suscripción no se cobra así. Descarga una lista pública de precios una vez al día.',
   'Off':'Desactivado',
   'Inside':'Dentro',
   'Outside':'Fuera',
@@ -1560,6 +1578,8 @@ const showPace = remote('get_show_usage_pace', 'set_show_usage_pace', 'Show usag
 document.getElementById('sw-pace').addEventListener('click', () => showPace.toggle());
 const weeklyDashed = remote('get_weekly_ring_dashed', 'set_weekly_ring_dashed', 'Dashed weekly ring', () => drawSwitch(document.getElementById('sw-weekly-dashed'), weeklyDashed));
 document.getElementById('sw-weekly-dashed').addEventListener('click', () => weeklyDashed.toggle());
+const showCosts = remote('get_show_costs', 'set_show_costs', 'Show what the work would cost', () => drawSwitch(document.getElementById('sw-costs'), showCosts));
+document.getElementById('sw-costs').addEventListener('click', () => showCosts.toggle());
 
 /* ---- Accounts: which providers get a ring --------------------------------
    Stored as {provider} slots, and an EMPTY list means every provider, so a provider added in a
@@ -2405,6 +2425,7 @@ function boot(){
     resetSound.refresh(),
     adaptivePill.refresh(),
     weeklyDashed.refresh(),
+    showCosts.refresh(),
     showRemaining.refresh(),
     hooks.refresh()
   ];

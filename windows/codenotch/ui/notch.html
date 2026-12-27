@@ -145,6 +145,14 @@
   .g-head{font-size:12px;font-weight:700;color:var(--ink-2);margin-top:12px}
   .g-box{border:1px solid var(--card-line);border-radius:10px;padding:0 10px 8px;margin-top:6px}
   .c-note{font-size:12px;color:var(--ink-3);line-height:1.5;margin-top:6px}
+  .c-costs{margin-top:12px;border-top:1px solid var(--card-rule);padding-top:10px}
+  .k-sums{display:flex;justify-content:space-between;gap:8px}
+  .k-sum b{display:block;font-size:15px;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums;letter-spacing:-.2px}
+  .k-sum span{font-size:11px;color:var(--ink-dim)}
+  .k-days{display:flex;align-items:flex-end;gap:3px;height:26px;margin-top:10px}
+  .k-days i{flex:1;min-height:2px;border-radius:1.5px;background:var(--bar)}
+  .k-days i:last-child{background:var(--ink)}
+  .k-note{font-size:11px;line-height:1.4;color:var(--ink-dim);margin-top:6px}
   .c-sessions{margin-top:12px;border-top:1px solid var(--card-rule);padding-top:8px}
   .s-row{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--ink-4);padding:2px 0}
   .s-dot{width:6px;height:6px;border-radius:3px;flex:0 0 auto}
@@ -722,6 +730,7 @@ const TEXT={
     'Sign in to qodercli to see usage.':'사용량을 확인하려면 qodercli에 로그인하세요.',
     'needs your input':'응답을 기다리는 중',
     'Working in':'작업 위치:',
+    'Today':'오늘','7 days':'7일','30 days':'30일','Estimated at API prices':'API 가격 기준 추정치','A model has no price, so the sum is short.':'일부 모델의 가격을 알 수 없어 실제보다 적을 수 있어요.',
     'Sign in':'로그인',
     'Signing in...':'로그인 중…',
     'Refresh':'새로 고침',
@@ -755,6 +764,7 @@ const TEXT={
   },
   'pt-BR':{
     'Included usage':'Uso incluído',
+    'Today':'Hoje','7 days':'7 dias','30 days':'30 dias','Estimated at API prices':'Estimativa a preços de API','A model has no price, so the sum is short.':'Falta o preço de um modelo, então a soma está incompleta.',
     'Sign in':'Entrar',
     'Signing in...':'Entrando...',
     'Refresh':'Atualizar',
@@ -818,6 +828,7 @@ const TEXT={
   },
   uk:{
     'Included usage':'Використання в тарифі',
+    'Today':'Сьогодні','7 days':'7 днів','30 days':'30 днів','Estimated at API prices':'Оцінка за цінами API','A model has no price, so the sum is short.':'Ціна однієї з моделей невідома, тож сума неповна.',
     'Sign in':'Увійти',
     'Signing in...':'Вхід...',
     'Refresh':'Оновити',
@@ -881,6 +892,7 @@ const TEXT={
   },
   es:{
     'Included usage':'Uso incluido',
+    'Today':'Hoy','7 days':'7 días','30 days':'30 días','Estimated at API prices':'Estimación a precios de API','A model has no price, so the sum is short.':'Falta el precio de un modelo, así que la suma está incompleta.',
     'Sign in':'Iniciar sesión',
     'Signing in...':'Iniciando sesión...',
     'Refresh':'Actualizar',
@@ -947,6 +959,7 @@ const TEXT={
     'Last known usage — not current.':'Последние известные данные — не текущие лимиты.',
     'Last reported reset':'Последнее известное время сброса',
     'Included usage':'Включённое использование',
+    'Today':'Сегодня','7 days':'7 дней','30 days':'30 дней','Estimated at API prices':'Оценка по ценам API','A model has no price, so the sum is short.':'Цена одной из моделей неизвестна, поэтому сумма неполная.',
     'Sign in':'Авторизоваться',
     'Signing in...':'Вход…',
     'Browser sign-in through Claude Code':'Вход через браузер с помощью Claude Code',
@@ -1046,6 +1059,7 @@ const TEXT={
     'Completions':'代码补全',
     'needs your input':'等待你的输入',
     'Working in':'工作于',
+    'Today':'今天','7 days':'7 天','30 days':'30 天','Estimated at API prices':'按 API 价格估算','A model has no price, so the sum is short.':'有模型没有价格，合计不完整。',
     'Sign in':'登录',
     'Signing in...':'正在登录…',
     'Refresh':'刷新',
@@ -1109,6 +1123,7 @@ const TEXT={
     'Completions':'程式碼補全',
     'needs your input':'等待你的輸入',
     'Working in':'工作於',
+    'Today':'今天','7 days':'7 天','30 days':'30 天','Estimated at API prices':'依 API 價格估算','A model has no price, so the sum is short.':'有模型沒有價格，合計不完整。',
     'Sign in':'登入',
     'Signing in...':'正在登入…',
     'Refresh':'重新整理',
@@ -1863,6 +1878,7 @@ function renderCard(){
     if(snap.note) html+=`<div class="c-note">${esc(textCopy(snap.note))}</div>`;
   }
   if(offersClaudeSignIn(p)) html+=claudeAuthHtml(claudeAuth,claudeActionMessage);
+  html+=costsHtml(costs&&costs[p.id]);
   if(p.base==='claude'){ // live sessions (a full list with jump-to-session is a follow-up)
     const act=stateSnap.sessions.filter(s=>s.state!=='idle');
     if(act.length){
@@ -1889,6 +1905,25 @@ function renderCard(){
   if(signIn) signIn.onclick=e=>{e.stopPropagation();signInClaude();};
   placeCard();
 }
+/* What the account's work would have cost at API prices (costs.rs): three sums and the last two weeks,
+   today last. Null while Settings has it off, or there is nothing to count. A computed figure, so it
+   carries the '~' the derived ones do. */
+let costs=null;
+const COST_DAYS=14;
+function money(usd){
+  const whole=usd>=100;
+  return '~'+new Intl.NumberFormat(ui().locale,{style:'currency',currency:'USD',currencyDisplay:'narrowSymbol',minimumFractionDigits:whole?0:2,maximumFractionDigits:whole?0:2}).format(usd);
+}
+function costsHtml(c){
+  if(CARD_ONLY||!c||!Array.isArray(c.days)||!c.days.length) return '';
+  const sum=n=>c.days.slice(0,n).reduce((a,d)=>a+d.usd,0);
+  const sums=[['Today',1],['7 days',7],['30 days',30]].map(([label,n])=>`<div class="k-sum"><b>${esc(money(sum(n)))}</b><span>${esc(textCopy(label))}</span></div>`).join('');
+  const last=c.days.slice(0,COST_DAYS).reverse(), top=Math.max(...last.map(d=>d.usd),.01);
+  const bars=last.map(d=>`<i style="height:${(d.usd/top*100).toFixed(1)}%"></i>`).join('');
+  return `<div class="c-costs"><div class="k-sums">${sums}</div><div class="k-days" aria-hidden="true">${bars}</div>`
+    +`<div class="k-note">${esc(textCopy('Estimated at API prices'))}${c.unpriced?'. '+esc(textCopy('A model has no price, so the sum is short.')):''}</div></div>`;
+}
+
 // The card follows the hovered cell: centred on it along the pill (kept inside the window), tail pointing at it.
 // On the upright edges that means matching its vertical centre; on the flat ones, its horizontal centre,
 // and the card is pushed clear of a pill whose thickness follows the cells it holds.
@@ -2705,6 +2740,9 @@ listen('weekly_ring',e=>{if(typeof e.payload==='string'){weeklyRing=e.payload;re
 invoke('get_color_transition').then(v=>{if(typeof v==='string'){colorTransition=v;renderRing();}}).catch(()=>{});
 listen('color_transition',e=>{if(typeof e.payload==='string'){colorTransition=e.payload;renderRing();}}).catch(()=>{});
 invoke('get_weekly_ring_dashed').then(v=>{if(typeof v==='boolean'){weeklyRingDashed=v;renderRing();}}).catch(()=>{});
+function applyCosts(v){ costs=v&&typeof v==='object'?v:null; if(card.classList.contains('show')){ renderCard(); armWatchdog(); } }
+invoke('get_costs').then(applyCosts).catch(()=>{});
+listen('costs',e=>applyCosts(e.payload)).catch(()=>{});
 listen('weekly_ring_dashed',e=>{if(typeof e.payload==='boolean'){weeklyRingDashed=e.payload;renderRing();}}).catch(()=>{});
 invoke('get_watch_limit').then(v=>{if(typeof v==='number'){watchLimit=v;renderRing();}}).catch(()=>{});
 listen('watch_limit',e=>{if(typeof e.payload==='number'){watchLimit=e.payload;renderRing();}}).catch(()=>{});
