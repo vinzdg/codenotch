@@ -34,8 +34,8 @@
   .slot{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}
 
   /* notch.html's cells */
-  .cell{display:flex;flex-direction:column;align-items:center;gap:6px}
-  :root{--ring:44px;--k:calc(44 / 56)}
+  .cell{display:flex;flex-direction:column;align-items:center;gap:calc(6px * var(--fit))}
+  :root{--fit:1;--ring:calc(44px * var(--fit));--k:calc(44 / 56 * var(--fit))}
   .ringwrap{position:relative;width:var(--ring);height:var(--ring)}
   .ringwrap > svg.ring,.ringwrap > svg.reading,.ringwrap > svg.activity{position:absolute;inset:0;overflow:visible}
   .glyph{
@@ -48,13 +48,13 @@
   .glyph .mark svg{width:calc(26px * var(--k));height:calc(26px * var(--k));fill:currentColor}
   .glyph img.png{width:calc(26px * var(--k));height:calc(26px * var(--k));object-fit:contain}
   .glyph img.appicon{width:calc(30px * var(--k));height:calc(30px * var(--k));border-radius:calc(8px * var(--k));object-fit:cover}
-  .pct{font-size:15px;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
+  .pct{font-size:calc(15px * var(--fit));font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
   .dim{opacity:.55}
   .ringwrap.stale > svg.ring,.ringwrap.stale > svg.reading,.ringwrap.stale > .glyph{opacity:.55}
   @keyframes spin{to{transform:rotate(360deg)}}
   @keyframes pulse{0%,100%{opacity:1}50%{opacity:.25}}
-  .arc-spin{animation:spin 1.2s steps(12) infinite;transform-origin:center}
-  .arc-pulse{animation:pulse 1.1s steps(6) infinite}
+  .arc-spin{animation:spin 1.2s linear infinite}
+  .arc-pulse{animation:pulse 1.1s ease-in-out infinite}
   @media (prefers-reduced-motion: reduce){.arc-spin,.arc-pulse{animation:none}}
 </style>
 </head>
@@ -253,6 +253,7 @@ const goo = document.getElementById('goo'), blur = goo.querySelector('feGaussian
 const cellBox = document.getElementById('cells');
 let slots = [];
 function buildCells(){
+  document.documentElement.style.setProperty('--fit', st.shape.fit || 1);
   cellBox.innerHTML = (st.shape.cells || []).map(html => `<div class="slot">${html}</div>`).join('');
   slots = [...cellBox.children].map(el => ({ el, w: el.offsetWidth, h: el.offsetHeight }));
 }

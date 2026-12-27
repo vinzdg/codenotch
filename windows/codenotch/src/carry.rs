@@ -236,7 +236,7 @@ fn local(s: &crate::Screen, x: f64, y: f64) -> (f64, f64) {
 
 fn reach_on(s: &crate::Screen, size: f64) -> f64 {
     let (_, _, aw, ah) = s.area();
-    let half = crate::NOTCH_LONG * size / 2.0;
+    let half = crate::notch_length() * size / 2.0;
     half.min(aw.min(ah) as f64 / s.scale / 2.0)
 }
 

@@ -187,7 +187,11 @@ fn indicator(item: &Item, cfg: &Config, appearance: &Appearance, now: u64) -> In
         None
     };
     let effective_head = composite.as_ref().or(head);
-    let work_state = match item.work_state.as_str() { "busy" => "busy", "waiting" => "waiting", _ => "idle" };
+    let work_state = match item.work_state.as_str() {
+        "busy" if cfg.show_activity => "busy",
+        "waiting" if cfg.show_activity => "waiting",
+        _ => "idle",
+    };
     // Inside, the weekly ring shares its gap with the activity arc, so it stands down while that shows.
     let ring_on = match appearance.weekly_ring.as_str() { "outside" => true, "inside" => work_state == "idle", _ => false };
     let weekly = ring_on.then(|| weekly_window(&item.provider, &snap.windows, &cfg.antigravity_model)).flatten()
@@ -394,6 +398,11 @@ mod tests {
         };
         assert_eq!((at("off", "idle"), at("outside", "busy"), at("inside", "idle"), at("inside", "waiting")),
             (None, Some(0.23), Some(0.23), None));
+        // Switched off, nothing is drawn in that gap, so the weekly ring has no reason to leave it
+        let mut busy = claude();
+        busy.work_state = "busy".into();
+        let quiet = from_items(&[busy], true, &Config { weekly_ring:"inside".into(), show_activity:false, ..config() }).items.remove(0);
+        assert_eq!((quiet.work_state.as_str(), quiet.weekly), ("idle", Some(0.23)));
         let weekly_is_headline = item("glm", Some("weekly"), vec![window("weekly", 0.4)]);
         assert_eq!(indicator(weekly_is_headline).weekly, None);
         assert_eq!(indicator(item("commandcode", Some("monthly"), vec![window("monthly", 0.1), window("weekly", 0.5)])).weekly, Some(0.5));

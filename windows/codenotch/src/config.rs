@@ -98,6 +98,14 @@ pub struct Config {
     /// `weekly_ring` is not "off". Off by default: an extra visual change nobody asked for.
     #[serde(default)]
     pub weekly_ring_dashed: bool,
+    /// false = no arc inside the rings while an agent works or waits (#639). The card still lists
+    /// what is running.
+    #[serde(default = "yes")]
+    pub show_activity: bool,
+    /// true = the Claude and Codex cards add what the last 30 days would have cost at API prices
+    /// (`costs.rs`). Off by default: it reads every session log and fetches a price list once a day.
+    #[serde(default)]
+    pub show_costs: bool,
     /// How a usage ring changes colour: "hard_step" or "ramp".
     #[serde(default = "default_color_transition")]
     pub color_transition: String,
@@ -432,6 +440,8 @@ impl Default for Config {
             scale: default_scale(),
             weekly_ring: default_weekly_ring(),
             weekly_ring_dashed: false,
+            show_activity: true,
+            show_costs: false,
             color_transition: default_color_transition(),
             watch_limit: default_watch_limit(),
             critical_limit: default_critical_limit(),
@@ -696,7 +706,7 @@ pub fn save_checked(cfg: &Config) -> Result<(), String> {
 }
 
 /// Hooks read this file during startup and settings changes. Never expose a truncated JSON file.
-fn write_atomic(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_atomic(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);

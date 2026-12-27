@@ -3,6 +3,7 @@
 mod autostart;
 mod backdrop;
 mod config;
+mod costs;
 mod doctor;
 mod focus;
 mod hooks_install;
@@ -360,6 +361,53 @@ pub fn notch_window_size(edge: &str) -> (f64, f64) {
     }
 }
 
+/// The length the page last asked for its upright pill, both ends' curves and handles included (#613).
+static NOTCH_NEED: Mutex<f64> = Mutex::new(0.0);
+
+/// `notch_window_size`, longer when an upright pill has more rings than that holds. A flat one stays
+/// as wide as its design width, which `fitZoom` measures the page against; its rings shrink instead.
+fn notch_window_for(edge: &str, need: f64) -> (f64, f64) {
+    let (width, height) = notch_window_size(edge);
+    if config::edge_is_vertical(edge) {
+        (width, height.max(need))
+    } else {
+        (width, height)
+    }
+}
+
+/// How long an upright notch window is now, in the page's px.
+pub(crate) fn notch_length() -> f64 {
+    NOTCH_LONG.max(*NOTCH_NEED.lock().unwrap())
+}
+
+/// The page measured its pill: makes the window long enough and answers with the length along the
+/// edge it really has, which a small screen can keep below what was asked.
+#[tauri::command]
+fn set_notch_need(app: AppHandle, length: f64) -> f64 {
+    let edge = {
+        let st = app.state::<AppState>();
+        let c = st.cfg.lock().unwrap();
+        config::edge_or_right(&c.notch_edge)
+    };
+    let need = if length.is_finite() { length.clamp(0.0, 4000.0).ceil() } else { 0.0 };
+    let before = notch_window_for(&edge, notch_length());
+    *NOTCH_NEED.lock().unwrap() = need;
+    let after = notch_window_for(&edge, need);
+    // Not in the hand: the landing places it, at the size asked for by then
+    if before != after && !DRAGGING.load(std::sync::atomic::Ordering::SeqCst) {
+        place_notch(&app);
+    }
+    let vertical = config::edge_is_vertical(&edge);
+    let long = if vertical { after.1 } else { after.0 };
+    match target_screen(&app) {
+        Some(mon) => {
+            let css = (mon.scale * ui_scale(&app)).max(0.01);
+            long.min(if vertical { mon.h } else { mon.w } as f64 / css)
+        }
+        None => long,
+    }
+}
+
 pub fn place_notch(app: &AppHandle) {
     *GLIDE.lock().unwrap() += 1;
     let Some(w) = app.get_webview_window("notch") else {
@@ -380,7 +428,7 @@ pub fn place_notch(app: &AppHandle) {
             let c = st.cfg.lock().unwrap();
             config::edge_or_right(&c.notch_edge)
         };
-        let (width, height) = notch_window_size(&edge);
+        let (width, height) = notch_window_for(&edge, notch_length());
         // Never taller or wider than the screen: Large on a small, highly scaled display can ask for more
         let target = tauri::PhysicalSize::new(
             ((width * ms * size).round() as u32).min(mon.w.max(1) as u32),
@@ -826,8 +874,12 @@ static HOT: Mutex<Vec<[f64; 4]>> = Mutex::new(Vec::new());
 /// clickable whether or not the card is up.
 static EXPANDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Folded, the hot rectangle is the resting pill, and it answers to `WakeGate` instead of the slack
+/// an open notch gets.
+static FOLDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 #[tauri::command]
-fn set_hot(app: AppHandle, rects: Vec<[f64; 4]>, expanded: bool, probe: Option<[f64; 4]>) {
+fn set_hot(app: AppHandle, rects: Vec<[f64; 4]>, expanded: bool, folded: Option<bool>, probe: Option<[f64; 4]>) {
     #[cfg(target_os = "linux")]
     linux_pointer::set_hot(&app, rects.clone());
     #[cfg(not(target_os = "linux"))]
@@ -835,6 +887,7 @@ fn set_hot(app: AppHandle, rects: Vec<[f64; 4]>, expanded: bool, probe: Option<[
     *HOT.lock().unwrap() = rects;
     backdrop::set_probe(probe);
     EXPANDED.store(expanded, std::sync::atomic::Ordering::Relaxed);
+    FOLDED.store(folded.unwrap_or(false), std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Setting `WS_EX_TRANSPARENT` by hand instead looks like it should work, and does not: it applies
@@ -975,6 +1028,44 @@ fn cursor_in_hot(rects: &[[f64; 4]], lx: f64, ly: f64, window: Option<(f64, f64)
     false
 }
 
+/// How long the cursor has to stay on the resting pill before it opens. The pill lies over whatever
+/// a maximised window keeps at that edge, usually its scroll bar, so a cursor only crossing it on the
+/// way there is not a request to open.
+#[cfg(any(test, not(target_os = "linux")))]
+const WAKE_DWELL_MS: u64 = 120;
+
+/// Decides when a cursor on the folded notch opens it. Until it does the window stays click-through,
+/// so a press lands on what is behind the pill.
+#[cfg(any(test, not(target_os = "linux")))]
+#[derive(Default)]
+struct WakeGate {
+    rested_ms: u64,
+    claimed: bool,
+}
+
+#[cfg(any(test, not(target_os = "linux")))]
+impl WakeGate {
+    /// One sample, `dt_ms` after the last. A button held on the pill belongs to the window behind,
+    /// a click there or a drag passing over, so the pill waits for the cursor to leave and come back,
+    /// as the Mac does (`bandClaimedByClick`).
+    fn sample(&mut self, on_pill: bool, button_held: bool, dt_ms: u64) -> bool {
+        if !on_pill {
+            *self = Self::default();
+            return false;
+        }
+        self.claimed |= button_held;
+        self.rested_ms = self.rested_ms.saturating_add(dt_ms);
+        !self.claimed && self.rested_ms >= WAKE_DWELL_MS
+    }
+}
+
+/// The resting pill without `HOT_PAD`: nothing on it is clicked while folded, so there is no early
+/// click to save, and slack here only opens the notch over its neighbours.
+#[cfg(any(test, not(target_os = "linux")))]
+fn cursor_on_resting(rects: &[[f64; 4]], lx: f64, ly: f64) -> bool {
+    rects.iter().any(|r| lx >= r[0] && ly >= r[1] && lx < r[0] + r[2] && ly < r[1] + r[3])
+}
+
 /// Was 150 ms, when this only decided whether the card stayed up. It now also gates whether a click
 /// reaches the notch, and at 150 ms a click arriving in the wrong sample went to the window behind.
 #[cfg(not(target_os = "linux"))]
@@ -1002,6 +1093,7 @@ fn start_pointer_watchdog(app: AppHandle) {
         let mut miss = 0u8;
         // Last value pushed: this changes only when the cursor crosses an edge
         let mut click_through: Option<bool> = None;
+        let mut wake = WakeGate::default();
         loop {
             std::thread::sleep(std::time::Duration::from_millis(WATCHDOG_MS));
             let Some(w) = app.get_webview_window("notch") else { continue };
@@ -1011,7 +1103,12 @@ fn start_pointer_watchdog(app: AppHandle) {
             let lx = cur.x - pos.x as f64;
             let ly = cur.y - pos.y as f64;
             let size = w.outer_size().ok().map(|s| (s.width as f64, s.height as f64));
-            let inside = cursor_in_hot(&rects, lx, ly, size);
+            let inside = if FOLDED.load(std::sync::atomic::Ordering::Relaxed) {
+                wake.sample(cursor_on_resting(&rects, lx, ly), left_button_down(), WATCHDOG_MS)
+            } else {
+                wake = WakeGate::default();
+                cursor_in_hot(&rects, lx, ly, size)
+            };
 
             if click_through != Some(!inside) {
                 set_click_through(&app, !inside);
@@ -1232,6 +1329,26 @@ fn set_weekly_ring_dashed(app: AppHandle, on: bool) -> bool {
         config::save(&c);
     }
     let _ = app.emit("weekly_ring_dashed", on);
+    on
+}
+
+/// Whether an arc inside each ring shows that its agent is working or waiting.
+#[tauri::command]
+fn get_show_activity(app: AppHandle) -> bool {
+    let st = app.state::<AppState>();
+    let c = st.cfg.lock().unwrap();
+    c.show_activity
+}
+
+#[tauri::command]
+fn set_show_activity(app: AppHandle, on: bool) -> bool {
+    {
+        let st = app.state::<AppState>();
+        let mut c = st.cfg.lock().unwrap();
+        c.show_activity = on;
+        config::save(&c);
+    }
+    let _ = app.emit("show_activity", on);
     on
 }
 
@@ -2370,6 +2487,7 @@ fn main() {
             refresh_ring,
             notchmenu::show_notch_menu,
             set_hot,
+            set_notch_need,
             report_dpr,
             notch_hidden,
             log_js,
@@ -2382,6 +2500,11 @@ fn main() {
             set_weekly_ring,
             get_weekly_ring_dashed,
             set_weekly_ring_dashed,
+            get_show_activity,
+            set_show_activity,
+            costs::get_costs,
+            costs::get_show_costs,
+            costs::set_show_costs,
             get_color_transition,
             set_color_transition,
             get_watch_limit,
@@ -2476,6 +2599,7 @@ fn main() {
             qoder::start(handle.clone());
             mistral::start(handle.clone());
             workbuddy::start(handle.clone());
+            costs::start(handle.clone());
             activity::start(handle.clone());
             reset_watch::start(handle.clone());
             // Collecting glyphs may read icon resources out of a few executables; do it off the main thread and push when done
@@ -2527,8 +2651,8 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        antigravity_composite_fraction, cursor_in_hot, glide_curve, notch_window_size, provider_page, ring_window,
-        work_insets, Screen, HOT_PAD, NOTCH_W, TRAY_PROVIDER_IDS,
+        antigravity_composite_fraction, cursor_in_hot, cursor_on_resting, glide_curve, notch_window_size, provider_page, ring_window,
+        work_insets, Screen, WakeGate, HOT_PAD, NOTCH_W, TRAY_PROVIDER_IDS,
     };
     use crate::usage::LimitWindow;
 
@@ -2720,6 +2844,19 @@ mod tests {
         }
     }
 
+    #[test]
+    fn an_upright_window_grows_with_its_pill_and_a_flat_one_does_not() {
+        // The eight rings of #613: a 698 px pill, and the curves and handles past both its ends
+        let need = 698.0 + 2.0 * 94.0;
+        for edge in ["left", "right"] {
+            assert_eq!(super::notch_window_for(edge, need), (NOTCH_W, need));
+            assert_eq!(super::notch_window_for(edge, 300.0), notch_window_size(edge), "the card still needs its room");
+        }
+        for edge in ["top", "bottom"] {
+            assert_eq!(super::notch_window_for(edge, need), notch_window_size(edge));
+        }
+    }
+
     /// Real values from the run.log in #106: a 2560×1600 display at 150 %.
     const PILL: [f64; 4] = [405.0, 183.5, 105.0, 323.0];
     const CARD: [f64; 4] = [21.0, 142.5, 369.0, 262.0];
@@ -2783,6 +2920,41 @@ mod tests {
     fn the_pad_reaches_slightly_past_the_pill() {
         assert!(cursor_in_hot(&[PILL], PILL[0] - HOT_PAD + 1.0, 300.0, WINDOW));
         assert!(!cursor_in_hot(&[PILL], PILL[0] - HOT_PAD - 1.0, 300.0, WINDOW));
+    }
+
+    #[test]
+    fn the_resting_pill_has_no_slack() {
+        const RESTING: [f64; 4] = [350.0, 260.0, 10.0, 79.0];
+        assert!(cursor_on_resting(&[RESTING], 350.0, 300.0));
+        assert!(cursor_on_resting(&[RESTING], 359.0, 300.0), "the last pixel at the screen's edge");
+        assert!(!cursor_on_resting(&[RESTING], 349.0, 300.0));
+        assert!(!cursor_on_resting(&[RESTING], 355.0, 259.0));
+    }
+
+    #[test]
+    fn a_cursor_crossing_the_resting_pill_does_not_open_it() {
+        let mut gate = WakeGate::default();
+        assert!(!gate.sample(true, false, 50));
+        assert!(!gate.sample(true, false, 50));
+        assert!(!gate.sample(false, false, 50));
+        assert!(!gate.sample(true, false, 50), "the wait starts over");
+        assert!(!gate.sample(true, false, 50));
+        assert!(gate.sample(true, false, 50));
+        assert!(gate.sample(true, false, 50), "and stays open to it");
+    }
+
+    #[test]
+    fn a_press_on_the_resting_pill_belongs_to_the_window_behind() {
+        let mut gate = WakeGate::default();
+        assert!(!gate.sample(true, true, 50));
+        for _ in 0..10 {
+            assert!(!gate.sample(true, false, 50), "still claimed after the release");
+        }
+        gate.sample(false, false, 50);
+        for _ in 0..2 {
+            gate.sample(true, false, 50);
+        }
+        assert!(gate.sample(true, false, 50), "coming back opens it");
     }
 
     #[test]
