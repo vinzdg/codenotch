@@ -65,6 +65,17 @@ WebView windows show the details without clipping them to the taskbar. The strip
 is recreated after Explorer restarts. This relies on Explorer's internal layout;
 custom shells, vertical taskbars and secondary taskbars are not supported.
 
+## Spending on the card
+
+Settings → Appearance → Show what the work would cost adds today, 7 days and 30 days to the Claude
+and Codex cards, with a bar for each of the last 14 days. The figures are computed (hence the `~`)
+from the token counts in `<account>/projects/**/*.jsonl` and `~/.codex/sessions`; nothing of what
+was written there is kept or sent. They are what the same tokens cost on the API, not what a
+subscription bills. Prices are OpenRouter's public list, as on the Mac, fetched once a day into
+`%APPDATA%\codenotch\prices.json`; until the first fetch, and for models it lacks, the list in
+`codenotch/prices.json` applies. A model on neither is left out of the sum and the card says so.
+Longer-context surcharges are not counted. Off by default.
+
 ## What it shows
 
 | Cell | Source | How it reads it |

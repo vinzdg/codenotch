@@ -199,6 +199,8 @@
           <div class="item cap">The figure under each ring reads what is left — 87% instead of 13% used, the same number the card prints beside it. The rings themselves still fill by what is spent.</div>
           <div class="item"><span>Show usage pace</span><button class="switch" id="sw-pace" role="switch" aria-checked="false" aria-label="Show usage pace"></button></div>
           <div class="item cap">The card adds how far a timed window is ahead of its clock — 12% deficit means 12 points more spent than the time gone would allow.</div>
+          <div class="item"><span>Show what the work would cost</span><button class="switch" id="sw-costs" role="switch" aria-checked="false" aria-label="Show what the work would cost"></button></div>
+          <div class="item cap">The Claude and Codex cards add today, 7 days and 30 days at API prices, worked out from the logs on this computer. A subscription is not billed this way. Fetches a public price list once a day.</div>
           <div class="item aa-row">
             <div class="aa-col">
               <label for="select-antialias-border">Borders anti-aliasing</label>
@@ -393,6 +395,8 @@ const PT_BR_STATIC = {
   'Weekly ring':'Anel semanal',
   'Dashed weekly ring':'Anel semanal tracejado',
   'Show activity on the rings':'Mostrar atividade nos anéis',
+  'Show what the work would cost':'Mostrar quanto o trabalho custaria',
+  'The Claude and Codex cards add today, 7 days and 30 days at API prices, worked out from the logs on this computer. A subscription is not billed this way. Fetches a public price list once a day.':'Os cartões do Claude e do Codex mostram hoje, 7 e 30 dias a preços de API, calculados a partir dos registros deste computador. Uma assinatura não é cobrada assim. Baixa uma lista pública de preços uma vez por dia.',
   'An arc turns inside a ring while its agent is working, and pulses amber when it is waiting for you.':'Um arco gira dentro do anel enquanto o agente trabalha e pulsa em âmbar quando ele espera por você.',
   'Off':'Desativado',
   'Inside':'Dentro',
@@ -538,6 +542,8 @@ const RU_STATIC = {
   'Weekly ring':'Недельное кольцо', 'Off':'Выкл.', 'Inside':'Внутри', 'Outside':'Снаружи',
   'Dashed weekly ring':'Пунктирное недельное кольцо',
   'Show activity on the rings':'Показывать активность на кольцах',
+  'Show what the work would cost':'Показывать, сколько стоила бы работа',
+  'The Claude and Codex cards add today, 7 days and 30 days at API prices, worked out from the logs on this computer. A subscription is not billed this way. Fetches a public price list once a day.':'Карточки Claude и Codex показывают сегодня, 7 и 30 дней по ценам API, посчитанные по журналам на этом компьютере. Подписка так не оплачивается. Раз в день загружается открытый список цен.',
   'An arc turns inside a ring while its agent is working, and pulses amber when it is waiting for you.':'Дуга вращается внутри кольца, пока агент работает, и мигает янтарным, когда он ждёт вас.',
   'One ring per provider, showing the headline limit. The weekly allowance stays in the hover card.':'Одно кольцо на провайдера с основным лимитом. Недельная квота остаётся в карточке при наведении.',
   'A thinner ring for the weekly limit, drawn inside the main one. It shares the gap with the working indicator.':'Тонкое кольцо недельного лимита внутри основного. Оно делит зазор с индикатором работы.',
@@ -635,6 +641,8 @@ const ZH_STATIC = {
   'Weekly ring':'每周圆环',
   'Dashed weekly ring':'虚线每周圆环',
   'Show activity on the rings':'在圆环上显示活动状态',
+  'Show what the work would cost':'显示这些工作的费用',
+  'The Claude and Codex cards add today, 7 days and 30 days at API prices, worked out from the logs on this computer. A subscription is not billed this way. Fetches a public price list once a day.':'Claude 和 Codex 的卡片会显示今天、7 天和 30 天按 API 价格计算的费用，依据本机日志得出。订阅并不这样计费。每天获取一次公开价格表。',
   'An arc turns inside a ring while its agent is working, and pulses amber when it is waiting for you.':'代理工作时圆环内有一段弧线旋转，等待你时变为琥珀色闪烁。',
   'Off':'关闭',
   'Inside':'内侧',
@@ -749,6 +757,8 @@ const ZH_HANT_STATIC = {
   'Weekly ring':'每週圓環',
   'Dashed weekly ring':'虛線每週圓環',
   'Show activity on the rings':'在圓環上顯示活動狀態',
+  'Show what the work would cost':'顯示這些工作的費用',
+  'The Claude and Codex cards add today, 7 days and 30 days at API prices, worked out from the logs on this computer. A subscription is not billed this way. Fetches a public price list once a day.':'Claude 和 Codex 的卡片會顯示今天、7 天和 30 天依 API 價格計算的費用，依據本機記錄得出。訂閱並不這樣計費。每天取得一次公開價格表。',
   'An arc turns inside a ring while its agent is working, and pulses amber when it is waiting for you.':'代理工作時圓環內有一段弧線旋轉，等待你時變為琥珀色閃爍。',
   'Off':'關閉',
   'Inside':'內側',
@@ -863,6 +873,8 @@ const JA_STATIC = {
   'Weekly ring':'週間のリング',
   'Dashed weekly ring':'週間のリングを破線にする',
   'Show activity on the rings':'リングに作業状態を表示',
+  'Show what the work would cost':'作業にかかる費用の目安を表示',
+  'The Claude and Codex cards add today, 7 days and 30 days at API prices, worked out from the logs on this computer. A subscription is not billed this way. Fetches a public price list once a day.':'Claude と Codex のカードに、今日・7日・30日の費用を API 料金で表示します。このコンピューターのログから計算したもので、サブスクリプションの請求額ではありません。公開の料金表を1日1回取得します。',
   'An arc turns inside a ring while its agent is working, and pulses amber when it is waiting for you.':'エージェントの作業中はリングの内側で弧が回り、あなたの返答待ちのときは琥珀色で点滅します。',
   'Off':'オフ',
   'Inside':'内側',
@@ -964,6 +976,8 @@ const KO_STATIC = {
   'Weekly ring':'주간 링',
   'Dashed weekly ring':'주간 링을 점선으로 표시',
   'Show activity on the rings':'링에 작업 상태 표시',
+  'Show what the work would cost':'작업 비용 추정치 표시',
+  'The Claude and Codex cards add today, 7 days and 30 days at API prices, worked out from the logs on this computer. A subscription is not billed this way. Fetches a public price list once a day.':'Claude와 Codex 카드에 오늘, 7일, 30일 비용을 API 가격으로 보여줘요. 이 컴퓨터의 로그로 계산하며, 구독 요금은 이렇게 청구되지 않아요. 공개 가격표를 하루에 한 번 가져와요.',
   'An arc turns inside a ring while its agent is working, and pulses amber when it is waiting for you.':'에이전트가 작업 중이면 링 안쪽에서 호가 돌고, 응답을 기다리면 호박색으로 깜박여요.',
   'Off':'끄기',
   'Inside':'안쪽',
@@ -1086,6 +1100,8 @@ const UK_STATIC = {
   'Weekly ring':'Тижневе кільце',
   'Dashed weekly ring':'Пунктирне тижневе кільце',
   'Show activity on the rings':'Показувати активність на кільцях',
+  'Show what the work would cost':'Показувати, скільки коштувала б робота',
+  'The Claude and Codex cards add today, 7 days and 30 days at API prices, worked out from the logs on this computer. A subscription is not billed this way. Fetches a public price list once a day.':'Картки Claude і Codex показують сьогодні, 7 і 30 днів за цінами API, пораховані з журналів на цьому комп\u2019ютері. Підписка так не оплачується. Раз на день завантажується відкритий перелік цін.',
   'An arc turns inside a ring while its agent is working, and pulses amber when it is waiting for you.':'Дуга обертається всередині кільця, поки агент працює, і блимає бурштиновим, коли він чекає на вас.',
   'Off':'Вимк.',
   'Inside':'Усередині',
@@ -1204,6 +1220,8 @@ const ES_STATIC = {
   'Weekly ring':'Anillo semanal',
   'Dashed weekly ring':'Anillo semanal discontinuo',
   'Show activity on the rings':'Mostrar la actividad en los anillos',
+  'Show what the work would cost':'Mostrar cuánto costaría el trabajo',
+  'The Claude and Codex cards add today, 7 days and 30 days at API prices, worked out from the logs on this computer. A subscription is not billed this way. Fetches a public price list once a day.':'Las tarjetas de Claude y Codex añaden hoy, 7 y 30 días a precios de API, calculados con los registros de este equipo. Una suscripción no se cobra así. Descarga una lista pública de precios una vez al día.',
   'An arc turns inside a ring while its agent is working, and pulses amber when it is waiting for you.':'Un arco gira dentro del anillo mientras su agente trabaja y parpadea en ámbar cuando te espera.',
   'Off':'Desactivado',
   'Inside':'Dentro',
@@ -1580,6 +1598,8 @@ const weeklyDashed = remote('get_weekly_ring_dashed', 'set_weekly_ring_dashed', 
 document.getElementById('sw-weekly-dashed').addEventListener('click', () => weeklyDashed.toggle());
 const activityArc = remote('get_show_activity', 'set_show_activity', 'Show activity on the rings', () => drawSwitch(document.getElementById('sw-activity'), activityArc));
 document.getElementById('sw-activity').addEventListener('click', () => activityArc.toggle());
+const showCosts = remote('get_show_costs', 'set_show_costs', 'Show what the work would cost', () => drawSwitch(document.getElementById('sw-costs'), showCosts));
+document.getElementById('sw-costs').addEventListener('click', () => showCosts.toggle());
 
 /* ---- Accounts: which providers get a ring --------------------------------
    Stored as {provider} slots, and an EMPTY list means every provider, so a provider added in a
@@ -2426,6 +2446,7 @@ function boot(){
     adaptivePill.refresh(),
     weeklyDashed.refresh(),
     activityArc.refresh(),
+    showCosts.refresh(),
     showRemaining.refresh(),
     hooks.refresh()
   ];
