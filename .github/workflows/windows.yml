@@ -75,6 +75,9 @@ jobs:
       - name: Test the spending figures on the card
         run: node --test scripts/test-costs-card.cjs
 
+      - name: Test the quick settings
+        run: node --test scripts/test-quick-settings.cjs
+
       - uses: actions/setup-node@v6
         with:
           node-version: 22

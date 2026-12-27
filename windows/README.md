@@ -65,6 +65,13 @@ WebView windows show the details without clipping them to the taskbar. The strip
 is recreated after Explorer restarts. This relies on Explorer's internal layout;
 custom shells, vertical taskbars and secondary taskbars are not supported.
 
+## Quick settings and the pin
+
+The settings orb opens a small card on the notch itself with the size, the weekly ring, Show on
+hover, the working arc, used or remaining, and spending; All settings… opens the full window.
+A pin in a provider's card keeps that card up when the pointer leaves, until it is unpinned, a
+full-screen app comes to the front, or Codenotch restarts.
+
 ## Spending on the card
 
 Settings → Appearance → Show what the work would cost adds today, 7 days and 30 days to the Claude

@@ -160,6 +160,22 @@
   .g-head{font-size:12px;font-weight:700;color:var(--ink-2);margin-top:12px}
   .g-box{border:1px solid var(--card-line);border-radius:10px;padding:0 10px 8px;margin-top:6px}
   .c-note{font-size:12px;color:var(--ink-3);line-height:1.5;margin-top:6px}
+  /* Quick settings, opened from the orb */
+  .q-row{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:30px;padding:0;border:0;background:none;font:inherit;font-size:12px;color:var(--ink-2);text-align:left}
+  button.q-row{cursor:pointer}
+  div.q-row{flex-wrap:wrap;gap:4px 10px} /* a language with long words puts the choices under their label */
+  .q-row + .q-row{margin-top:2px}
+  .q-seg{display:flex;margin-left:auto;padding:2px;border-radius:8px;background:var(--bar)}
+  .q-seg button{font:inherit;font-size:11px;white-space:nowrap;padding:3px 7px;border:0;border-radius:6px;background:none;color:var(--ink-dim);cursor:pointer}
+  .q-seg button:hover{color:var(--ink)}
+  .q-seg button[aria-pressed="true"]{background:var(--ink);color:var(--pill)}
+  .q-switch{flex:none;width:30px;height:18px;border-radius:9px;background:var(--bar);position:relative;transition:background .2s}
+  .q-switch::after{content:"";position:absolute;left:3px;top:3px;width:12px;height:12px;border-radius:6px;background:var(--ink-dim);transition:left .22s cubic-bezier(.34,1.3,.64,1),background .2s}
+  .q-row[aria-checked="true"] .q-switch{background:var(--ink)}
+  .q-row[aria-checked="true"] .q-switch::after{left:15px;background:var(--pill)}
+  .q-all{width:100%;margin-top:10px;padding:8px;border:1px solid var(--btn-line);border-radius:9px;background:var(--btn);color:var(--ink);font:inherit;font-size:12px;cursor:pointer}
+  .q-all:hover{background:var(--btn-hover);border-color:var(--btn-line-hover)}
+  .q-row:focus-visible,.q-seg button:focus-visible,.q-all:focus-visible{outline:2px solid var(--ink-dim);outline-offset:1px;border-radius:6px}
   .c-costs{margin-top:12px;border-top:1px solid var(--card-rule);padding-top:10px}
   .k-sums{display:flex;justify-content:space-between;gap:8px}
   .k-sum b{display:block;font-size:15px;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums;letter-spacing:-.2px}
@@ -828,8 +844,9 @@ const TEXT={
     'Sign in to qodercli to see usage.':'사용량을 확인하려면 qodercli에 로그인하세요.',
     'needs your input':'응답을 기다리는 중',
     'Working in':'작업 위치:',
-    'Keep open':'열어 두기','Unpin':'고정 해제',
+    'Pin card':'카드 고정','Unpin':'고정 해제',
     'Today':'오늘','7 days':'7일','30 days':'30일','Estimated at API prices':'API 가격 기준 추정치','A model has no price, so the sum is short.':'일부 모델의 가격을 알 수 없어 실제보다 적을 수 있어요.',
+    'Settings':'설정','Size':'크기','Small':'작게','Medium':'보통','Large':'크게','Weekly ring':'주간 링','Off':'끄기','Inside':'안쪽','Outside':'바깥쪽','Show on hover':'마우스를 올리면 표시','Show activity':'작업 상태 표시','Show remaining':'남은 양 표시','Show spending':'비용 표시','All settings…':'모든 설정…',
     'Sign in':'로그인',
     'Signing in...':'로그인 중…',
     'Refresh':'새로 고침',
@@ -863,8 +880,9 @@ const TEXT={
   },
   'pt-BR':{
     'Included usage':'Uso incluído',
-    'Keep open':'Manter aberto','Unpin':'Deixar de fixar',
+    'Pin card':'Fixar cartão','Unpin':'Deixar de fixar',
     'Today':'Hoje','7 days':'7 dias','30 days':'30 dias','Estimated at API prices':'Estimativa a preços de API','A model has no price, so the sum is short.':'Falta o preço de um modelo, então a soma está incompleta.',
+    'Settings':'Configurações','Size':'Tamanho','Small':'Pequeno','Medium':'Médio','Large':'Grande','Weekly ring':'Anel semanal','Off':'Desligado','Inside':'Dentro','Outside':'Fora','Show on hover':'Mostrar ao passar o mouse','Show activity':'Mostrar atividade','Show remaining':'Mostrar o restante','Show spending':'Mostrar gastos','All settings…':'Todas as configurações…',
     'Sign in':'Entrar',
     'Signing in...':'Entrando...',
     'Refresh':'Atualizar',
@@ -928,8 +946,9 @@ const TEXT={
   },
   uk:{
     'Included usage':'Використання в тарифі',
-    'Keep open':'Закріпити','Unpin':'Відкріпити',
+    'Pin card':'Закріпити картку','Unpin':'Відкріпити',
     'Today':'Сьогодні','7 days':'7 днів','30 days':'30 днів','Estimated at API prices':'Оцінка за цінами API','A model has no price, so the sum is short.':'Ціна однієї з моделей невідома, тож сума неповна.',
+    'Settings':'Налаштування','Size':'Розмір','Small':'Малий','Medium':'Середній','Large':'Великий','Weekly ring':'Тижневе кільце','Off':'Вимк.','Inside':'Всередині','Outside':'Ззовні','Show on hover':'Показувати при наведенні','Show activity':'Показувати активність','Show remaining':'Показувати залишок','Show spending':'Показувати витрати','All settings…':'Усі налаштування…',
     'Sign in':'Увійти',
     'Signing in...':'Вхід...',
     'Refresh':'Оновити',
@@ -993,8 +1012,9 @@ const TEXT={
   },
   es:{
     'Included usage':'Uso incluido',
-    'Keep open':'Mantener abierto','Unpin':'Dejar de fijar',
+    'Pin card':'Fijar tarjeta','Unpin':'Dejar de fijar',
     'Today':'Hoy','7 days':'7 días','30 days':'30 días','Estimated at API prices':'Estimación a precios de API','A model has no price, so the sum is short.':'Falta el precio de un modelo, así que la suma está incompleta.',
+    'Settings':'Ajustes','Size':'Tamaño','Small':'Pequeño','Medium':'Mediano','Large':'Grande','Weekly ring':'Anillo semanal','Off':'No','Inside':'Dentro','Outside':'Fuera','Show on hover':'Mostrar al pasar el cursor','Show activity':'Mostrar actividad','Show remaining':'Mostrar lo que queda','Show spending':'Mostrar gasto','All settings…':'Todos los ajustes…',
     'Sign in':'Iniciar sesión',
     'Signing in...':'Iniciando sesión...',
     'Refresh':'Actualizar',
@@ -1061,8 +1081,9 @@ const TEXT={
     'Last known usage — not current.':'Последние известные данные — не текущие лимиты.',
     'Last reported reset':'Последнее известное время сброса',
     'Included usage':'Включённое использование',
-    'Keep open':'Закрепить','Unpin':'Открепить',
+    'Pin card':'Закрепить карточку','Unpin':'Открепить',
     'Today':'Сегодня','7 days':'7 дней','30 days':'30 дней','Estimated at API prices':'Оценка по ценам API','A model has no price, so the sum is short.':'Цена одной из моделей неизвестна, поэтому сумма неполная.',
+    'Settings':'Настройки','Size':'Размер','Small':'Малый','Medium':'Средний','Large':'Большой','Weekly ring':'Недельное кольцо','Off':'Выкл.','Inside':'Внутри','Outside':'Снаружи','Show on hover':'Показывать при наведении','Show activity':'Показывать активность','Show remaining':'Показывать остаток','Show spending':'Показывать расходы','All settings…':'Все настройки…',
     'Sign in':'Авторизоваться',
     'Signing in...':'Вход…',
     'Browser sign-in through Claude Code':'Вход через браузер с помощью Claude Code',
@@ -1162,8 +1183,9 @@ const TEXT={
     'Completions':'代码补全',
     'needs your input':'等待你的输入',
     'Working in':'工作于',
-    'Keep open':'保持打开','Unpin':'取消固定',
+    'Pin card':'固定卡片','Unpin':'取消固定',
     'Today':'今天','7 days':'7 天','30 days':'30 天','Estimated at API prices':'按 API 价格估算','A model has no price, so the sum is short.':'有模型没有价格，合计不完整。',
+    'Settings':'设置','Size':'大小','Small':'小','Medium':'中','Large':'大','Weekly ring':'每周圆环','Off':'关闭','Inside':'内侧','Outside':'外侧','Show on hover':'悬停时显示','Show activity':'显示活动状态','Show remaining':'显示剩余量','Show spending':'显示费用','All settings…':'所有设置…',
     'Sign in':'登录',
     'Signing in...':'正在登录…',
     'Refresh':'刷新',
@@ -1227,8 +1249,9 @@ const TEXT={
     'Completions':'程式碼補全',
     'needs your input':'等待你的輸入',
     'Working in':'工作於',
-    'Keep open':'保持開啟','Unpin':'取消固定',
+    'Pin card':'固定卡片','Unpin':'取消固定',
     'Today':'今天','7 days':'7 天','30 days':'30 天','Estimated at API prices':'依 API 價格估算','A model has no price, so the sum is short.':'有模型沒有價格，合計不完整。',
+    'Settings':'設定','Size':'大小','Small':'小','Medium':'中','Large':'大','Weekly ring':'每週圓環','Off':'關閉','Inside':'內側','Outside':'外側','Show on hover':'懸停時顯示','Show activity':'顯示活動狀態','Show remaining':'顯示剩餘量','Show spending':'顯示費用','All settings…':'所有設定…',
     'Sign in':'登入',
     'Signing in...':'正在登入…',
     'Refresh':'重新整理',
@@ -1946,6 +1969,7 @@ async function signInClaude(){
 }
 // CLAUDE_AUTH_ACTIONS_END
 function renderCard(){
+  if(hoverId===QUICK&&!CARD_ONLY){ renderQuick(); return; }
   const c=document.getElementById('card');
   const p=providers().find(x=>x.id===hoverId)||providers()[0];
   const snap=p.snap;
@@ -2013,12 +2037,64 @@ function renderCard(){
     }
   }
   c.innerHTML=html;
+  delete c.dataset.quick;
   const pinButton=c.querySelector('.c-pin');
   if(pinButton) pinButton.onclick=e=>{e.stopPropagation();togglePin();};
   const signIn=c.querySelector('#claude-sign-in');
   if(signIn) signIn.onclick=e=>{e.stopPropagation();signInClaude();};
   placeCard();
 }
+/* The settings one reaches for while looking at the notch, on a card of their own at the orb's end of
+   it; the settings window has the rest. It stays while the pointer is on the notch, whichever ring it
+   crosses on the way, and goes when the pointer does or the orb is clicked again. */
+const QUICK='@quick';
+const quick={scale:1,costs:false};
+const QUICK_SWITCHES={
+  hover:['Show on hover',()=>onHover,on=>invoke('get_ui_flags').then(f=>invoke('set_ui_flags',{notchVisible:f.notch_visible,trayVisible:f.tray_visible,notchOnHover:on}))],
+  activity:['Show activity',()=>showActivity,on=>invoke('set_show_activity',{on})],
+  remaining:['Show remaining',()=>showRemaining,on=>invoke('set_notch_shows_remaining',{on})],
+  costs:['Show spending',()=>quick.costs,on=>{ quick.costs=on; return invoke('set_show_costs',{on}); }]
+};
+const QUICK_CHOICES={
+  scale:['Size',[[.8,'Small'],[1,'Medium'],[1.25,'Large']],()=>quick.scale,v=>{ quick.scale=+v; return invoke('set_scale',{scale:+v}); }],
+  weekly:['Weekly ring',[['off','Off'],['inside','Inside'],['outside','Outside']],()=>weeklyRing,v=>invoke('set_weekly_ring',{placement:v})]
+};
+function quickHtml(){
+  const say=t=>esc(textCopy(t));
+  const choices=Object.entries(QUICK_CHOICES).map(([id,[label,options,value]])=>`<div class="q-row"><span>${say(label)}</span><span class="q-seg" role="group" aria-label="${say(label)}">${
+    options.map(([v,name])=>`<button data-choice="${id}" data-v="${v}" aria-pressed="${value()===v}">${say(name)}</button>`).join('')}</span></div>`).join('');
+  const switches=Object.entries(QUICK_SWITCHES).map(([id,[label,value]])=>`<button class="q-row" data-switch="${id}" role="switch" aria-checked="${!!value()}"><span>${say(label)}</span><span class="q-switch"></span></button>`).join('');
+  return `<div class="c-head"><span class="c-title">${say('Settings')}</span></div>${choices}${switches}<button class="q-all">${say('All settings…')}</button>`;
+}
+function renderQuick(){
+  if(card.dataset.quick===undefined){ card.innerHTML=quickHtml(); card.dataset.quick=''; }
+  else{ // changed in place, so a switch slides and the button just pressed keeps the focus
+    for(const b of card.querySelectorAll('[data-switch]')) b.setAttribute('aria-checked',!!QUICK_SWITCHES[b.dataset.switch][1]());
+    for(const b of card.querySelectorAll('[data-choice]')) b.setAttribute('aria-pressed',String(QUICK_CHOICES[b.dataset.choice][2]())===b.dataset.v);
+  }
+  placeCard();
+}
+function quickShown(){ return hoverId===QUICK&&card.classList.contains('show'); }
+function redrawQuick(){ if(quickShown()) renderQuick(); }
+document.getElementById('card').addEventListener('click',e=>{ // `card` is declared further down
+  const b=quickShown()&&e.target.closest('button'); if(!b) return;
+  if(b.classList.contains('q-all')){ callq('open_settings').catch(()=>{}); clearTimeout(hideTimer); restCard(); return; }
+  const done=b.dataset.switch?QUICK_SWITCHES[b.dataset.switch][2](b.getAttribute('aria-checked')!=='true')
+    :QUICK_CHOICES[b.dataset.choice][3](b.dataset.v);
+  redrawQuick();
+  Promise.resolve(done).catch(err=>notice('setting failed: '+err)).then(refreshQuick); // what was really stored
+});
+function refreshQuick(){
+  invoke('get_scale').then(v=>{ if(typeof v==='number') quick.scale=v; redrawQuick(); }).catch(()=>{});
+  invoke('get_show_costs').then(v=>{ quick.costs=v===true; redrawQuick(); }).catch(()=>{});
+}
+function toggleQuick(){
+  clearTimeout(hideTimer); hideTimer=null;
+  if(quickShown()){ restCard(); return; }
+  hoverId=QUICK; refreshQuick();
+  if(card.classList.contains('show')){ glideCard(); renderCard(); armWatchdog(); } else showCard();
+}
+
 /* What the account's work would have cost at API prices (costs.rs): three sums and the last two weeks,
    today last. Null while Settings has it off, or there is nothing to count. A computed figure, so it
    carries the '~' the derived ones do. */
@@ -2058,7 +2134,8 @@ function placeCard(){
   const z=parseFloat(document.documentElement.style.zoom)||1;
   const box=el=>{ const r=el.getBoundingClientRect(); return {left:r.left/z,top:r.top/z,bottom:r.bottom/z,width:r.width/z,height:r.height/z}; };
   const cell=pill.querySelector(`.cell[data-p="${hoverId}"]`)||pill;
-  const cr=box(cell);
+  let cr=box(cell);
+  if(hoverId===QUICK) cr={left:cr.left+cr.width,top:cr.bottom,width:0,height:0}; // at the orb's end
   card.style.transform='none';
   if(edgeIsVertical()){
     const cy=cr.top+cr.height/2;
@@ -2114,6 +2191,7 @@ function cardJoint(){
 function ringMiddle(){
   const z=parseFloat(document.documentElement.style.zoom)||1;
   const r=(pill.querySelector(`.cell[data-p="${hoverId}"] .ringwrap`)||pill).getBoundingClientRect();
+  if(hoverId===QUICK) return (edgeIsVertical()?r.bottom:r.right)/z-20-SWELL; // as near the orb as the side is straight
   return edgeIsVertical()?(r.top+r.height/2)/z:(r.left+r.width/2)/z;
 }
 /* The card has a place to be, new or moved: called from placeCard, so a reading that lands while it
@@ -2217,17 +2295,20 @@ function refreshClock(){
 }
 function hideCard(){
   if(CARD_ONLY) return;
+  const wasQuick=hoverId===QUICK;
   if(card.classList.contains('show')) closeFlow();
-  card.classList.remove('show');reportHot();
+  card.classList.remove('show');
+  if(wasQuick) hoverId=(providers()[0]||{}).id||'claude'; // the next card to come up is a provider's
+  reportHot();
 }
-function scheduleHide(){clearTimeout(hideTimer);hideTimer=setTimeout(restCard,250);}
+function scheduleHide(){clearTimeout(hideTimer);hideTimer=setTimeout(()=>{hideTimer=null;restCard();},250);}
 /* Pinned, a provider's card is what the notch comes back to rather than nothing: it can be left up
    beside the work, the other rings still answer to the pointer, and Show on hover does not fold the
    notch from under it. Only a full-screen app and a carry put it away, until they are done. */
 let pinned=null;
 function pinHtml(id){
   if(CARD_ONLY) return '';
-  const on=pinned===id, label=esc(textCopy(on?'Unpin':'Keep open'));
+  const on=pinned===id, label=esc(textCopy(on?'Unpin':'Pin card'));
   return `<button class="c-pin${on?' on':''}" aria-pressed="${on}" aria-label="${label}" title="${label}"><svg viewBox="0 0 16 16"><path d="M5.5 2h5M6.3 2v4.2L4.2 9h7.6L9.7 6.2V2M8 9v5"/></svg></button>`;
 }
 function togglePin(){
@@ -2361,6 +2442,11 @@ document.addEventListener('mousemove',e=>{
   if(folded){ pointerIn=true; unfold(); }
   if(dragging)return; // no card while dragging
   setHovered(onHandle(e.clientX,e.clientY));
+  if(quickShown()){
+    if(hovered||pointerInHot(e.clientX,e.clientY)){ clearTimeout(hideTimer); hideTimer=null; }
+    else if(!hideTimer) scheduleHide();
+    return;
+  }
   if(hovered){ if(card.classList.contains('show')){ clearTimeout(hideTimer); restCard(); } return; }
   const hot=pointerInHot(e.clientX,e.clientY);
   if(hot){
@@ -2475,7 +2561,7 @@ function notice(msg){
    it is under the pointer, and stay out while the pointer is on them. Placed whenever the hot
    rectangles are reported, since those follow every change to the pill. Hover is a circle round
    each, as on the Mac, not the whole box; the card gives way while either is under the pointer.
-   A click on the orb opens Settings; holding the dots carries the notch, as Alt+drag does. */
+   A click on the orb opens the quick settings; holding the dots carries the notch, as Alt+drag does. */
 const orb=document.getElementById('orb');
 /* Room for every ring (#613). The window is made as long as the pill, both ends' curves and the
    handles past the far one; the pill sits in its middle, so the near end gets as much. Where that is
@@ -2571,7 +2657,7 @@ orb.addEventListener('click',e=>{
   if(!near(orbAt,e.clientX,e.clientY)) return;
   orb.style.setProperty('--spins',++orbSpins);
   pressIn(orb);
-  callq('open_settings').catch(()=>{});
+  toggleQuick();
 });
 // The Mac's press: down fast, back with a little bounce
 function pressIn(el){
@@ -2916,7 +3002,7 @@ function scheduleFold(){
   tuckTimer=setTimeout(()=>{ if(foldAllowed()) arcIn(false); },turnBack);
   foldTimer=setTimeout(()=>{ if(foldAllowed()) setFolded(true); },FOLD_GRACE+turnBack);
 }
-function applyUiFlags(f){ onHover=!!(f&&f.notch_on_hover); scheduleFold(); }
+function applyUiFlags(f){ onHover=!!(f&&f.notch_on_hover); redrawQuick(); scheduleFold(); }
 /* A full-screen app in front folds it as Show on hover would, whatever Show says, and at once rather
    than after the grace — the Mac's foldForFullScreen. */
 function applyFullScreen(on){
@@ -2943,7 +3029,7 @@ listen('pill_backdrop',e=>{
   else delete document.body.dataset.behind;
 }).catch(()=>{});
 invoke('get_ui_flags').then(applyUiFlags).catch(()=>{});
-listen('notch_shows_remaining',e=>{ showRemaining=e.payload===true; renderRing(); }).catch(()=>{});
+listen('notch_shows_remaining',e=>{ showRemaining=e.payload===true; renderRing(); redrawQuick(); }).catch(()=>{});
 invoke('get_notch_shows_remaining').then(v=>{ showRemaining=v===true; renderRing(); }).catch(()=>{});
 listen('show_usage_pace',e=>{ showPace=e.payload===true; if(card.classList.contains('show')) renderCard(); }).catch(()=>{});
 invoke('get_show_usage_pace').then(v=>{ showPace=v===true; }).catch(()=>{});
@@ -2985,7 +3071,7 @@ listen('notch_slots',e=>{
 }).catch(()=>{});
 invoke('get_antigravity_prefs').then(p=>{if(p){agPrefs=p;renderRing();}}).catch(()=>{});
 invoke('get_weekly_ring').then(v=>{if(typeof v==='string'){weeklyRing=v;renderRing();}}).catch(()=>{});
-listen('weekly_ring',e=>{if(typeof e.payload==='string'){weeklyRing=e.payload;renderRing();}}).catch(()=>{});
+listen('weekly_ring',e=>{if(typeof e.payload==='string'){weeklyRing=e.payload;renderRing();redrawQuick();}}).catch(()=>{});
 invoke('get_color_transition').then(v=>{if(typeof v==='string'){colorTransition=v;renderRing();}}).catch(()=>{});
 listen('color_transition',e=>{if(typeof e.payload==='string'){colorTransition=e.payload;renderRing();}}).catch(()=>{});
 invoke('get_weekly_ring_dashed').then(v=>{if(typeof v==='boolean'){weeklyRingDashed=v;renderRing();}}).catch(()=>{});
@@ -2993,7 +3079,7 @@ function applyCosts(v){ costs=v&&typeof v==='object'?v:null; if(card.classList.c
 invoke('get_costs').then(applyCosts).catch(()=>{});
 listen('costs',e=>applyCosts(e.payload)).catch(()=>{});
 invoke('get_show_activity').then(v=>{if(typeof v==='boolean'){showActivity=v;renderRing();}}).catch(()=>{});
-listen('show_activity',e=>{if(typeof e.payload==='boolean'){showActivity=e.payload;renderRing();}}).catch(()=>{});
+listen('show_activity',e=>{if(typeof e.payload==='boolean'){showActivity=e.payload;renderRing();redrawQuick();}}).catch(()=>{});
 listen('weekly_ring_dashed',e=>{if(typeof e.payload==='boolean'){weeklyRingDashed=e.payload;renderRing();}}).catch(()=>{});
 invoke('get_watch_limit').then(v=>{if(typeof v==='number'){watchLimit=v;renderRing();}}).catch(()=>{});
 listen('watch_limit',e=>{if(typeof e.payload==='number'){watchLimit=e.payload;renderRing();}}).catch(()=>{});
