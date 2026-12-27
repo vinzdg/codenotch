@@ -103,14 +103,11 @@
   .arc-spin{animation:spin 1.2s steps(12) infinite;transform-origin:center}
   .arc-pulse{animation:pulse 1.1s steps(6) infinite}
   /* Windows' Animation effects switch: a still arc and a solid ring, as on the Mac under Reduce Motion */
-  /* The Mac's NotchMotion.glide: an open card travels to the next cell as one object, its tail with it,
-     instead of jumping there. Only between cells; a card that opens appears where it belongs. */
-  #card.gliding,#tail.gliding{transition:top .3s cubic-bezier(.33,1,.68,1),left .3s cubic-bezier(.33,1,.68,1)}
-  @media (prefers-reduced-motion: reduce){.arc-spin,.arc-pulse{animation:none}.ringwrap{transition:none}#card.gliding,#tail.gliding{transition:none}}
+  @media (prefers-reduced-motion: reduce){.arc-spin,.arc-pulse{animation:none}.ringwrap{transition:none}}
 
   /* Hover card, shown to the left of the pill */
   #card{
-    position:absolute;left:5px;right:108.7px;top:50%;transform:translateY(-50%);
+    position:absolute;left:5px;right:70px;top:50%;transform:translateY(-50%);
     /* Anchored on both sides = fluid width: whatever the WebView's real logical width, the card cannot
        extend past the window's left edge (a fixed max-width got clipped when the DPI disagreed).
        The 246 cap matches the upstream spec. */
@@ -120,16 +117,25 @@
     display:none;
   }
   #card.show{display:block}
-  /* The tail, its point on the hovered ring: the Mac's curved wedge (TooltipTail), whose shoulders
-     leave the card tangent to its edge so the two read as one shape. An element of its own rather
-     than ::after, so the card's overflow cannot clip it and it can be reported as hot. The Mac's
-     size, 28.2 long and 32.7 across (NotchLayout.tailLength, tailHeight), its tip stopping 10.5
-     short of the pill (tailGap): hence the card's 108.7 = the pill's 70 + 10.5 + 28.2. */
+  /* The taskbar card's tail, its point on the hovered ring: the Mac's curved wedge (TooltipTail), whose
+     shoulders leave the card tangent to its edge so the two read as one shape. An element of its own
+     rather than ::after, so the card's overflow cannot clip it. */
   #tail{
     position:absolute;right:80.5px;width:28.2px;height:32.7px;background:var(--card);display:none;
     clip-path:path('M0 0C0 8.18 16.36 12.43 28.2 16.36C16.36 20.29 0 24.54 0 32.72Z');
   }
-  #card.show + #tail{display:block}
+  /* The card is part of the notch: one outline is drawn round the two (notchOutline), and this is only
+     what is written on it. The taskbar's card has no notch to be part of and keeps its own body and tail. */
+  html:not(.card-only) #card{background:transparent;border-radius:0}
+  #card.leaving{display:block;pointer-events:none}
+  /* While that outline is still on its way the words wait, and the card is cut to it (drawFlow) */
+  body.flowing #card{scrollbar-width:none}
+  #card > *{--from:7px 0}
+  body[data-edge="left"] #card > *{--from:-7px 0}
+  body[data-edge="top"] #card > *{--from:0 -7px}
+  body[data-edge="bottom"] #card > *{--from:0 7px}
+  body.flowing #card > *{opacity:0;translate:var(--from);transition:opacity .08s ease}
+  body.flowing #card.poured > *{opacity:1;translate:0 0;transition:opacity .2s ease,translate .34s cubic-bezier(.22,1,.36,1)}
   .c-head{display:flex;align-items:center;gap:8px;margin-bottom:4px}
   .c-title{font-size:14px;font-weight:700}
   .c-sub{font-size:11px;color:var(--ink-dim);margin-bottom:10px}
@@ -165,8 +171,7 @@
   body[data-edge="left"] #pill::before,body[data-edge="left"] #pill::after{right:auto;left:0}
   body[data-edge="left"] #pill::before{background:radial-gradient(circle at 100% 0, transparent calc(var(--fillet) - var(--edge-w) - 0.5px - var(--aa-feather)), var(--edge) calc(var(--fillet) - var(--edge-w) - 0.5px + var(--aa-feather)), var(--edge) calc(var(--fillet) - 0.5px - var(--aa-feather)), var(--pill) calc(var(--fillet) + 0.5px + var(--aa-feather)))}
   body[data-edge="left"] #pill::after{background:radial-gradient(circle at 100% 100%, transparent calc(var(--fillet) - var(--edge-w) - 0.5px - var(--aa-feather)), var(--edge) calc(var(--fillet) - var(--edge-w) - 0.5px + var(--aa-feather)), var(--edge) calc(var(--fillet) - 0.5px - var(--aa-feather)), var(--pill) calc(var(--fillet) + 0.5px + var(--aa-feather)))}
-  body[data-edge="left"] #card{left:108.7px;right:5px;margin-left:0;margin-right:auto}
-  body[data-edge="left"] #tail{right:auto;left:80.5px;clip-path:path('M28.2 0C28.2 8.18 11.84 12.43 0 16.36C11.84 20.29 28.2 24.54 28.2 32.72Z')}
+  body[data-edge="left"] #card{left:70px;right:5px;margin-left:0;margin-right:auto}
 
   /* Top and bottom: the pill lies flat, so it is a row and its thickness comes from the cells rather
      than a fixed 70 px column. The card is centred under (or over) the hovered ring by `placeCard`. */
@@ -191,9 +196,6 @@
     left:8px;right:auto;top:0;transform:none;margin-left:0;
     width:246px;max-height:calc(100% - 150px);
   }
-  body[data-edge="top"] #tail,body[data-edge="bottom"] #tail{right:auto;width:32.7px;height:28.2px}
-  body[data-edge="top"] #tail{clip-path:path('M0 28.2C8.18 28.2 12.43 11.84 16.36 0C20.29 11.84 24.54 28.2 32.72 28.2Z')}
-  body[data-edge="bottom"] #tail{clip-path:path('M0 0C8.18 0 12.43 16.36 16.36 28.2C20.29 16.36 24.54 0 32.72 0Z')}
   /* The taskbar's hover card (CARD_ONLY): the card alone, with the bottom edge's tail under it
      pointing down at the ring; turned over when the taskbar is at the top. Both are pinned to the
      strip's side of the window, so the card grows away from the taskbar as the window does. */
@@ -216,13 +218,11 @@
   body.folded #pill{clip-path:var(--clip-rest)}
   /* WebKitGTK paints the overflowing gradient fillets separately from the
      clipped pill. A single vector outline keeps all corners in the same frame. */
-  body.contour-ready.linux-vector #pill,body.contour-ready.aa-vector #pill,body.contour-ready.aa-border-vector #pill{background:transparent;border-color:transparent !important}
-  body.contour-ready.linux-vector #pill::before,body.contour-ready.linux-vector #pill::after,
-  body.contour-ready.aa-vector #pill::before,body.contour-ready.aa-vector #pill::after,
-  body.contour-ready.aa-border-vector #pill::before,body.contour-ready.aa-border-vector #pill::after{display:none}
+  body.contour-ready #pill{background:transparent;border-color:transparent !important}
+  body.contour-ready #pill::before,body.contour-ready #pill::after{display:none}
   #pillContour{position:absolute;pointer-events:none;overflow:visible;display:none;
-    transform-origin:100% 50%;transition:transform .36s cubic-bezier(.32,.72,.24,1),opacity .18s ease}
-  body.contour-ready.linux-vector #pillContour,body.contour-ready.aa-vector #pillContour,body.contour-ready.aa-border-vector #pillContour{display:block}
+    transition:opacity .12s ease}
+  body.contour-ready #pillContour{display:block}
   #pillContour path{fill:var(--pill);stroke:none;shape-rendering:geometricPrecision}
   #pillContour path#pillContourFill{fill:var(--pill);stroke:none}
   #pillContour path#pillContourStroke{fill:none;stroke:var(--edge);stroke-width:var(--edge-w);stroke-linecap:round;stroke-linejoin:round;shape-rendering:geometricPrecision}
@@ -245,11 +245,10 @@
   body.aa-ssaa .ringwrap > svg,body.aa-internal-ssaa .ringwrap > svg,body.aa-internal-ssaa .glyph,body.aa-internal-ssaa .pct,body.aa-internal-ssaa .h-glyph,body.aa-internal-ssaa #grip .dot,body.aa-internal-ssaa #orbGoo .plain,body.aa-internal-ssaa #tail,body.aa-internal-ssaa .c-bar,body.aa-internal-ssaa .c-head .mark svg{filter:url(#ssaaSmooth)}
   body.aa-internal-ssaa8x .ringwrap > svg,body.aa-internal-ssaa8x .glyph,body.aa-internal-ssaa8x .pct,body.aa-internal-ssaa8x .h-glyph,body.aa-internal-ssaa8x #grip .dot,body.aa-internal-ssaa8x #orbGoo .plain,body.aa-internal-ssaa8x #tail,body.aa-internal-ssaa8x .c-bar,body.aa-internal-ssaa8x .c-head .mark svg{filter:url(#ssaa8x)}
   body.aa-internal-ultra .ringwrap > svg,body.aa-internal-ultra .glyph,body.aa-internal-ultra .pct,body.aa-internal-ultra .h-glyph,body.aa-internal-ultra #grip .dot,body.aa-internal-ultra #orbGoo .plain,body.aa-internal-ultra #tail,body.aa-internal-ultra .c-bar,body.aa-internal-ultra .c-head .mark svg{filter:url(#ssaaUltra)}
-  body.folded #pillContour{transform:scale(.14,.2);opacity:0}
-  body[data-edge="left"] #pillContour{transform-origin:0 50%}
-  body[data-edge="top"] #pillContour{transform-origin:50% 0}
-  body[data-edge="bottom"] #pillContour{transform-origin:50% 100%}
-  body.folded[data-edge="top"] #pillContour,body.folded[data-edge="bottom"] #pillContour{transform:scale(.2,.14)}
+  /* Folded it has shrunk to the resting pill's own outline (drawMorph), and #rest is drawn over it by then */
+  body.folded:not(.morphing) #pillContour{opacity:0}
+  body.morphing #pillContour{transition:none}
+  body.morphing #pill{transition:none}
   @media(prefers-reduced-motion:reduce){#pillContour{transition:none}}
   body[data-edge="left"] #pill{--clip-rest:inset(calc(50% - 39.5px) calc(100% - 10px) calc(50% - 39.5px) 0 round 0 6px 6px 0)}
   body[data-edge="top"] #pill,body[data-edge="bottom"] #pill{--clip-open:inset(-1px -40px -1px -40px round 0)}
@@ -274,6 +273,8 @@
   /* The rings leave by fading and sliding a little toward the edge, one after another — the Mac's
      NotchMotion.stagger, 28 of its design px (10 here), and no scaling: the clip does the concealing */
   .cell{transition:opacity .18s ease calc(var(--i,0) * 28ms),translate .3s cubic-bezier(.32,.72,.24,1) calc(var(--i,0) * 28ms)}
+  /* Coming out they wait for the outline to be deep enough to hold them */
+  body.contour-ready:not(.folded) .cell{transition-delay:calc(70ms + var(--i,0) * 28ms)}
   body.folded .cell{opacity:0;translate:10px 0}
   body.folded[data-edge="left"] .cell{translate:-10px 0}
   body.folded[data-edge="top"] .cell{translate:0 -10px}
@@ -421,8 +422,92 @@ let borderThickness=2.5;
 let borderColor='#ffffff';
 let borderOpacity=0.15;
 let pillContour=null, contourFill=null, contourStroke=null;
+/* The notch opening and folding as one outline, from the resting pill's to the open one's: how deep
+   it is and how long are two springs, the length a little behind, so it swells out of the edge and
+   then runs along it. Null while nothing moves; `outline` is then which of the two it is, folded (0)
+   or open (1), since a folded one still fades from under #rest. */
+// MORPH_START
+const REST_DEPTH=10, REST_LENGTH=79, REST_RADIUS=6;
+const MORPH_SPRINGS={deep:[19,.82],long:[16,.8]};
+let morph=null, outline=1;
+/* The card as part of that outline, in the page's own px: how far it reaches past the pill's side and
+   its two ends along it. Null when there is none; drawFlow moves it. */
+let joint=null;
+function pillShape(W,H,R,F,z){
+  if(!morph&&outline) return {w:W,h:H,r:R,f:F};
+  const {deep,long}=morph||{deep:0,long:0};
+  const mix=(a,b,t)=>a+(b-a)*t, both=Math.max(0,Math.min(1,deep,long));
+  const w=mix(REST_DEPTH*z,W,deep), h=mix(REST_LENGTH*z,H,long);
+  const r=Math.min(mix(REST_RADIUS*z,R,both),w,h/2);
+  return {w,h,r,f:Math.max(0,Math.min(F*both,w-r))}; // the flares only as wide as the depth has room for
+}
+function pillClip(deep,along,r){
+  const d=deep.toFixed(2)+'px', a=along.toFixed(2)+'px', c=r.toFixed(2)+'px';
+  return notchEdge==='left'?`inset(${a} ${d} ${a} 0 round 0 ${c} ${c} 0)`:notchEdge==='top'?`inset(0 ${a} ${d} ${a} round 0 0 ${c} ${c})`
+    :notchEdge==='bottom'?`inset(${d} ${a} 0 ${a} round ${c} ${c} 0 0)`:`inset(${a} 0 ${a} ${d} round ${c} 0 0 ${c})`;
+}
+// True once it has arrived. Folding has nothing to overshoot into, so it is critically damped
+function morphStep(m,to,dt){
+  const n=Math.max(1,Math.ceil(dt/.004)), step=dt/n;
+  let still=true;
+  for(const k in MORPH_SPRINGS){
+    const [w0,z0]=MORPH_SPRINGS[k], w=to?w0:w0*1.1, z=to?z0:1, v='v'+k;
+    for(let i=0;i<n;i++){ m[v]+=(w*w*(to-m[k])-2*z*w*m[v])*step; m[k]+=m[v]*step; }
+    still=still&&Math.abs(to-m[k])<.004&&Math.abs(m[v])<.06;
+  }
+  return still;
+}
+/* The notch's outline in the right-hand edge's own frame, the screen edge at x = W, with the card on
+   it when there is one: `card` reaches `reach` past the pill's side, from `a` to `b` along it. The
+   card's top runs on from the pill's when they are level; otherwise the two are joined by the pill's
+   corner turned one way and a corner of the card's turned the other, which flatten into one slope as
+   the step between them closes, so nothing pops while either is moving. */
+const CARD_RADIUS=18, JOIN_RADIUS=18;
+function notchOutline(W,y,{w,h,r,f},card,z=1){
+  const x=W-w, top=y+f, end=top+h;
+  const open=`M${W} ${y} A${f} ${f} 0 0 1 ${W-f} ${top} `, close=` H${W-f} A${f} ${f} 0 0 1 ${W} ${y+h+2*f}`;
+  if(!card||card.reach<.5) return `${open}H${x+r} Q${x} ${top} ${x} ${top+r} V${end-r} Q${x} ${end} ${x+r} ${end}${close}`;
+  const {reach,a,b}=card, out=x-reach, c=Math.min(CARD_RADIUS*z,reach/2,(b-a)/2), j=Math.min(JOIN_RADIUS*z,reach-c);
+  // From the pill's level to the card's, and the same walked back for the other end
+  const step=(from,to)=>{
+    const s=Math.sign(to-from);
+    return Math.abs(to-from)<r+j?`H${x+r} C${x} ${from} ${x} ${to} ${x-j} ${to}`
+      :`H${x+r} Q${x} ${from} ${x} ${from+s*r} V${to-s*j} Q${x} ${to} ${x-j} ${to}`;
+  };
+  const back=(from,to)=>{
+    const s=Math.sign(to-from);
+    return Math.abs(to-from)<r+j?`H${x-j} C${x} ${from} ${x} ${to} ${x+r} ${to}`
+      :`H${x-j} Q${x} ${from} ${x} ${from+s*j} V${to-s*r} Q${x} ${to} ${x+r} ${to}`;
+  };
+  return `${open}${step(top,a)} H${out+c} Q${out} ${a} ${out} ${a+c} V${b-c} Q${out} ${b} ${out+c} ${b} ${back(b,end)}${close}`;
+}
+// MORPH_END
+function startMorph(open){
+  outline=open?1:0;
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const running=!!morph;
+  if(!morph) morph={deep:open?0:1,long:open?0:1,vdeep:0,vlong:0};
+  morph.last=performance.now();
+  document.body.classList.add('morphing');
+  paintPillContour();
+  if(!running) requestAnimationFrame(drawMorph);
+}
+function drawMorph(now){
+  if(!morph) return;
+  const dt=Math.min(.034,Math.max(0,(now-morph.last)/1000));
+  morph.last=now;
+  const done=morphStep(morph,outline,dt);
+  if(done){
+    morph=null;
+    document.body.classList.remove('morphing');
+    document.getElementById('pill').style.clipPath='';
+  }
+  paintPillContour();
+  if(!done) requestAnimationFrame(drawMorph);
+}
 function paintPillContour(){
-  const usesVector=isLinux||antialiasBorderMode==='vector'||antialiasBorderMode==='ssaa'||antialiasBorderMode==='ssaa8x'||antialiasBorderMode==='ultra';
+  // The card and the notch are one shape, and so is a notch half open: only the outline can draw either
+  const usesVector=!!joint||!!morph||isLinux||antialiasBorderMode==='vector'||antialiasBorderMode==='ssaa'||antialiasBorderMode==='ssaa8x'||antialiasBorderMode==='ultra';
   if(!usesVector){
     document.body.classList.remove('contour-ready');
     if(pillContour) pillContour.style.display='none';
@@ -452,7 +537,11 @@ function paintPillContour(){
   const width=vertical?W:H+2*F,height=vertical?H+2*F:W;
   pillContour.setAttribute('viewBox',`0 0 ${width} ${height}`);
   Object.assign(pillContour.style,{left:`${(r.left-(vertical?0:F))/z}px`,top:`${(r.top-(vertical?F:0))/z}px`,width:`${width/z}px`,height:`${height/z}px`,display:'block'});
-  const openPath=`M${W} 0 A${F} ${F} 0 0 1 ${W-F} ${F} H${R} Q0 ${F} 0 ${F+R} V${F+H-R} Q0 ${F+H} ${R} ${F+H} H${W-F} A${F} ${F} 0 0 1 ${W} ${H+2*F}`;
+  const shape=pillShape(W,H,R,F,z), {w,h,r:c,f}=shape;
+  // The card is measured along the page; the outline's own frame starts a fillet before the pill
+  const from=(vertical?r.top:r.left)-F;
+  const openPath=notchOutline(W,F+(H-h)/2-f,shape,joint&&{reach:joint.reach*z,a:joint.a*z-from,b:joint.b*z-from},z);
+  if(morph) pillEl.style.clipPath=pillClip((W-w)/z,(H-h)/2/z,c/z);
   contourFill.setAttribute('d',openPath+' Z');
   contourStroke.setAttribute('d',openPath);
   const transform=notchEdge==='left'?`matrix(-1 0 0 1 ${W} 0)`:notchEdge==='top'?`matrix(0 -1 1 0 0 ${W})`:notchEdge==='bottom'?'matrix(0 1 1 0 0 0)':'matrix(1 0 0 1 0 0)';
@@ -1889,11 +1978,18 @@ function renderCard(){
   if(signIn) signIn.onclick=e=>{e.stopPropagation();signInClaude();};
   placeCard();
 }
-// The card follows the hovered cell: centred on it along the pill (kept inside the window), tail pointing at it.
+// The card follows the hovered cell: centred on it along the pill, as far as the pill's ends let it.
 // On the upright edges that means matching its vertical centre; on the flat ones, its horizontal centre,
-// and the card is pushed clear of a pill whose thickness follows the cells it holds.
-// The Mac's NotchLayout.tailGap and tailLength: the tail's tip stops short of the notch, as the CSS above has it
-const TAIL_GAP=10.5, TAIL_LENGTH=28.2;
+// and the card starts where a pill whose thickness follows the cells it holds leaves off.
+const TAIL_LENGTH=28.2; // the taskbar card's; the notch's card has no tail
+/* Level with one end of the pill rather than a little short of it or past it, so its edge runs on as
+   the pill's own. One longer than the pill covers it from end to end. */
+const LEVEL=16;
+function alongPill(middle,length,start,end){
+  const lo=Math.min(start,end-length), hi=Math.max(start,end-length);
+  const at=Math.max(lo,Math.min(middle-length/2,hi));
+  return Math.round(at-lo<LEVEL?lo:hi-at<LEVEL?hi:at);
+}
 function placeCard(){
   if(CARD_ONLY){ placeTaskbarCard(); return; }
   // Rects and the viewport come back zoomed when fitZoom has zoomed the page; offsetWidth/Height and
@@ -1903,30 +1999,115 @@ function placeCard(){
   const box=el=>{ const r=el.getBoundingClientRect(); return {left:r.left/z,top:r.top/z,bottom:r.bottom/z,width:r.width/z,height:r.height/z}; };
   const cell=pill.querySelector(`.cell[data-p="${hoverId}"]`)||pill;
   const cr=box(cell);
-  // The point sits on the ring, not the cell, which includes the label below it
-  const rr=box(cell.querySelector('.ringwrap')||cell);
   card.style.transform='none';
   if(edgeIsVertical()){
     const cy=cr.top+cr.height/2;
     const H=innerHeight/z, ch=card.offsetHeight||0;
-    let top=Math.round(cy-ch/2); top=Math.max(8+insets[0],Math.min(top,H-insets[2]-ch-8));
+    const pr=box(pill);
+    const top=Math.max(8+insets[0],Math.min(alongPill(cy,ch,pr.top,pr.bottom),H-insets[2]-ch-8));
     card.style.top=top+'px'; card.style.left='';
-    const ry=rr.top+rr.height/2;
-    const th=tail.offsetHeight||33, ty=Math.max(top+16+th/2,Math.min(top+ch-16-th/2,ry));
-    tail.style.top=Math.round(ty-th/2)+'px'; tail.style.left='';
   }else{
     const pr=box(pill);
     const cx=cr.left+cr.width/2;
     const W=innerWidth/z, cw=card.offsetWidth||0, ch=card.offsetHeight||0;
-    let left=Math.round(cx-cw/2); left=Math.max(8+insets[3],Math.min(left,W-insets[1]-cw-8));
+    const left=Math.max(8+insets[3],Math.min(alongPill(cx,cw,pr.left,pr.left+pr.width),W-insets[1]-cw-8));
     card.style.left=left+'px';
-    const rx=rr.left+rr.width/2;
-    const tw=tail.offsetWidth||33, tx=Math.max(left+16+tw/2,Math.min(left+cw-16-tw/2,rx));
-    tail.style.left=Math.round(tx-tw/2)+'px';
-    // The upright edges' gap, turned: the tail's tip TAIL_GAP clear of the pill, the card past the tail
-    if(notchEdge==='top'){ card.style.top=Math.round(pr.bottom+TAIL_GAP+TAIL_LENGTH)+'px'; tail.style.top=Math.round(pr.bottom+TAIL_GAP)+'px'; }
-    else{ card.style.top=Math.round(pr.top-TAIL_GAP-TAIL_LENGTH-ch)+'px'; tail.style.top=Math.round(pr.top-TAIL_GAP-TAIL_LENGTH)+'px'; }
+    card.style.top=Math.round(notchEdge==='top'?pr.bottom:pr.top-ch)+'px';
   }
+  aimFlow();
+}
+
+/* ---- The card's motion -----------------------------------------------------
+   The pill's side swells at the ring and spreads into the card, and draws back in the same way: the
+   outline's `joint` on three springs, so a pointer that turns round halfway, or moves to the next
+   ring, only gives the same shape somewhere else to go. Runs only while something moves: a frame loop
+   left on slows the whole desktop. */
+// FLOW_START
+const SWELL=14;
+// Where it starts and ends: nothing out yet, at the ring it belongs to
+function flowHome(at){ return {reach:0,a:at-SWELL,b:at+SWELL}; }
+/* Semi-implicit, in steps short enough for the stiffest spring whatever the frame took. The end that
+   leads the way is on the stiffer one, so going along the pill it stretches and then catches up. */
+function flowStep(s,v,to,dt,closing){
+  const n=Math.max(1,Math.ceil(dt/.004)), h=dt/n, lead=to.a+to.b-s.a-s.b;
+  const springs=closing?{reach:[25,1],a:[23,1],b:[23,1]}
+    :{reach:[18,.8],a:[lead<-1?21:16,.86],b:[lead>1?21:16,.86]};
+  for(let i=0;i<n;i++) for(const k in springs){
+    const [w,z]=springs[k];
+    v[k]+=(w*w*(to[k]-s[k])-2*z*w*v[k])*h;
+    s[k]+=v[k]*h;
+  }
+}
+function flowSettled(s,v,to){ return ['reach','a','b'].every(k=>Math.abs(to[k]-s[k])<.35&&Math.abs(v[k])<12); }
+// FLOW_END
+const stillCard=matchMedia('(prefers-reduced-motion: reduce)');
+let flow=null, unfoldedAt=-1e9;
+/* Where the card is, in the page's px: its box, and as the outline takes it */
+function cardJoint(){
+  const z=parseFloat(document.documentElement.style.zoom)||1, r=card.getBoundingClientRect();
+  const c={l:r.left/z,t:r.top/z,r:r.right/z,b:r.bottom/z};
+  const p=pill.getBoundingClientRect(), upright=edgeIsVertical();
+  const [reach,a,b,start,end]=upright?[c.r-c.l,c.t,c.b,p.top/z,p.bottom/z]:[c.b-c.t,c.l,c.r,p.left/z,p.right/z];
+  // The card stands on whole pixels and the pill need not; level is level
+  return {c,to:{reach,a:Math.abs(a-start)<1.5?start:a,b:Math.abs(b-end)<1.5?end:b}};
+}
+function ringMiddle(){
+  const z=parseFloat(document.documentElement.style.zoom)||1;
+  const r=(pill.querySelector(`.cell[data-p="${hoverId}"] .ringwrap`)||pill).getBoundingClientRect();
+  return edgeIsVertical()?(r.top+r.height/2)/z:(r.left+r.width/2)/z;
+}
+/* The card has a place to be, new or moved: called from placeCard, so a reading that lands while it
+   is up and makes it taller is one more place to go rather than a jump */
+function aimFlow(){
+  if(CARD_ONLY||!card.classList.contains('show')) return;
+  const next=cardJoint();
+  if(stillCard.matches){ joint=next.to; paintPillContour(); return; }
+  if(!flow){
+    if(joint&&flowSettled(joint,{reach:0,a:0,b:0},next.to)) return;
+    // Out of a notch that is itself still opening: it needs a side to swell from
+    runFlow(joint?0:unfoldedAt+90);
+  }
+  flow.to=next.to; flow.c=next.c; flow.open=true;
+}
+function runFlow(from){
+  flow={v:{reach:0,a:0,b:0},last:performance.now(),from,words:0};
+  document.body.classList.add('flowing');
+  requestAnimationFrame(drawFlow);
+}
+function closeFlow(){
+  if(CARD_ONLY||!joint&&!flow) return;
+  if(flow) flow.open=false;
+  if(stillCard.matches||!joint){ endFlow(); return; } // or it had not come out yet
+  const at=Math.max(joint.a+SWELL,Math.min(ringMiddle(),joint.b-SWELL));
+  if(!flow){ runFlow(0); flow.c=cardJoint().c; }
+  flow.to=flowHome(at); flow.open=false;
+  card.classList.add('leaving'); card.classList.remove('poured');
+}
+// At rest: the card where it is, or none
+function endFlow(){
+  joint=flow&&flow.open?flow.to:null;
+  flow=null;
+  document.body.classList.remove('flowing');
+  card.classList.remove('leaving','poured'); card.style.clipPath='';
+  paintPillContour();
+}
+function drawFlow(now){
+  if(!flow) return;
+  const {v,to,c,open}=flow, dt=Math.min(.034,Math.max(0,(now-flow.last)/1000));
+  flow.last=now;
+  if(open&&now<flow.from){ card.style.clipPath='inset(50%)'; requestAnimationFrame(drawFlow); return; }
+  if(!joint) joint=flowHome(ringMiddle());
+  flowStep(joint,v,to,dt,!open);
+  if(flowSettled(joint,v,to)){ endFlow(); return; }
+  if(!morph) paintPillContour(); // drawMorph paints the same outline while it runs
+  // The card's box, cut to what is out: from the pill's side to `reach`, from `a` to `b`
+  const {reach,a,b}=joint, px=n=>Math.max(0,n).toFixed(1)+'px', upright=edgeIsVertical();
+  const short=px((upright?c.r-c.l:c.b-c.t)-reach), lo=px(a-(upright?c.t:c.l)), hi=px((upright?c.b:c.r)-b);
+  card.style.clipPath=`inset(${notchEdge==='left'?`${lo} ${short} ${hi} 0`:notchEdge==='top'?`0 ${hi} ${short} ${lo}`:notchEdge==='bottom'?`${short} ${hi} 0 ${lo}`:`${lo} 0 ${hi} ${short}`} round 16px)`;
+  // The words come once there is somewhere to read them
+  const room=open?Math.min(reach/to.reach,(b-a)/(to.b-to.a)):0;
+  card.classList.toggle('poured',room>.8&&now>=flow.words);
+  requestAnimationFrame(drawFlow);
 }
 
 // The taskbar's hover card: the tail at the window's edge nearest the strip, its point on the hovered
@@ -1956,19 +2137,16 @@ function esc(s){const d=document.createElement('div');d.textContent=s||'';return
 
 /* Hover: stays expanded while either the pill or the card is under the cursor; collapses after a 250 ms grace period (upstream motion rule) */
 const card=document.getElementById('card'), pill=document.getElementById('pill'), tail=document.getElementById('tail');
-// Rust lets clicks through everything outside the hot rectangles, so they travel with the card, frame
-// by frame, and settle where it stops. A card already where it is going gets no transitionend.
-let glideEnd=null;
+// To another ring: the card is already where it is going by the time this is drawn, and the outline
+// follows it there (aimFlow); its words give way at once and come back when it is nearly there
 function glideCard(){
-  card.classList.add('gliding'); tail.classList.add('gliding');
-  clearTimeout(glideEnd); glideEnd=setTimeout(endGlide,400);
-  requestAnimationFrame(followGlide);
+  if(stillCard.matches) return;
+  if(!flow) runFlow(0);
+  flow.words=performance.now()+40;
+  card.classList.remove('poured');
 }
-function followGlide(){ if(!card.classList.contains('gliding')) return; reportHot(); requestAnimationFrame(followGlide); }
-function endGlide(){ clearTimeout(glideEnd); card.classList.remove('gliding'); tail.classList.remove('gliding'); reportHot(); }
-card.addEventListener('transitionend',e=>{ if(e.target===card&&(e.propertyName==='top'||e.propertyName==='left')) endGlide(); });
 let hideTimer=null;
-function showCard(){clearTimeout(hideTimer);clearTimeout(glideEnd);card.classList.remove('gliding');tail.classList.remove('gliding');card.classList.add('show');renderCard();armWatchdog();refreshClock();} // show first, then render: placeCard needs offsetHeight
+function showCard(){clearTimeout(hideTimer);card.classList.remove('leaving');card.classList.add('show');renderCard();armWatchdog();refreshClock();} // show first, then render: placeCard needs offsetHeight
 // Nothing is broadcast when the Windows clock format changes, so ask again each time the card opens
 function refreshClock(){
   invoke('get_state').then(s=>{
@@ -1977,7 +2155,11 @@ function refreshClock(){
     if(card.classList.contains('show')) renderCard();
   }).catch(()=>{});
 }
-function hideCard(){if(CARD_ONLY) return;card.classList.remove('show');reportHot();}
+function hideCard(){
+  if(CARD_ONLY) return;
+  if(card.classList.contains('show')) closeFlow();
+  card.classList.remove('show');reportHot();
+}
 function scheduleHide(){clearTimeout(hideTimer);hideTimer=setTimeout(hideCard,250);}
 // ===== Diagnostics + geometry =====
 function jslog(m){invoke('log_js',{msg:String(m)}).catch(()=>{});}
@@ -1986,17 +2168,6 @@ function callq(cmd,args){ // invoke with visible failure: any command error is r
 }
 // Hot rectangles are reported in physical pixels (multiplied by this page's real DPR), so the Rust side does no conversion — WebView2's DPR and the window scale can disagree
 function rectOf(el){const r=el.getBoundingClientRect(),k=window.devicePixelRatio||1;return [r.left*k,r.top*k,r.width*k,r.height*k];}
-/* The tail and the gap between its tip and the pill: crossing it is still being on the notch, so it is
-   hot too, or a click there would go through to whatever is behind. */
-function tailReach(){
-  const t=tail.getBoundingClientRect(), p=pill.getBoundingClientRect(), k=window.devicePixelRatio||1;
-  let {left,top,right,bottom}=t;
-  if(notchEdge==='left') left=Math.min(left,p.right);
-  else if(notchEdge==='top') top=Math.min(top,p.bottom);
-  else if(notchEdge==='bottom') bottom=Math.max(bottom,p.top);
-  else right=Math.max(right,p.left);
-  return [left*k,top*k,(right-left)*k,(bottom-top)*k];
-}
 /* Rust gates click-through on these, so they are reported whenever the pill or card moves, not only
    when the card opens: a stale pill rectangle is a pill that cannot be clicked. */
 function reportHot(){
@@ -2004,7 +2175,7 @@ function reportHot(){
   paintPillContour();
   if(folded){ callq('set_hot',{rects:[wakeRect()],expanded:false,probe:probeRect()}).catch(()=>{}); return; }
   const open=card.classList.contains('show');
-  const rects=open?[rectOf(pill),tailReach(),rectOf(card)]:[rectOf(pill)];
+  const rects=open?[rectOf(pill),rectOf(card)]:[rectOf(pill)];
   if(placeHandles()){ rects.push(rectOf(orb)); if(gripOut()||handleCarry) rects.push(gripRect()); }
   callq('set_hot',{rects,expanded:open}).catch(()=>{});
 }
@@ -2165,7 +2336,7 @@ pill.addEventListener('mousedown',e=>{ if(e.button!==0||folded)return; press={x:
 document.addEventListener('mousemove',e=>{
   if(!press||dragging||!press.alt)return;
   if(Math.abs(e.clientY-press.y)>4||Math.abs(e.clientX-press.x)>4){
-    dragging=true; clearTimeout(hideTimer); hideCard();
+    dragging=true; clearTimeout(hideTimer); hideCard(); if(flow) endFlow();
     const handle=beginHandleCarry(false);
     invoke('begin_carry',{shape:{...carryShape(),handle}}).catch(err=>{notice('begin_carry failed: '+err);dragging=false;endHandleCarry();});
   }
@@ -2465,7 +2636,7 @@ function endHandleCarry(){
 grip.parentElement.addEventListener('mousedown',e=>{
   if(e.button!==0||hovered!=='grip'||!near(gripAt,e.clientX,e.clientY)||dragging) return;
   e.stopPropagation(); e.preventDefault();
-  dragging=true; clearTimeout(hideTimer); hideCard();
+  dragging=true; clearTimeout(hideTimer); hideCard(); if(flow) endFlow();
   document.body.style.cursor='grabbing';
   const handle=beginHandleCarry(true);
   invoke('begin_carry',{shape:{...carryShape(),handle}}).catch(err=>{ notice('begin_carry failed: '+err); dragging=false; endHandleCarry(); });
@@ -2617,7 +2788,9 @@ function foldAllowed(){ return (onHover||fullScreen)&&!pointerIn&&!dragging&&!me
 function setFolded(f){
   if(f===folded||CARD_ONLY) return;
   folded=f;
-  if(f){ clearTimeout(hideTimer); hideCard(); arcIn(true); setHovered(null); } else arcOut();
+  if(f){ clearTimeout(hideTimer); hideCard(); arcIn(true); setHovered(null); }
+  else { unfoldedAt=performance.now(); arcOut(); }
+  startMorph(!f);
   document.body.classList.toggle('folded',f);
   reportHot();
 }
