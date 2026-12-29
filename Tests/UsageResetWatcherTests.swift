@@ -117,6 +117,23 @@ final class UsageResetWatcherTests: XCTestCase {
         XCTAssertTrue(alerts.isEmpty, "muted provider is silent")
     }
 
+    func testAPIGrantEstimateDropsAndRecoversWithoutReset() {
+        func grant(_ fraction: Double, fidelity: Fidelity, expiry: String) -> ProviderSnapshot {
+            ProviderSnapshot(
+                id: OpenAIAPICreditsProvider.providerID, displayName: "ChatGPT API",
+                glyph: .openaiAPI, fidelity: fidelity, status: .ok,
+                windows: [LimitWindow(id: "credit-grant", label: "Credit usage",
+                                      usedFraction: fraction, resetDateLabel: expiry)],
+                headlineID: "credit-grant")
+        }
+        watcher.observe([grant(0.45, fidelity: .derived, expiry: "2027-01-13")])
+        watcher.observe([grant(0.004, fidelity: .manual, expiry: "2027-01-13")])
+        watcher.observe([grant(0.45, fidelity: .derived, expiry: "2027-01-13")])
+        watcher.observe([grant(0.08, fidelity: .derived, expiry: "2027-01-13")])
+        watcher.observe([grant(0.46, fidelity: .derived, expiry: "2027-01-13")])
+        XCTAssertTrue(alerts.isEmpty, "An estimated cost drop is not a verified grant renewal")
+    }
+
     func testMultipleProvidersTrackedIndependently() {
         watcher.observe([
             snapshot("claude", "Claude", 0.80),

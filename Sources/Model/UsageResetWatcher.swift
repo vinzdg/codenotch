@@ -124,7 +124,11 @@ final class UsageResetWatcher {
         // whose new window comes back without one (a CLI line that did not
         // parse, a window that reports null until first used). Before a known
         // deadline, a lower reading is a correction or fluctuation, not a reset.
+        // The API credit grant exposes a date-only expiry, not a reset timer.
+        // Its estimated spend can drop while Costs catches up or a refresh falls
+        // back to the saved balance. Neither is evidence of a new grant.
         let canInferResetFromDrop = droppedSignificantly
+            && headline.resetDateLabel == nil
             && (previous.resetsAt == nil || previousWindowElapsed)
 
         if (isDateRolled || canInferResetFromDrop) && hadSignificantUsage && !isMuted(snapshot.id) {
