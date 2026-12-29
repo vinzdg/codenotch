@@ -5,18 +5,23 @@ import XCTest
 /// not the whole account. These are the two shapes, reduced to what matters.
 final class AntigravityQuotaCompletionTests: XCTestCase {
     private var savedFamily: String?
+    private var savedLimit: String?
 
-    /// The headline follows the stored family, so these cases pin the one
-    /// they are about rather than read whatever this Mac has chosen.
+    /// The headline follows the stored family and cadence, so these cases pin
+    /// the ones they are about rather than read whatever this Mac has chosen.
     override func setUp() {
         super.setUp()
         savedFamily = UserDefaults.standard.string(forKey: "antigravityHeadlineModel")
+        savedLimit = UserDefaults.standard.string(forKey: "antigravityHeadlineLimit")
         UserDefaults.standard.set(AntigravityHeadlineModel.gemini.rawValue, forKey: "antigravityHeadlineModel")
+        UserDefaults.standard.set(AntigravityHeadlineLimit.automatic.rawValue, forKey: "antigravityHeadlineLimit")
     }
 
     override func tearDown() {
         if let savedFamily { UserDefaults.standard.set(savedFamily, forKey: "antigravityHeadlineModel") }
         else { UserDefaults.standard.removeObject(forKey: "antigravityHeadlineModel") }
+        if let savedLimit { UserDefaults.standard.set(savedLimit, forKey: "antigravityHeadlineLimit") }
+        else { UserDefaults.standard.removeObject(forKey: "antigravityHeadlineLimit") }
         super.tearDown()
     }
 

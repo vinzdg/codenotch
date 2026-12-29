@@ -30,12 +30,18 @@ final class AntigravityQuotaFamilyTests: XCTestCase {
     /// third-party family has to say so rather than rely on the default.
     private func withPreferredModel(_ model: AntigravityHeadlineModel,
                                     _ body: () -> Void) {
-        let key = "antigravityHeadlineModel"
-        let previous = UserDefaults.standard.string(forKey: key)
-        UserDefaults.standard.set(model.rawValue, forKey: key)
+        let modelKey = "antigravityHeadlineModel"
+        let limitKey = "antigravityHeadlineLimit"
+        let previousModel = UserDefaults.standard.string(forKey: modelKey)
+        let previousLimit = UserDefaults.standard.string(forKey: limitKey)
+        UserDefaults.standard.set(model.rawValue, forKey: modelKey)
+        UserDefaults.standard.set(AntigravityHeadlineLimit.automatic.rawValue, forKey: limitKey)
         defer {
-            if let previous { UserDefaults.standard.set(previous, forKey: key) } else {
-                UserDefaults.standard.removeObject(forKey: key)
+            if let previousModel { UserDefaults.standard.set(previousModel, forKey: modelKey) } else {
+                UserDefaults.standard.removeObject(forKey: modelKey)
+            }
+            if let previousLimit { UserDefaults.standard.set(previousLimit, forKey: limitKey) } else {
+                UserDefaults.standard.removeObject(forKey: limitKey)
             }
         }
         body()
