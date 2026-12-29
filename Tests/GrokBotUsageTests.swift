@@ -3,8 +3,9 @@ import XCTest
 
 /// Pinned to the weekly cache Grok Bot keeps in `sand-client-persistence`,
 /// recorded from a live SuperGrok Plus session with the account slot
-/// anonymised. The file is plain JSON under a base32 blob name; the tests
-/// below pin the naming against a filename observed on a real Mac.
+/// anonymised. Older builds wrote plain JSON under a base32 blob name;
+/// current builds write a kblob whose name is the base32 of the key's
+/// SHA-256. The tests below pin both namings.
 final class GrokBotUsageTests: XCTestCase {
     private var directory: URL!
 
@@ -38,6 +39,17 @@ final class GrokBotUsageTests: XCTestCase {
         XCTAssertEqual(GrokBotCache.decodeBlobName(filename), key)
         XCTAssertNil(GrokBotCache.decodeBlobName("not-a-blob.json"))
         XCTAssertNil(GrokBotCache.decodeBlobName("!!!.blob"))
+    }
+
+    /// Current Grok Bot hashes the key before spelling the filename. Pin the
+    /// anonymised weekly-cache key so a naming drift fails here rather than
+    /// as a silent "sign in" on every Mac with a current Grok Bot.
+    func testTheKblobFilenameIsTheHashOfTheKey() {
+        let key = "sand.client.slice.account.grok|user_test123.weekly-usage.cache"
+        XCTAssertEqual(
+            GrokBotCache.kblobFilename(forKey: key),
+            "zkj6ycuyfpuiaomwtqzykcyj44zapq2wzwmlywtftp5v65mikyha.kblob"
+        )
     }
 
     // MARK: - The reading
@@ -141,6 +153,43 @@ final class GrokBotUsageTests: XCTestCase {
         XCTAssertEqual(snapshot.glyph, .grokbot)
     }
 
+    /// Current Grok Bot writes the weekly cache as a kblob. The ring has to
+    /// read that file, or a signed-in account looks signed out.
+    func testAKblobWeeklyCacheIsRead() async throws {
+        try writeKblob(cache: Self.cache(percentUsed: 34), slot: Self.slot)
+        let snapshot = try await GrokBotProvider(persistenceDir: directory).fetchSnapshot()
+        XCTAssertEqual(snapshot.status, .ok)
+        XCTAssertEqual(snapshot.usedFraction ?? -1, 0.34, accuracy: 0.0001)
+        XCTAssertEqual(snapshot.plan, "SuperGrok Plus")
+    }
+
+    /// A leftover blob from an older Grok Bot must not hide the kblob the
+    /// current app is actually updating.
+    func testANewerKblobWinsOverAnOlderBlob() async throws {
+        try writeBlobs(cache: Self.cache(percentUsed: 10), slot: Self.slot)
+        try writeKblob(cache: Self.cache(percentUsed: 40), slot: Self.slot)
+        try touch(weeklyURL(slot: Self.slot), daysFromNow: -1)
+        let snapshot = try await GrokBotProvider(persistenceDir: directory).fetchSnapshot()
+        XCTAssertEqual(snapshot.usedFraction ?? -1, 0.40, accuracy: 0.0001)
+    }
+
+    /// Other kblobs in the same folder are transcripts and UI state. Finding
+    /// one of those is not a usage reading.
+    func testAnUnrelatedKblobIsNotAReading() async {
+        let key = "sand.client.slice.account.grok|user_test123.roster.last-roster"
+        let body = "\"\(key)\"\n{\"schemaVersion\":1,\"value\":{}}\n"
+        try? Data(body.utf8).write(to: directory.appendingPathComponent(
+            GrokBotCache.kblobFilename(forKey: key)
+        ))
+        do {
+            _ = try await GrokBotProvider(persistenceDir: directory).fetchSnapshot()
+            XCTFail("expected needsAuth")
+        } catch UsageProviderError.needsAuth {
+        } catch {
+            XCTFail("expected needsAuth, got \(error)")
+        }
+    }
+
     func testNoCacheIsNeedsAuth() async {
         let provider = GrokBotProvider(
             persistenceDir: directory.appendingPathComponent("missing")
@@ -233,6 +282,14 @@ final class GrokBotUsageTests: XCTestCase {
 
     private func writeBlobs(cache: String, slot: String = GrokBotUsageTests.slot) throws {
         try Data(cache.utf8).write(to: weeklyURL(slot: slot))
+    }
+
+    private func writeKblob(cache: String, slot: String) throws {
+        let key = "sand.client.slice.account.\(slot).weekly-usage.cache"
+        let body = "\"\(key)\"\n\(cache)\n"
+        try Data(body.utf8).write(to: directory.appendingPathComponent(
+            GrokBotCache.kblobFilename(forKey: key)
+        ))
     }
 
     private func selectSlot(_ slot: String) throws {
