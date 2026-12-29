@@ -253,10 +253,50 @@ enum AntigravityBridge {
         return []
     }
 
+    /// Asks one loopback port, trying HTTPS first.
+    ///
+    /// Antigravity's language server used to serve its loopback RPC over HTTPS
+    /// with a self-signed certificate, which `LocalhostTrust` accepts. Newer
+    /// standalone builds (2.4x) serve it over plain HTTP instead — their
+    /// `daemon/hub_<port>.json` reports `httpsPort: 0` — so a TLS handshake
+    /// against that listener is answered with a protocol error and the quota
+    /// never gets read. When the handshake itself is what failed, retry the
+    /// same loopback port over plain HTTP. Nothing leaves the machine either
+    /// way, and the CSRF token is still sent only where there is one.
     private static func quota(port: Int, token: String?,
                               session: URLSession) async throws -> [LimitWindow] {
+        do {
+            return try await quota(port: port, token: token, scheme: "https", session: session)
+        } catch {
+            guard isTLSHandshakeError(error) else { throw error }
+            return try await quota(port: port, token: token, scheme: "http", session: session)
+        }
+    }
+
+    /// Whether the failure is a TLS handshake that a plain-HTTP listener
+    /// produces. Only that is retried over HTTP: a refused connection or a
+    /// non-200 answer would read the same either way.
+    static func isTLSHandshakeError(_ error: Error) -> Bool {
+        let ns = error as NSError
+        if ns.domain == NSURLErrorDomain, ns.code == NSURLErrorSecureConnectionFailed { return true }
+        // CFNetwork's own copy of the same failure, and the SecureTransport
+        // status underneath it (-9836: protocol version mismatch, what a
+        // plain-HTTP listener answers a TLS ClientHello with).
+        if ns.domain == "kCFErrorDomainCFNetwork",
+           ns.code == NSURLErrorSecureConnectionFailed || ns.code == NSURLErrorServerCertificateUntrusted {
+            return true
+        }
+        if let stream = ns.userInfo["_kCFStreamErrorCodeKey"] as? Int, stream == -9836 { return true }
+        if let underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError {
+            return isTLSHandshakeError(underlying)
+        }
+        return false
+    }
+
+    private static func quota(port: Int, token: String?, scheme: String,
+                              session: URLSession) async throws -> [LimitWindow] {
         var request = URLRequest(
-            url: URL(string: "https://127.0.0.1:\(port)\(service)")!
+            url: URL(string: "\(scheme)://127.0.0.1:\(port)\(service)")!
         )
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

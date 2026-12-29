@@ -1116,6 +1116,125 @@ final class AntigravityBridgeTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: fake.path)
         XCTAssertNil(AntigravityBridge.serverBinaryURL(applications: [root]))
     }
+
+    /// Antigravity 2.4x's standalone language server listens on plain HTTP
+    /// (`httpsPort: 0` in `daemon/hub_<port>.json`), so the TLS ClientHello is
+    /// answered with a protocol error. The same port answers over HTTP, and
+    /// that is what the bridge must fall back to instead of leaving the ring
+    /// on the request-count fallback for ever.
+    func testAPlainHTTPLoopbackListenerIsRetriedOverHTTPAfterTLSFails() async throws {
+        LoopbackSchemeStub.reset(httpsFailure: URLError(.secureConnectionFailed))
+        let endpoint = AntigravityBridge.Endpoint(ports: [50016], csrfToken: "csrf-token")
+
+        let windows = try await AntigravityBridge.quota(from: endpoint, session: LoopbackSchemeStub.session())
+
+        XCTAssertEqual(LoopbackSchemeStub.requests.map(\.scheme), ["https", "http"])
+        XCTAssertEqual(LoopbackSchemeStub.requests.last?.csrfToken, "csrf-token",
+                       "the token has to travel with the retried request too")
+        XCTAssertEqual(LoopbackSchemeStub.requests.last?.path,
+                       "/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary")
+        let byID = Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) })
+        XCTAssertEqual(try XCTUnwrap(byID["gemini-weekly"]?.usedFraction), 0.8, accuracy: 1e-6)
+        XCTAssertEqual(try XCTUnwrap(byID["gemini-5h"]?.usedFraction), 0.1, accuracy: 1e-6)
+    }
+
+    /// A failure that is not the TLS handshake says nothing about the scheme —
+    /// retrying unencrypted on a port that refused a connection or answered
+    /// badly would only ask twice.
+    func testANonTLSFailureIsNotRetriedOverHTTP() async throws {
+        LoopbackSchemeStub.reset(httpsFailure: URLError(.cannotConnectToHost))
+        let endpoint = AntigravityBridge.Endpoint(ports: [50016], csrfToken: "csrf-token")
+
+        do {
+            _ = try await AntigravityBridge.quota(from: endpoint, session: LoopbackSchemeStub.session())
+            XCTFail("expected the connection error to propagate")
+        } catch {}
+
+        XCTAssertEqual(LoopbackSchemeStub.requests.map(\.scheme), ["https"])
+    }
+
+    /// Both the plain `URLError` and CFNetwork's nested copy with the
+    /// SecureTransport status underneath count as a TLS handshake failure.
+    func testTLSHandshakeErrorDetection() {
+        XCTAssertTrue(AntigravityBridge.isTLSHandshakeError(URLError(.secureConnectionFailed)))
+
+        let nested = NSError(domain: NSURLErrorDomain, code: NSURLErrorSecureConnectionFailed,
+                             userInfo: [NSUnderlyingErrorKey: NSError(
+                                domain: "kCFErrorDomainCFNetwork",
+                                code: NSURLErrorSecureConnectionFailed,
+                                userInfo: ["_kCFStreamErrorCodeKey": -9836,
+                                           "_kCFStreamErrorDomainKey": 3])])
+        XCTAssertTrue(AntigravityBridge.isTLSHandshakeError(nested))
+
+        let streamOnly = NSError(domain: "kCFErrorDomainCFNetwork", code: 1,
+                                 userInfo: ["_kCFStreamErrorCodeKey": -9836])
+        XCTAssertTrue(AntigravityBridge.isTLSHandshakeError(streamOnly))
+
+        XCTAssertFalse(AntigravityBridge.isTLSHandshakeError(URLError(.cannotConnectToHost)))
+        XCTAssertFalse(AntigravityBridge.isTLSHandshakeError(URLError(.timedOut)))
+        XCTAssertFalse(AntigravityBridge.isTLSHandshakeError(UsageProviderError.badResponse(status: 401)))
+    }
+}
+
+/// A loopback language server that rejects the TLS handshake (as a plain-HTTP
+/// listener does) and answers over HTTP.
+private final class LoopbackSchemeStub: URLProtocol {
+    struct Seen: Equatable {
+        let scheme: String
+        let path: String
+        let csrfToken: String?
+    }
+
+    private static let lock = NSLock()
+    private static var seen: [Seen] = []
+    private static var failure: Error = URLError(.secureConnectionFailed)
+
+    static func reset(httpsFailure: Error) {
+        lock.lock(); seen = []; failure = httpsFailure; lock.unlock()
+    }
+
+    static var requests: [Seen] {
+        lock.lock(); defer { lock.unlock() }
+        return seen
+    }
+
+    static func session() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [LoopbackSchemeStub.self]
+        return URLSession(configuration: configuration)
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let scheme = request.url?.scheme ?? ""
+        Self.lock.lock()
+        Self.seen.append(Seen(scheme: scheme, path: request.url?.path ?? "",
+                              csrfToken: request.value(forHTTPHeaderField: AntigravityBridge.csrfHeader)))
+        let failure = Self.failure
+        Self.lock.unlock()
+
+        if scheme == "https" {
+            client?.urlProtocol(self, didFailWithError: failure)
+            return
+        }
+
+        let body = """
+        {"response":{"groups":[{"displayName":"Gemini Models","buckets":[
+          {"bucketId":"gemini-5h","displayName":"Five Hour Limit Remaining","window":"5h","remainingFraction":0.9},
+          {"bucketId":"gemini-weekly","displayName":"Weekly Limit Remaining","window":"weekly","remainingFraction":0.2}
+        ]}]}}
+        """
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200,
+                                       httpVersion: "HTTP/1.1",
+                                       headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }
 
 /// Every keychain read risks interrupting someone, and the answer changes about
