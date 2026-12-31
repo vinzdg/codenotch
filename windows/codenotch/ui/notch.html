@@ -322,10 +322,11 @@
   /* The quarter that faces the fillet: up and outward past the far end on the right */
   body[data-edge="left"] #orb,body[data-edge="top"] #orb{--arc:180deg}
   body[data-edge="bottom"] #orb{--arc:90deg}
-  /* Near the far corner the handles move to the other end of the pill: turn the resting arc over too. */
-  body[data-edge="right"] #orb.flipped{--arc:90deg}
-  body[data-edge="left"] #orb.flipped,body[data-edge="top"] #orb.flipped{--arc:0deg}
-  body[data-edge="bottom"] #orb.flipped{--arc:270deg}
+  /* Near the far corner the handles move to the other end of the pill: turn the resting arc over too.
+     The right edge is the default and may carry no data-edge, so its rule names none. */
+  #orb.flipped,body[data-edge="bottom"] #orb.flipped{--arc:0deg}
+  body[data-edge="left"] #orb.flipped{--arc:90deg}
+  body[data-edge="top"] #orb.flipped{--arc:270deg}
   @media (prefers-reduced-motion: reduce){.handle > *{transition:none}}
   /* Carried, the orb's parts are drawn frame by frame from the carry's times (drawCarriedHandle) */
   .handle.carried > *{transition:none}
@@ -2483,6 +2484,10 @@ function put(el,x,y,z){
 // The orb hangs off the pill's far end on every edge, so away from the notch is on along the edge
 // - unless the pill has reached the far corner and the handles moved to its other end.
 let handleFlipped=false;
+/* The room is measured from the flare's centre to the window's end. What has to fit is the dots as
+   drawn, which the window always leaves past either end (PILL_ENDS): asking for their whole hot zone
+   flipped a notch resting mid-screen, both ends alike, on a rounding error. */
+function handlesFlip(plusRoom,minusRoom,z){ return plusRoom<(GRIP_REACH+GRIP_WIDTH/2+2)*z&&minusRoom>plusRoom+z; }
 const away=()=>{
   const [dx,dy]=edgeIsVertical()?[0,1]:[1,0];
   const f=handleFlipped?-1:1;
@@ -2504,13 +2509,12 @@ function placeHandles(){
     :notchEdge==='bottom'?[padRight+R,padBottom-R]:[padRight-R,padBottom+R];
   const minus=notchEdge==='left'?[padLeft+R,padTop-R]:notchEdge==='top'?[padLeft-R,padTop+R]
     :notchEdge==='bottom'?[padLeft-R,padBottom-R]:[padRight-R,padTop-R];
-  // Past the far end there must be room for the orb and the whole dotted grip, or the buttons move
+  // Past the far end there must be room for the orb and the dots, or the buttons move
   // to the other end of the pill (near a corner the window itself ends there).
   const L=edgeIsVertical()?innerHeight:innerWidth;
   const plusRoom=L-(edgeIsVertical()?plus[1]:plus[0]);
   const minusRoom=edgeIsVertical()?minus[1]:minus[0];
-  const need=(GRIP_REACH+GRIP_HOT+2)*z;
-  handleFlipped=plusRoom<need&&minusRoom>plusRoom;
+  handleFlipped=handlesFlip(plusRoom,minusRoom,z);
   const far=handleFlipped?minus:plus;
   orb.classList.toggle('flipped',handleFlipped);
   orbAt=put(orb,far[0],far[1],z);

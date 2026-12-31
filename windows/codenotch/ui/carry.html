@@ -400,7 +400,7 @@ function drawHandle(p, length){
   const sign = st.edge === 'top' || st.edge === 'right' ? 1 : -1;
   const [here] = placeAt(p), span = vertical(here) ? st.h : st.w;
   const plusDir = here === 'top' || here === 'right' ? 1 : -1;
-  const ext = length / 2 + fillet + (h.reach + 2 * h.pitch + 4) * k;
+  const ext = length / 2 + fillet + (h.reach + (h.pitch + h.dot) / 2 + 2) * k;
   const flip = sign === plusDir && placeAt(p)[1] + ext > span;
   const dir = flip ? -sign : sign;
   const at = wrap(p + dir * (length / 2 + fillet + (h.fromHover ? h.reach * k * (1 - f.held) : 0)));
