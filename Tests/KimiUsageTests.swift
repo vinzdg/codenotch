@@ -249,6 +249,73 @@ final class KimiUsageTests: XCTestCase {
 /// The token is borrowed from the CLI's own sign-in, and `expires_at` is
 /// epoch seconds — a file without one is not a session to trust.
 final class KimiCredentialsTests: XCTestCase {
+    private func home() throws -> URL {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: home) }
+        return home
+    }
+
+    func testManagedEnvironmentMovesCredentialAndAPIHostTogether() throws {
+        let root = try home()
+        let legacy = try KimiCredentials.source(in: root)
+        XCTAssertEqual(legacy.authURL.lastPathComponent, "kimi-code.json")
+        XCTAssertEqual(legacy.endpoint, KimiUsage.endpoint)
+        let config = """
+        [providers."managed:kimi-code"]
+        base_url = "https://api.kimi.ai/coding/v1"
+        [providers."managed:kimi-code".oauth]
+        storage = "file"
+        key = "oauth/kimi-code-env-a21b" # active
+        [providers.other]
+        base_url = "https://other.invalid"
+        [providers.other.oauth]
+        key = "oauth/other"
+        """
+        try config.write(to: root.appendingPathComponent("config.toml"), atomically: true, encoding: .utf8)
+        let current = try KimiCredentials.source(in: root)
+        XCTAssertEqual(current.authURL.path, root.appendingPathComponent("credentials/kimi-code-env-a21b.json").path)
+        XCTAssertEqual(current.endpoint.absoluteString, "https://api.kimi.ai/coding/v1/usages")
+    }
+
+    func testRejectsUntrustedHostsAndCredentialPaths() throws {
+        let root = try home()
+        for (host, key) in [("api.kimi.ai.evil.invalid", "oauth/kimi-code"),
+                            ("api.kimi.com", "oauth/kimi-code-env-../../other")] {
+            let config = """
+            [providers."managed:kimi-code"]
+            base_url = "https://\(host)/coding/v1"
+            [providers."managed:kimi-code".oauth]
+            key = "\(key)"
+            """
+            try config.write(to: root.appendingPathComponent("config.toml"), atomically: true, encoding: .utf8)
+            XCTAssertThrowsError(try KimiCredentials.source(in: root))
+        }
+    }
+
+    func testExpiredSessionLetsKimiRenewAndRereadsFile() async throws {
+        let root = try home()
+        let auth = try KimiCredentials.source(in: root).authURL
+        let cli = root.appendingPathComponent("bin/kimi")
+        for file in [auth, cli] {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        }
+        try #"{"access_token":"old","expires_at":1}"#.write(to: auth, atomically: true, encoding: .utf8)
+        let script = """
+        #!/bin/sh
+        [ "$*" = "provider list" ] || exit 1
+        echo '{"access_token":"new","expires_at":4000000000}' > "$KIMI_CODE_HOME/credentials/kimi-code.json"
+        """
+        try script.write(to: cli, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cli.path)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [KimiTestEndpoint.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let reading = try await KimiProvider(session: session, home: root).fetchSnapshot()
+        XCTAssertEqual(reading.usedFraction, 0.12)
+    }
+
     private func file(_ text: String) throws -> URL {
         let url = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("kimi-credentials-\(UUID().uuidString).json")
@@ -298,5 +365,19 @@ final class KimiCredentialsTests: XCTestCase {
         let url = try file(#"{"access_token":"k-live","expires_at":1}"#)
         defer { try? FileManager.default.removeItem(at: url) }
         XCTAssertTrue(try KimiCredentials.load(from: url).isExpired)
+    }
+}
+
+private final class KimiTestEndpoint: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        XCTAssertEqual(request.url, KimiUsage.endpoint)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer new")
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(#"{"usages":{"limit_5h":{"used_ratio":0.12}}}"#.utf8))
+        client?.urlProtocolDidFinishLoading(self)
     }
 }
