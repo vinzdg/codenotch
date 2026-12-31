@@ -1,12 +1,15 @@
 import Foundation
 import os
 
-/// Reads Antigravity quota through the official `agy` CLI (`agy -p /usage --output-format json`).
+/// Reads Antigravity quota through the official `agy` CLI (`agy usage --output-format json`).
 ///
 /// Using the unmodified official CLI avoids reading or refreshing Antigravity's
 /// OAuth credentials from outside the official runtime, avoids spoofing client
 /// headers against internal Cloud Code endpoints, and avoids spawning a private
-/// language server. The command consumes zero tokens and creates no conversation.
+/// language server. Using the dedicated `usage` subcommand instead of print mode
+/// (`-p /usage`) also avoids triggering interactive browser OAuth when signed out
+/// or when a token refresh hits a transient network error. The command consumes
+/// zero tokens and creates no conversation.
 struct AntigravityUsageCLI: Sendable {
     /// Where the official `agy` binary was found.
     let binary: URL
@@ -19,10 +22,11 @@ struct AntigravityUsageCLI: Sendable {
         self.output = output
     }
 
-    /// Headless print mode with JSON output: zero token cost, no transcript.
-    static let arguments = ["-p", "/usage", "--output-format", "json", "--print-timeout", "25s"]
+    /// Dedicated non-interactive usage subcommand with JSON output: zero token
+    /// cost, no transcript, and fails cleanly instead of launching browser OAuth.
+    static let arguments = ["usage", "--output-format", "json"]
 
-    /// Subprocess watchdog timeout, comfortably above `--print-timeout`.
+    /// Subprocess watchdog timeout.
     static let timeout: TimeInterval = 30
 
     private static let userSearchPaths = [
@@ -81,7 +85,7 @@ struct AntigravityUsageCLI: Sendable {
         }
     }
 
-    /// Executes `agy -p /usage --output-format json` off the cooperative pool and
+    /// Executes `agy usage --output-format json` off the cooperative pool and
     /// normalizes the returned quota windows.
     func read(now: Date = Date()) async throws -> [LimitWindow] {
         let data = try await withCheckedThrowingContinuation { continuation in
@@ -154,12 +158,12 @@ struct AntigravityUsageCLI: Sendable {
         let timeoutFlag = (didTimeout: collected.didTimeout, ())
 
         if timeoutFlag.didTimeout {
-            Log.usage.debug("agy -p /usage timed out after \(Self.timeout)s")
+            Log.usage.debug("agy usage timed out after \(Self.timeout)s")
             throw UsageProviderError.timedOut
         }
 
         guard process.terminationStatus == 0 else {
-            Log.usage.debug("agy -p /usage exited \(process.terminationStatus)")
+            Log.usage.debug("agy usage exited \(process.terminationStatus)")
             throw UsageProviderError.badResponse(status: Int(process.terminationStatus))
         }
 
@@ -176,7 +180,7 @@ struct AntigravityUsageCLI: Sendable {
         let response: String?
     }
 
-    /// Parses JSON output from `agy -p /usage --output-format json`.
+    /// Parses JSON output from `agy usage --output-format json`.
     /// Prefers structured `command.data.groups`, falling back to the TSV `response` text.
     static func parse(_ data: Data, now: Date = Date()) throws -> [LimitWindow] {
         let envelope = try? JSONDecoder().decode(CLIEnvelope.self, from: data)

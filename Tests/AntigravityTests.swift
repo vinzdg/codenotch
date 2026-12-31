@@ -1543,7 +1543,8 @@ final class AntigravityActivityMonitorTests: XCTestCase {
     }
 
     /// Ported from #598: Windsurf's language server is not Antigravity's, the
-    /// newer app name is, and a one-shot `agy -p` is no CLI in use.
+    /// newer app name is, and one-shot `agy -p` / `agy usage` probes are no CLI
+    /// sessions in use.
     func testWindsurfAndOneShotProbesAreNotAntigravitySessions() {
         let windsurf: Substring = "812 /Users/a/.vscode/extensions/codeium.codeium-1.2/dist/language_server_macos_arm --csrf_token abc"
         XCTAssertFalse(AntigravityBridge.isIDE(windsurf))
@@ -1551,7 +1552,10 @@ final class AntigravityActivityMonitorTests: XCTestCase {
         XCTAssertTrue(AntigravityBridge.isIDE("90 /Applications/Antigravity IDE.app/Contents/MacOS/Electron"))
         XCTAssertFalse(AntigravityBridge.isCLI("91 /opt/homebrew/bin/agy -p /usage --output-format json"))
         XCTAssertFalse(AntigravityBridge.isCLI("92 /opt/homebrew/bin/agy --print /usage"))
-        XCTAssertTrue(AntigravityBridge.isCLI("93 /opt/homebrew/bin/agy"))
+        XCTAssertFalse(AntigravityBridge.isCLI("93 /opt/homebrew/bin/agy usage --output-format json"))
+        XCTAssertFalse(AntigravityBridge.isCLI("94 /Users/a/.local/bin/agy usage --json"))
+        XCTAssertTrue(AntigravityBridge.isCLI("95 /opt/homebrew/bin/agy --add-dir /tmp/usage"))
+        XCTAssertTrue(AntigravityBridge.isCLI("96 /opt/homebrew/bin/agy"))
     }
 
     func testNoTranscriptsIsQuietRatherThanAnError() {
@@ -2805,6 +2809,16 @@ private final class QuotaEndpointStub: URLProtocol {
 }
 
 final class AntigravityUsageCLITests: XCTestCase {
+    /// Print mode (`-p /usage`) triggers interactive browser OAuth whenever
+    /// silent auth fails (including on transient token-refresh network errors).
+    /// Pin the dedicated `usage` subcommand so background polling stays headless.
+    func testOfficialCLIUsesNonInteractiveUsageSubcommand() {
+        XCTAssertEqual(AntigravityUsageCLI.arguments, ["usage", "--output-format", "json"])
+        XCTAssertFalse(AntigravityUsageCLI.arguments.contains("-p"))
+        XCTAssertFalse(AntigravityUsageCLI.arguments.contains("--print"))
+        XCTAssertFalse(AntigravityUsageCLI.arguments.contains("--print-timeout"))
+    }
+
     func testOfficialCLIJSONEnvelopeIsParsedAndEpochZeroResetIsOmitted() throws {
         let payload = Data("""
         {
