@@ -503,6 +503,15 @@ public struct CustomEndpointPreset: Identifiable, Sendable {
             defaultModel: "mimo-v2.6-flash",
             iconPreset: "openai",
             accentColorHex: "#F97316"
+        ),
+        CustomEndpointPreset(
+            id: "quicksilverpro",
+            name: "QuickSilver Pro",
+            baseURL: "https://api.quicksilverpro.io/v1",
+            headerKey: "Authorization",
+            defaultModel: "deepseek-v4.1-flash-1214",
+            iconPreset: "openai",
+            accentColorHex: "#B8C1CB"
         )
     ]
 }
