@@ -2797,6 +2797,9 @@ private struct AccountRow: View {
             if provider.id == "bf16" {
                 bf16KeyEntry
             }
+            if provider.id == "aiapi-network" {
+                aiapiNetworkKeyEntry
+            }
             if provider.id == "higgsfield" {
                 higgsfieldKeyEntry
             }
@@ -3033,6 +3036,41 @@ private struct AccountRow: View {
                 }
             }
             Text(L10n.t("Create a key at bf16.ai › Dashboard › API Keys. Not needed with BF16_API_KEY exported. Stored in your login keychain."))
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, 2)
+    }
+
+    /// The API key input for AI API (aiapi.network). Stored in the keychain on Save, then a
+    /// refresh is triggered so the ring picks up the key without a relaunch.
+    @State private var aiapiNetworkKey = ""
+    @State private var aiapiNetworkKeySaved = false
+
+    private var aiapiNetworkKeyEntry: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(L10n.t("AI API (aiapi.network) key"))
+                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                SecureField(L10n.t("Paste your key"), text: $aiapiNetworkKey)
+                    .textContentType(.password)
+                    .textFieldStyle(.roundedBorder)
+                    .labelsHidden()
+                    .frame(maxWidth: 260)
+                Button(L10n.t("Save")) {
+                    guard !aiapiNetworkKey.isEmpty else { return }
+                    AIAPINetworkCredentials.storeAPIKey(aiapiNetworkKey)
+                    aiapiNetworkKey = ""
+                    aiapiNetworkKeySaved = true
+                    _ = signIn(provider.id)
+                }
+                .disabled(aiapiNetworkKey.isEmpty)
+                if aiapiNetworkKeySaved {
+                    Text(L10n.t("Saved"))
+                        .foregroundStyle(.green)
+                }
+            }
+            Text(L10n.t("Create a key at aiapi.network/keys. Sub-keys can't read the balance. Not needed with AIAPI_NETWORK_API_KEY exported. Stored in your login keychain."))
                 .foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }

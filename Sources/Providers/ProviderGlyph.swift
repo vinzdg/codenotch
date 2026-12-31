@@ -43,6 +43,7 @@ enum ProviderGlyph: String, Codable, Equatable {
     case venice
     case teamorouter
     case bf16
+    case aiapiNetwork = "aiapi-network"
     case minimax
     case ollama
     case ollamaLocal = "ollama-local"
@@ -140,6 +141,7 @@ enum ProviderGlyph: String, Codable, Equatable {
         // Tightly cropped to the mark's ink, like Apify's.
         case .teamorouter: return 0.97
         case .bf16: return 0.97
+        case .aiapiNetwork: return 0.97
         case .devin, .qwen, .gemma, .meta, .deepseek, .mistral, .venice, .manual, .tasks, .focus, .focusPaused: return 1.0
         }
     }
@@ -287,7 +289,7 @@ enum ProviderGlyph: String, Codable, Equatable {
         case .glm:    return GlyphOutline.glm
         case .codex, .devin, .qwen, .gemma, .meta, .deepseek, .mistral, .lmstudio,
              .omlx, .qianwenAI, .qwenAI, .qoder, .amp, .apify, .llamaCpp, .grokbot,
-             .higgsfield, .krea, .droid, .venice, .teamorouter, .bf16,
+             .higgsfield, .krea, .droid, .venice, .teamorouter, .bf16, .aiapiNetwork,
              .tasks, .focus, .focusPaused: return []
         case .grok:   return GlyphOutline.grok
         case .opencode: return GlyphOutline.opencode
