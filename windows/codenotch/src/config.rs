@@ -51,6 +51,9 @@ pub struct ClaudeProfileConfig {
 pub struct Config {
     #[serde(default)]
     pub claude_profiles: Vec<ClaudeProfileConfig>,
+    /// Explicit account switches, keyed by item id. Only the original Codex home defaults on.
+    #[serde(default)]
+    pub codex_profiles: BTreeMap<String, bool>,
     /// off | left | right; an owned child window on the primary Windows taskbar.
     #[serde(default = "default_taskbar_mode")]
     pub taskbar_mode: String,
@@ -418,6 +421,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             claude_profiles: Vec::new(),
+            codex_profiles: BTreeMap::new(),
             taskbar_mode: default_taskbar_mode(),
             port: default_port(),
             lang: default_lang(),
@@ -696,7 +700,7 @@ pub fn save_checked(cfg: &Config) -> Result<(), String> {
 }
 
 /// Hooks read this file during startup and settings changes. Never expose a truncated JSON file.
-fn write_atomic(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_atomic(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);

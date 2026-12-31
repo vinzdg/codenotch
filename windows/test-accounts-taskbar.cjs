@@ -277,6 +277,46 @@ test('A weekly-only Codex account renders 9% on only its outer ring with no phan
   assert.equal(chip.querySelector('.inner-track').style.opacity,'0');
   assert.equal(chip.querySelector('.inner-progress').style.opacity,'0');
 });
+test('Codex profiles keep separate quotas, hover and click targets on the same taskbar',async()=>{
+  const main=account('codex',[{id:'primary',label:'5h limit',used:.21},{id:'secondary',label:'Weekly limit',used:.08}],{name:'Codex',work_state:'busy'});
+  const work=account('codex',[{id:'primary',label:'5h limit',used:.64},{id:'secondary',label:'Weekly limit',used:.75}],{id:'codex@work',name:'Codex (work)',work_state:'idle'});
+  const items=[main,work],view=await taskbarView(items);
+  assert.equal(view.chip(main.id).querySelector('.pct').textContent,'8%');
+  assert.equal(view.chip(work.id).querySelector('.pct').textContent,'75%');
+  assert.equal(view.chip(main.id).dataset.work,'busy');
+  assert.equal(view.chip(work.id).dataset.work,'idle');
+  assert.match(view.chip(work.id).getAttribute('aria-label'),/^Codex \(work\)/);
+  view.dispatch('strip','pointerover',{target:view.chip(work.id)});
+  await view.tick(140);
+  view.dispatch('strip','click',{target:view.chip(work.id)});
+  await view.settle();
+  for(const command of ['show_taskbar_hover','refresh_taskbar_item']){
+    assert.deepEqual(view.calls.filter(c=>c.command===command).map(c=>c.args.id),[work.id]);
+  }
+  const card=await taskbarView(items,{hover:true,selectedId:work.id});
+  assert.equal(card.node('h1').textContent,'Codex (work)');
+  assert.match(card.node('cards').innerHTML,/>64%<\/strong>/);
+  assert.doesNotMatch(card.node('cards').innerHTML,/>21%<\/strong>/);
+  card.events.get('taskbar_hover_item')({payload:'codex@unknown'});
+  await card.settle();
+  assert.doesNotMatch(card.node('cards').innerHTML,/<article/);
+  card.dispatch('refresh','click');await card.settle();
+  assert.equal(card.calls.some(c=>c.command==='refresh_taskbar_item'),false);
+});
+test('An extra Codex account updates without a default and disabling it cancels a pending hover',async()=>{
+  const item=account('codex',[{id:'secondary',label:'Weekly limit',used:.31}],{id:'codex@2',name:'Codex (2)'});
+  const items=[item],view=await taskbarView(items);
+  assert.equal(view.chip(item.id).querySelector('.pct').textContent,'31%');
+  item.snapshot.windows[0].used=.44;
+  await view.events.get('codex_accounts')();
+  assert.equal(view.chip(item.id).querySelector('.pct').textContent,'44%');
+  view.dispatch('strip','pointerover',{target:view.chip(item.id)});
+  items.length=0;
+  await view.events.get('codex_accounts')();
+  await view.tick(140);
+  assert.equal(view.node('strip').children.length,0);
+  assert.equal(view.calls.some(c=>c.command==='show_taskbar_hover'),false);
+});
 test('Remaining mode updates both arcs and the number while keeping consumption warning colours',async()=>{
   const item=account('claude',[{id:'session',used:.71},{id:'weekly_all',used:0}]);
   const view=await taskbarView([item],{showsRemaining:true}),chip=view.chip(item.id);
@@ -384,6 +424,11 @@ test('A refused refresh distinguishes rate limits, authentication in progress an
   const login=await taskbarView([signedOut],{hover:true,selectedId:signedOut.id,refreshResult:false});
   login.dispatch('refresh','click');await login.settle();
   assert.equal(login.node('error').textContent,'Entre novamente nas configurações.');
+  const extra=account('codex',[],{id:'codex@work'});extra.snapshot.status='needsAuth';
+  const expired=await taskbarView([extra],{hover:true,selectedId:extra.id,refreshResult:false});
+  expired.dispatch('refresh','click');await expired.settle();
+  assert.equal(expired.node('error').textContent,'Entre novamente nesse perfil pelo Codex.');
+  assert.equal(expired.calls.some(c=>c.command==='get_claude_auth'),false);
 });
 test('Repeated clicks are coalesced for one account without blocking a different account',async()=>{
   const a=account('claude',[],{id:'claude@pessoal'}),b=account('claude',[],{id:'claude@trabalho'});

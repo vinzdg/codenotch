@@ -198,8 +198,8 @@
      pointing down at the ring; turned over when the taskbar is at the top. Both are pinned to the
      strip's side of the window, so the card grows away from the taskbar as the window does. */
   html.card-only #root > :not(#card):not(#tail){display:none!important}
-  html.card-only #card{display:block;left:0;right:auto;transform:none;margin:0;width:100%;max-width:none;max-height:none;overflow:visible}
-  html.card-only #tail{display:block;right:auto;width:32.7px;height:28.2px;clip-path:path('M0 0C8.18 0 12.43 16.36 16.36 28.2C20.29 16.36 24.54 0 32.72 0Z')}
+  html.card-only #card{left:0;right:auto;transform:none;margin:0;width:100%;max-width:none;max-height:none;overflow:visible}
+  html.card-only #tail{right:auto;width:32.7px;height:28.2px;clip-path:path('M0 0C8.18 0 12.43 16.36 16.36 28.2C20.29 16.36 24.54 0 32.72 0Z')}
   /* The tail moves with the card between rings, on the curve Rust moves the window on (GLIDE_MS) */
   html.card-only #tail{transition:left .3s cubic-bezier(.33,1,.68,1)}
   html.card-only.below #tail{clip-path:path('M0 28.2C8.18 28.2 12.43 11.84 16.36 0C20.29 11.84 24.54 28.2 32.72 28.2Z')}
@@ -627,6 +627,7 @@ function usedCopy(w){
 
 let usage={status:'',windows:[],fetched_at:0,note:''};
 let codexSnap={status:'absent',windows:[],fetched_at:0,note:''};
+let codexAccounts=null; // the list supersedes the single-account feed, even when empty
 let cursorSnap={status:'absent',windows:[],fetched_at:0,note:''};
 // Grok Build credits, from the Grok CLI's own session; absent until that CLI is signed in
 let grokSnap={status:'absent',windows:[],fetched_at:0,note:''};
@@ -1551,9 +1552,14 @@ function accountLine(a){
   const plan=typeof a.plan==='string'&&a.plan?a.plan.charAt(0).toUpperCase()+a.plan.slice(1):'';
   return [a.address||'',plan].filter(Boolean).join(' · ');
 }
+function codexCells(){
+  const accounts=codexAccounts??[{id:'codex',name:'Codex',enabled:true,snapshot:codexSnap}];
+  return accounts.filter(a=>a.enabled&&a.snapshot&&a.snapshot.status!=='absent')
+    .map(a=>({id:a.id,base:'codex',name:a.name,glyph:'Cx',snap:a.snapshot}));
+}
 function providers(){
   const list=claudeCells();
-  if(codexSnap.status!=='absent') list.push({id:'codex',base:'codex',name:'Codex',glyph:'Cx',snap:codexSnap});
+  list.push(...codexCells());
   if(glmSnap.status!=='absent') list.push({id:'glm',base:'glm',name:'z.ai',glyph:'Z.ai',snap:glmSnap});
   if(deepseekSnap.status!=='absent') list.push({id:'deepseek',base:'deepseek',name:'DeepSeek Harness',glyph:'DS',snap:deepseekSnap});
   if(opencodeSnap.status!=='absent') list.push({id:'opencode',base:'opencode',name:'OpenCode',glyph:'OC',snap:opencodeSnap});
@@ -1724,15 +1730,18 @@ function renderRing(){
   }
   for(const p of ps){
     const cell=pill.querySelector(`.cell[data-p="${p.id}"]`); if(!cell) continue;
+    if(p.base==='codex') cell.setAttribute('aria-label',p.name);
     const svg=cell.querySelector('svg.ring'), reading=cell.querySelector('svg.reading'), activity=cell.querySelector('svg.activity'), pct=cell.querySelector('.pct'), glyph=cell.querySelector('.glyph'), wrap=cell.querySelector('.ringwrap');
     const h=ringWindow(p.snap,p.base,headlineOf(p.snap,p.base));
+    // The Codex activity probe watches the default home only.
+    const ws=p.base==='codex'&&p.id!=='codex'?'idle':workState(p.base);
     let inner=`<circle cx="28" cy="28" r="22" fill="${HOLE}"/><circle cx="28" cy="28" r="25" fill="none" stroke="${TRACK}" stroke-width="5"/>`;
     wrap.classList.toggle('pressed',!!refreshing[p.id]);
     reading.innerHTML=h && h.count==null && h.amount==null?svgArc(25,Math.min(Math.max(meteredFraction(h.used,showRemaining),0),1),tone(h.used),5):'';
     if(weeklyRing!=='off'){ // the week, thinner and at its own radius, in its own colour: a session at 12% beside a week at 91% is the case this exists for
       const wk=ringWindow(p.snap,p.base,weeklyOf(p.snap,p.base));
       // Inside, it shares the gap with the working indicator, so it stands down while that is showing
-      const taken=weeklyRing==='inside'&&workState(p.base)!=='idle';
+      const taken=weeklyRing==='inside'&&ws!=='idle';
       if(wk&&(!h||wk.id!==h.id)&&!taken){
         const r=weeklyRing==='inside'?16:31;
         const frac=Math.min(Math.max(meteredFraction(wk.used,showRemaining),0),1);
@@ -1748,7 +1757,6 @@ function renderRing(){
     svg.innerHTML=inner;
     { // thin inner arc: spinning white = working, yellow pulse = waiting on you (one animation for all four, different sources)
       // Its own layer, so a stale reading can dim around it without dimming it: see `.ringwrap.stale`
-      const ws=workState(p.base);
       if(ws==='running') activity.innerHTML=`<g class="arc-spin">${svgArc(19,0.28,INK,2.5)}</g>`;
       else if(ws==='attention') activity.innerHTML=`<g class="arc-pulse"><circle cx="28" cy="28" r="19" fill="none" stroke="${WATCH}" stroke-width="2.5"/></g>`;
       else activity.innerHTML='';
@@ -1820,13 +1828,16 @@ async function signInClaude(){
 // CLAUDE_AUTH_ACTIONS_END
 function renderCard(){
   const c=document.getElementById('card');
-  const p=providers().find(x=>x.id===hoverId)||providers()[0];
+  const p=providers().find(x=>x.id===hoverId);
+  // A taskbar hover can precede its first snapshot or outlive a disabled profile.
+  if(CARD_ONLY) c.classList.toggle('show',!!p);
+  if(!p){ c.innerHTML=''; hideCard(); return; }
   const snap=p.snap;
   const headIcon=glyphHtml(p,true);
   // Several Claude accounts share the provider's title, and the line under it says whose card it is
   let html=`<div class="c-head">${headIcon}<span class="c-title">${esc(ui().title(p.account?'Claude':p.name))}</span></div>`;
   if(p.account) html+=`<div class="c-sub c-account">${esc(p.account)}</div>`;
-  if(staleOf(snap)&&snap.fetched_at) html+=`<div class="c-sub">${ui().updated(ago(snap.fetched_at))}</div>`;
+  if(snap.fetched_at&&(p.base==='codex'||staleOf(snap))) html+=`<div class="c-sub">${ui().updated(ago(snap.fetched_at))}</div>`;
   if(snap.status==='needsAuth'){
     const who={claude:'Sign in to Claude Code to see usage.',cursor:'Sign in to Cursor to see usage.',codex:'Sign in to Codex to see usage.',grok:'Run grok login to see usage.',copilot:'Run gh auth login to see usage.',opencode:'Run opencode auth login to see usage.',commandcode:'Sign in with the Command Code app to read your usage.',gemini:'Sign in to Antigravity to see usage.',qoder:'Sign in to qodercli to see usage.'}[p.base]||'';
     html+=`<div class="c-note">${textCopy(who)}<br>${esc(textCopy(snap.note||''))}</div>`;
@@ -1872,7 +1883,7 @@ function renderCard(){
       }
       html+=moreRow(act.length-SESSION_ROWS)+`</div>`;
     }
-  }else{ // other providers: detected activity rows (Cursor reports state; Codex/Antigravity are inferred from recent writes)
+  }else if(p.id===p.base){ // activity rows belong to the provider's default home
     // Waiting before busy, newest first within each, so what gets cut is what matters least
     const acts=activity.filter(a=>a.provider===p.base).sort((a,b)=>(b.state==='waiting')-(a.state==='waiting')||b.since-a.since);
     if(acts.length){
@@ -1934,6 +1945,7 @@ function placeCard(){
 // a top taskbar; until a new height is in, the card keeps its place and only its far edge moves.
 let cardTail=null, cardShownId=null, lastCardSize='', cardReady=false;
 function placeTaskbarCard(){
+  if(!card.classList.contains('show')) return;
   const below=!!(cardTail&&cardTail.below), k=window.devicePixelRatio||1, tw=tail.offsetWidth||33;
   document.documentElement.classList.toggle('below',below);
   card.style.top=below?TAIL_LENGTH+'px':'auto'; card.style.bottom=below?'auto':TAIL_LENGTH+'px';
@@ -2134,12 +2146,12 @@ const PRESS_MIN=380, PRESS_MAX=6000;
 const refreshing={};
 function refreshRing(id){
   if(refreshing[id]) return;
+  const cell=providers().find(p=>p.id===id);
+  if(!cell) return;
   refreshing[id]={at:Date.now(),timer:setTimeout(()=>settle(id),PRESS_MAX)};
   renderRing();
   turnReading(id);
-  // The cell id addresses the DOM, the provider id addresses Rust: a second Claude
-  // account's cell is `claude@work`, which no command answers to.
-  const provider=(providers().find(p=>p.id===id)||{}).base||id;
+  const provider=cell.base==='codex'?cell.id:cell.base;
   invoke('refresh_ring',{provider}).then(coming=>{if(!coming)settle(id);}).catch(()=>settle(id));
 }
 // The reading has a layer of its own that renders never replace, turned as a whole element so the
@@ -2669,7 +2681,26 @@ listen('usage',e=>{usage=e.payload||usage;claudeActionMessage='';settle('claude'
 listen('state',e=>{stateSnap=e.payload||stateSnap;setUiLanguage(stateSnap.lang_resolved);renderRing();if(card.classList.contains('show'))renderCard();})
   .catch(e=>notice('listen(state) failed: '+e));
 listen('notice',e=>notice(e.payload)).catch(()=>{});
-listen('codex',e=>{codexSnap=e.payload||codexSnap;settle('codex');renderRing();if(card.classList.contains('show'))renderCard();}).catch(()=>{});
+function applyCodexAccounts(rows){
+  if(!Array.isArray(rows)) return;
+  const previous=codexAccounts;
+  codexAccounts=rows;
+  // One account finishing its request must not release a sibling's pressed ring.
+  for(const {id,snapshot:old} of previous||[]){
+    if(!refreshing[id]) continue;
+    const next=rows.find(a=>a.id===id&&a.enabled)?.snapshot;
+    if(!next||old.fetched_at!==next.fetched_at||old.status!==next.status||old.backoff_until!==next.backoff_until) settle(id);
+  }
+  renderRing();
+  if(!CARD_ONLY&&card.classList.contains('show')) renderCard();
+}
+listen('codex_accounts',e=>applyCodexAccounts(e.payload)).catch(()=>{})
+  .then(()=>invoke('get_codex_accounts'))
+  .then(rows=>{if(codexAccounts===null) applyCodexAccounts(rows);}).catch(()=>{});
+listen('codex',e=>{
+  if(codexAccounts!==null) return;
+  codexSnap=e.payload||codexSnap;settle('codex');renderRing();if(card.classList.contains('show'))renderCard();
+}).catch(()=>{});
 listen('cursor',e=>{cursorSnap=e.payload||cursorSnap;settle('cursor');renderRing();if(card.classList.contains('show'))renderCard();}).catch(()=>{});
 invoke('get_cursor').then(u=>{cursorSnap=u||cursorSnap;renderRing();}).catch(()=>{});
 listen('grok',e=>{grokSnap=e.payload||grokSnap;settle('grok');renderRing();if(card.classList.contains('show'))renderCard();}).catch(()=>{});
@@ -2721,7 +2752,7 @@ listen('notch_edge',e=>applyEdge(e.payload)).catch(()=>{});
 // applyEdge measures for the edge it is given; on the right-hand one it returns early, so the first
 // measurement is made here either way — and still made if the ask fails, from the default edge.
 invoke('get_notch_edge').then(e=>{applyEdge(e);reportDpr();}).catch(()=>reportDpr());
-invoke('get_codex').then(u=>{codexSnap=u||codexSnap;renderRing();}).catch(()=>{});
+invoke('get_codex').then(u=>{if(codexAccounts===null){codexSnap=u||codexSnap;renderRing();}}).catch(()=>{});
 invoke('get_usage').then(u=>{usage=u||usage;renderRing();}).catch(e=>notice('get_usage failed: '+e));
 invoke('get_state').then(s=>{stateSnap=s||stateSnap;setUiLanguage(stateSnap.lang_resolved);renderRing();}).catch(()=>{});
 setInterval(()=>{renderRing();if(card.classList.contains('show'))renderCard();},30_000); // freshness changes even without a new response
@@ -2740,10 +2771,9 @@ if(CARD_ONLY){
   const cardId=id=>id==='claude@default'?'claude':id;
   cardShownId=window.__CODENOTCH_TASKBAR_ITEM_ID__||null;
   hoverId=cardId(cardShownId);
-  card.classList.add('show');
   // Every reading that redraws the rings redraws the card, which measures it again
   const drawRings=renderRing;
-  renderRing=function(){ drawRings(); if(providers().length) renderCard(); };
+  renderRing=function(){ drawRings(); renderCard(); };
   listen('taskbar_hover_item',e=>{ cardShownId=e.payload; hoverId=cardId(cardShownId); lastCardSize=''; renderRing(); }).catch(()=>{});
   listen('taskbar_hover_tail',e=>{ cardTail=e.payload; placeCard(); }).catch(()=>{});
   // Holding the card open while the pointer is on it is Rust's: it also lets clicks through the

@@ -158,6 +158,7 @@ function usageNote(snapshot,now=Date.now()){
 function refreshBlockedText(item,auth,now=Date.now()){
  if(item?.provider==='claude'&&auth?.busy)return tr('Claude authentication is in progress. Wait to refresh.','Autenticação do Claude em andamento. Aguarde para atualizar.','Claude 인증이 진행 중이에요. 인증이 끝난 뒤 새로 고치세요.');
  if(item&&retrySeconds(item.snapshot,now)>0)return tr('Usage checks are temporarily rate limited. The next attempt time is shown above.','A consulta está temporariamente limitada. Veja acima a próxima tentativa.','요청 한도를 초과해 사용량 확인을 잠시 멈췄어요. 다음 시도 시각은 위에 표시돼요.');
+ if(item?.provider==='codex'&&item.snapshot.status==='needsAuth')return tr('Sign in to this profile again in Codex.','Entre novamente nesse perfil pelo Codex.','Codex에서 이 프로필로 다시 로그인하세요.');
  if(item?.snapshot.status==='needsAuth')return tr('Sign in again in Settings.','Entre novamente nas configurações.','설정에서 다시 로그인하세요.');
  if(item?.provider==='claude')return tr('Usage checks respect the five-minute minimum between attempts. Wait for the next eligible check.','As consultas respeitam o intervalo mínimo de cinco minutos entre tentativas. Aguarde a próxima consulta permitida.','사용량 확인 사이에는 최소 5분 간격을 둬요. 다음 확인이 가능할 때까지 기다리세요.');
  return tr('No refresh was queued. Waiting for the next automatic attempt.','A consulta não foi iniciada. Aguardando a próxima tentativa automática.','새로 고침 요청이 등록되지 않았어요. 다음 자동 시도를 기다리는 중이에요.');
@@ -214,6 +215,9 @@ function reportHoverSize(){
 function renderStrip(){
  const strip=document.getElementById('strip'),key=items.map(i=>i.id).join('|');
  if(strip.dataset.key!==key){
+  if(hoveredId&&!items.some(item=>item.id===hoveredId)){
+   clearTimeout(hoverTimer);hoveredId=null;invoke('hide_taskbar_hover').catch(()=>{});
+  }
   strip.replaceChildren();
   for(const item of items){const button=document.createElement('button');button.className='chip';button.dataset.id=item.id;button.innerHTML=ringMarkup();strip.appendChild(button);}
   strip.dataset.key=key;
@@ -323,7 +327,7 @@ Promise.allSettled([
 ]).then(load).then(()=>invoke('taskbar_ready')).catch(()=>{});
 for(const [event,apply] of [['notch_shows_remaining',value=>showRemaining=value===true],['theme_resolved',value=>document.documentElement.dataset.theme=value],['watch_limit',value=>watch=value*100],['critical_limit',value=>critical=value*100],['glyphs',value=>glyphs=value||{}],['color_transition',value=>colorTransition=value==='ramp'?'ramp':'hard_step']]){try{window.__TAURI__.event.listen(event,message=>{apply(message.payload);render();});}catch(error){}}
 try{window.__TAURI__.event.listen('taskbar_hover_item',message=>{selectedId=message.payload;lastHoverSize='';blockedRefresh=null;document.getElementById('error').textContent='';render();load();});}catch(error){}
-for(const event of ['usage','codex','deepseek','activity','state','claude_accounts_changed','taskbar_options']){try{window.__TAURI__.event.listen(event,load);}catch(error){}}
+for(const event of ['usage','codex','codex_accounts','deepseek','activity','state','claude_accounts_changed','taskbar_options']){try{window.__TAURI__.event.listen(event,load);}catch(error){}}
 setInterval(load,2500);
 </script>
 </body>

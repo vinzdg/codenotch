@@ -201,11 +201,11 @@ fn ring(slot: &taskbar_model::Slot) -> (f32, f32) {
     (slot.center_x - slot.unit * taskbar_model::UNITS / 2.0, slot.unit * taskbar_model::UNITS)
 }
 
-/// Main thread only. The first ring the strip shows for `provider`, as `target` gives the hover card.
+/// Main thread only. A Codex reset belongs to the default account, even if only extras are shown.
 pub fn ring_of(provider: &str) -> Option<(f32, f32)> {
     let state = current_state().filter(|state| !state.closed.get() && !state.closing.get())?;
     let data = state.data.try_borrow().ok()?;
-    let index = data.frame.items.iter().position(|item| item.provider == provider)?;
+    let index = data.frame.items.iter().position(|item| item.provider == provider && (provider != "codex" || item.id == "codex"))?;
     taskbar_model::layout(&data.frame, data.width as f32, data.height as f32, data.scale)
         .into_iter().find(|slot| slot.index == index)
         .map(|slot| ring(&slot))
