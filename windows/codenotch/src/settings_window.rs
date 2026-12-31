@@ -56,7 +56,10 @@ fn open_now(app: &AppHandle) {
         .initialization_script(crate::theme_script(crate::resolved_theme(app)));
     // Without Mica the window stays opaque and the page draws solid surfaces instead
     if has_mica() {
-        builder = builder.transparent(true).effects(EffectsBuilder::new().effect(mica_for(theme)).build());
+        builder = builder.transparent(true);
+        if let Some(effect) = backdrop(app, theme) {
+            builder = builder.effects(EffectsBuilder::new().effect(effect).build());
+        }
     }
     match builder.build() {
         // A page that never reports ready must not leave the window open but invisible
@@ -126,26 +129,24 @@ pub fn open_author_page() {
     let _ = cmd.spawn();
 }
 
-/// Keeps Mica on the same side as the page above it.
-///
-/// Plain `Effect::Mica` follows the Windows setting, which is right for "System" and wrong for the
-/// other two: a light page over dark Mica reads as a bug. Nothing to do without Mica, where the page
-/// draws its own opaque surfaces.
+/// Switch the native background alongside the page, including dark-to-glass transitions.
 pub fn follow_theme(app: &AppHandle, theme: Option<tauri::Theme>) {
     let Some(w) = app.get_webview_window(LABEL) else { return };
     if !has_mica() {
         return;
     }
-    let _ = w.set_effects(EffectsBuilder::new().effect(mica_for(theme)).build());
+    let _ = w.set_effects(backdrop(app, theme).map(|effect| EffectsBuilder::new().effect(effect).build()));
 }
 
-/// Plain `Mica` follows the Windows setting, which is right for "System" and wrong for the other
-/// two: a light page over dark Mica reads as a bug.
-fn mica_for(theme: Option<tauri::Theme>) -> Effect {
-    match theme {
-        Some(tauri::Theme::Light) => Effect::MicaLight,
-        Some(tauri::Theme::Dark) => Effect::MicaDark,
-        _ => Effect::Mica,
+/// Acrylic belongs on Settings only. Applying it to the rectangular notch window would
+/// blur the desktop outside the pill, including the empty space reserved for its card.
+fn backdrop(app: &AppHandle, theme: Option<tauri::Theme>) -> Option<Effect> {
+    match (crate::saved_theme(app), theme) {
+        ("transparent", _) => None,
+        ("glass", _) => Some(Effect::Acrylic),
+        (_, Some(tauri::Theme::Light)) => Some(Effect::MicaLight),
+        (_, Some(tauri::Theme::Dark)) => Some(Effect::MicaDark),
+        _ => Some(Effect::Mica),
     }
 }
 

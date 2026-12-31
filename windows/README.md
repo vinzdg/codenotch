@@ -70,6 +70,15 @@ Anti-aliasing smoothing applies consistently across the entire interface:
 - **Borders**: Tunes the vector pill contour (`#pillContourStroke`), fillets, resting arcs (`.h-rest`), handle disc borders (`.h-disc`), and drag handle dot outlines (`#grip .dot`). Vector SVG mode renders an open vector contour (`#pillContourStroke`) so that the edge where the notch emerges from the screen bezel remains completely unbordered. Subpixel mode adds subpixel edge feathering and precision stroke antialiasing.
 - **Content / Lower controls**: Smooths internal elements including the brand logos (`.glyph svg`), provider ring arcs (`.ringwrap > svg`), percentage indicators (`.pct`), settings gear glyph (`.h-glyph`), the six drag handle dots (`#grip`, `#gripDots`, `.dot`), liquid handle transitions (`#orbGoo`), and hover card elements. Supports selectable intensity from standard Subpixel and SSAA 4x up to aggressive **SSAA 8x** (`#ssaa8x`) and **Ultra** (`#ssaaUltra`), thoroughly dissolving stair-stepping and jagged edges across intricate vector marks on 1080p displays.
 
+## Themes
+
+Settings → Appearance → Theme offers **System**, **Light**, **Dark**, **Transparent** and **Liquid Glass**.
+System, Light and Dark keep the original opaque appearance; Transparent and Liquid Glass are opt-in dark
+materials. Transparent shows the desktop through a smoky tint. Liquid Glass adds a blue tint, bevel
+highlights and hover reflections, and uses Acrylic in the Settings window. Rings, percentages and card
+text stay opaque in every theme. When Windows transparency effects are off, or high contrast / forced
+colours are active, cards and surfaces fall back to solid colours.
+
 ## Taskbar display
 
 Settings → Appearance → Taskbar can place the notch's rings in free space on the

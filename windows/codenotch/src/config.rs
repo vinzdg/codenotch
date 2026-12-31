@@ -123,7 +123,7 @@ pub struct Config {
     /// `didSet` pair enforces.
     #[serde(default = "default_critical_limit")]
     pub critical_limit: f64,
-    /// Which appearance the pages draw in: "system", "light" or "dark".
+    /// Appearance or material selected in Settings. Unknown names follow Windows.
     #[serde(
         default = "default_theme",
         deserialize_with = "deserialize_theme_or_system"
@@ -313,11 +313,18 @@ fn default_theme() -> String {
 }
 
 /// An unreadable value follows Windows, which is what someone who never opened this row gets.
-pub fn theme_or_system(value: &str) -> String {
+pub fn theme_name(value: &str) -> &'static str {
     match value {
-        "light" | "dark" => value.to_string(),
-        _ => default_theme(),
+        "light" => "light",
+        "dark" => "dark",
+        "transparent" => "transparent",
+        "glass" => "glass",
+        _ => "system",
     }
+}
+
+pub fn theme_or_system(value: &str) -> String {
+    theme_name(value).into()
 }
 
 /// A malformed theme must not leave the JSON parser mid-value and discard the user's other choices.
@@ -938,6 +945,8 @@ mod tests {
         for (raw, expected) in [
             (r#""light""#, "light"),
             (r#""dark""#, "dark"),
+            (r#""transparent""#, "transparent"),
+            (r#""glass""#, "glass"),
             (r#""Light""#, "system"),
             ("true", "system"),
             ("[]", "system"),

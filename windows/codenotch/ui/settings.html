@@ -155,6 +155,32 @@
   #toast{position:fixed;right:18px;bottom:14px;background:var(--side);border:1px solid var(--line);border-radius:8px;
     padding:5px 10px;font-size:12px;color:var(--text2);opacity:0;transition:opacity .3s;pointer-events:none}
   #toast.show{opacity:1}
+
+  /* The five options use the same segmented control as Size. Keep names together
+     as Windows scaling and translations change the available width. */
+  #seg-theme button{padding-inline:10px;min-height:26px;white-space:nowrap;flex-shrink:0}
+  :root[data-theme="transparent"]{
+    --pane:rgba(7,13,22,.64);--side:#0b111c80;--group:#131c29a8;
+    --line:#e4f0ff26;--text2:#cbd6e5;--text3:#bbc9da;
+  }
+  :root[data-theme="glass"]{
+    --pane:radial-gradient(ellipse at 2% 0%,#66d8ff3b,transparent 58%),
+      radial-gradient(ellipse at 100% 95%,#a188ff40,transparent 65%),rgba(12,21,45,.76);
+    --side:linear-gradient(145deg,#aadfff1f,transparent 45%),#0a142959;
+    --group:linear-gradient(120deg,#b3dfff10,transparent 50%,#b5baff0d),#101a32a6;
+    --hi:#ffffff24;--line:#cfeaff42;--sep:#d1e1ff1f;--sel-soft:#c2dfff29;
+    --text2:#d1def3;--text3:#c2cfea;--seg-bg:#060e235c;
+  }
+  :root[data-theme="glass"] :is(.group,#side){
+    box-shadow:inset 0 1px 0 #edfbff4d,inset 1px 0 0 #c2e9ff26,inset 0 -1px 0 #c3bbff26,0 5px 16px #03092114;
+  }
+  @media (prefers-reduced-transparency:reduce){
+    :root[data-theme="transparent"]{--pane:rgba(7,13,22,.77);--group:#131c29e8}
+    :root[data-theme="glass"]{--group:linear-gradient(120deg,#223653,#1b2541 55%,#29294a)}
+  }
+  @media (prefers-contrast:more),(forced-colors:active){
+    :root:is([data-theme="transparent"],[data-theme="glass"]){--pane:#0b0e14;--group:#161b23;--side:#11151b;--text2:white;--line:#ffffff66}
+  }
 </style>
 </head>
 <body>
@@ -217,7 +243,7 @@
           </fieldset>
           <div class="item"><span>Size</span><span class="seg" id="seg-size"><button data-v="0.8">Small</button><button data-v="1">Medium</button><button data-v="1.25">Large</button></span></div>
           <div class="item cap" id="cap-size" data-dynamic></div>
-          <div class="item"><span>Theme</span><span class="seg" id="seg-theme"><button data-v="system">System</button><button data-v="light">Light</button><button data-v="dark">Dark</button></span></div>
+          <div class="item"><span>Theme</span><span class="seg" id="seg-theme"><button data-v="system">System</button><button data-v="light">Light</button><button data-v="dark">Dark</button><button data-v="transparent">Transparent</button><button data-v="glass">Liquid Glass</button></span></div>
           <div class="item cap" id="cap-theme" data-dynamic></div>
           <div class="item"><span>Ring and percentage</span><span class="seg" id="seg-headline"><button data-v="5h">5-Hour Limit</button><button data-v="weekly">Weekly Limit</button></span></div>
           <div class="item cap" id="cap-headline" data-dynamic></div>
@@ -378,6 +404,10 @@ const PT_BR_STATIC = {
   'System':'Do sistema',
   'Light':'Clara',
   'Dark':'Escura',
+  'Transparent':'Transparente',
+  'Liquid Glass':'Liquid Glass',
+  'See the desktop through a smoky tint.':'A área de trabalho aparece por trás da cápsula.',
+  'Blue glass with soft highlights on hover.':'Vidro azulado com reflexos suaves ao passar o mouse.',
   'The notch and this window follow the Windows app colour.':'A cápsula e esta janela seguem a cor dos aplicativos do Windows.',
   'A light notch and card, whatever Windows is set to.':'Cápsula e cartão claros, independentemente da configuração do Windows.',
   'The dark notch, whatever Windows is set to.':'A cápsula escura, independentemente da configuração do Windows.',
@@ -545,6 +575,10 @@ const RU_STATIC = {
   'System':'Системная',
   'Light':'Светлая',
   'Dark':'Тёмная',
+  'Transparent':'Прозрачная',
+  'Liquid Glass':'Liquid Glass',
+  'See the desktop through a smoky tint.':'Сквозь дымчатую панель виден рабочий стол.',
+  'Blue glass with soft highlights on hover.':'Голубоватое стекло с бликами при наведении.',
   'The notch and this window follow the Windows app colour.':'Панель и это окно следуют цвету приложений Windows.',
   'A light notch and card, whatever Windows is set to.':'Светлая панель и карточка, независимо от настроек Windows.',
   'The dark notch, whatever Windows is set to.':'Тёмная панель, независимо от настроек Windows.',
@@ -632,6 +666,10 @@ const ZH_STATIC = {
   'System':'跟随系统',
   'Light':'浅色',
   'Dark':'深色',
+  'Transparent':'透明',
+  'Liquid Glass':'Liquid Glass',
+  'See the desktop through a smoky tint.':'透过半透明面板查看桌面。',
+  'Blue glass with soft highlights on hover.':'蓝色玻璃，悬停时呈现柔和高光。',
   'The notch and this window follow the Windows app colour.':'刘海和此窗口跟随 Windows 的应用颜色。',
   'A light notch and card, whatever Windows is set to.':'浅色的刘海和卡片，无论 Windows 如何设置。',
   'The dark notch, whatever Windows is set to.':'深色的刘海，无论 Windows 如何设置。',
@@ -751,6 +789,10 @@ const ZH_HANT_STATIC = {
   'System':'跟隨系統',
   'Light':'淺色',
   'Dark':'深色',
+  'Transparent':'透明',
+  'Liquid Glass':'Liquid Glass',
+  'See the desktop through a smoky tint.':'透過半透明面板查看桌面。',
+  'Blue glass with soft highlights on hover.':'藍色玻璃，游標移入時呈現柔和反光。',
   'The notch and this window follow the Windows app colour.':'瀏海和此視窗跟隨 Windows 的應用程式色彩。',
   'A light notch and card, whatever Windows is set to.':'淺色的瀏海和卡片，無論 Windows 如何設定。',
   'The dark notch, whatever Windows is set to.':'深色的瀏海，無論 Windows 如何設定。',
@@ -870,6 +912,10 @@ const JA_STATIC = {
   'System':'システムに合わせる',
   'Light':'ライト',
   'Dark':'ダーク',
+  'Transparent':'透明',
+  'Liquid Glass':'Liquid Glass',
+  'See the desktop through a smoky tint.':'半透明のノッチからデスクトップが透けて見えます。',
+  'Blue glass with soft highlights on hover.':'青みのあるガラスに、カーソルを合わせると光が反射します。',
   'The notch and this window follow the Windows app colour.':'ノッチとこのウィンドウは Windows のアプリの色に従います。',
   'A light notch and card, whatever Windows is set to.':'Windows の設定にかかわらず、ライトのノッチとカードになります。',
   'The dark notch, whatever Windows is set to.':'Windows の設定にかかわらず、ダークのノッチになります。',
@@ -976,6 +1022,10 @@ const KO_STATIC = {
   'System':'시스템 따르기',
   'Light':'라이트',
   'Dark':'다크',
+  'Transparent':'투명',
+  'Liquid Glass':'Liquid Glass',
+  'See the desktop through a smoky tint.':'반투명 노치 뒤로 바탕 화면이 보입니다.',
+  'Blue glass with soft highlights on hover.':'푸른 유리 위에 마우스를 올리면 은은한 빛이 반사됩니다.',
   'The notch and this window follow the Windows app colour.':'노치와 이 창이 Windows 앱 색상을 따라요.',
   'A light notch and card, whatever Windows is set to.':'Windows 설정과 관계없이 라이트 노치와 카드를 사용해요.',
   'The dark notch, whatever Windows is set to.':'Windows 설정과 관계없이 다크 노치를 사용해요.',
@@ -1103,6 +1153,10 @@ const UK_STATIC = {
   'System':'Системна',
   'Light':'Світла',
   'Dark':'Темна',
+  'Transparent':'Прозора',
+  'Liquid Glass':'Liquid Glass',
+  'See the desktop through a smoky tint.':'Крізь напівпрозору панель видно робочий стіл.',
+  'Blue glass with soft highlights on hover.':'Блакитне скло з відблисками при наведенні.',
   'The notch and this window follow the Windows app colour.':'Виріз і це вікно слідують кольору застосунків Windows.',
   'A light notch and card, whatever Windows is set to.':'Світлий виріз і картка, незалежно від налаштувань Windows.',
   'The dark notch, whatever Windows is set to.':'Темний виріз, незалежно від налаштувань Windows.',
@@ -1226,6 +1280,10 @@ const ES_STATIC = {
   'System':'Sistema',
   'Light':'Claro',
   'Dark':'Oscuro',
+  'Transparent':'Transparente',
+  'Liquid Glass':'Liquid Glass',
+  'See the desktop through a smoky tint.':'El escritorio se ve a través del panel translúcido.',
+  'Blue glass with soft highlights on hover.':'Cristal azulado con reflejos suaves al pasar el cursor.',
   'The notch and this window follow the Windows app colour.':'El notch y esta ventana siguen el color de las apps de Windows.',
   'A light notch and card, whatever Windows is set to.':'Notch y tarjeta claros, sea cual sea el ajuste de Windows.',
   'The dark notch, whatever Windows is set to.':'El notch oscuro, sea cual sea el ajuste de Windows.',
@@ -1628,7 +1686,7 @@ function toast(msg){
    Light on a dark Windows picks the accent that belongs with the page it is drawn on. */
 const isDark = () => document.documentElement.dataset.theme !== 'light';
 function applyTheme(name){
-  document.documentElement.dataset.theme = name === 'light' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = ['light','transparent','glass'].includes(name) ? name : 'dark';
   applyAccent();
 }
 let palette = null;
@@ -2442,7 +2500,9 @@ function refreshScreens(){
 const THEME_WHY = {
   system: 'The notch and this window follow the Windows app colour.',
   light: 'A light notch and card, whatever Windows is set to.',
-  dark: 'The dark notch, whatever Windows is set to.'
+  dark: 'The dark notch, whatever Windows is set to.',
+  transparent: 'See the desktop through a smoky tint.',
+  glass: 'Blue glass with soft highlights on hover.'
 };
 let theme = 'system', themeBusy = false;
 function renderTheme(){
