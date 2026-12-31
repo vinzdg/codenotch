@@ -9,7 +9,7 @@ function page(over={}){
   const calls=[], shown={on:true}, note=name=>()=>{ calls.push(name); };
   const c=vm.createContext({CARD_ONLY:false,hoverId:'codex',folded:false,dragging:false,esc:s=>s,textCopy:s=>s,
     providers:()=>[{id:'claude'},{id:'codex'}],card:{classList:{contains:()=>shown.on}},
-    hideCard:note('hide'),glideCard:note('glide'),renderCard:note('render'),armWatchdog(){},showCard:note('show'),scheduleFold:note('fold'),...over});
+    hideCard:note('hide'),glideCard:note('glide'),renderCard:note('render'),armWatchdog(){},showCard:note('show'),resetCard:null,cardLeaving:false,scheduleFold:note('fold'),...over});
   const from=html.indexOf('let pinned=null;');
   vm.runInContext(html.slice(from,html.indexOf('\n}',html.indexOf('function restCard(){',from))+2)+';this.pin=()=>pinned;',c);
   return {c,calls,shown};
@@ -27,6 +27,11 @@ test('it comes back after a full-screen app or a carry, not during one',()=>{
   const {c,calls,shown}=page(); c.togglePin(); calls.length=0; shown.on=false;
   c.folded=true; c.restCard(); assert.deepEqual(calls,['hide']);
   c.folded=false; calls.length=0; c.restCard(); assert.deepEqual(calls,['show']);
+});
+test('a pinned card waits for a reset card, and is caught while it is leaving',()=>{
+  const {c,calls}=page(); c.togglePin(); calls.length=0;
+  c.resetCard={provider:'codex'}; c.restCard(); assert.deepEqual(calls,['hide']);
+  c.resetCard=null; c.cardLeaving=true; calls.length=0; c.restCard(); assert.deepEqual(calls,['show']);
 });
 test('unpinning lets the notch fold again, and a provider that is gone unpins itself',()=>{
   const {c,calls}=page(); c.togglePin(); c.togglePin(); assert.equal(c.pin(),null); assert.ok(calls.includes('fold'));

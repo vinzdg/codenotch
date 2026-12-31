@@ -10,10 +10,6 @@ use std::collections::VecDeque;
 use std::sync::{mpsc, Condvar, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
-#[cfg(windows)]
-use windows::Win32::System::Diagnostics::Debug::MessageBeep;
-#[cfg(windows)]
-use windows::Win32::UI::WindowsAndMessaging::MB_ICONASTERISK;
 
 const LABEL: &str = "reset-alert";
 const CARD_W: f64 = 280.0;
@@ -21,10 +17,39 @@ const CARD_H: f64 = 150.0;
 /// Over and under its tail, the card sits this far in from each side of its window (reset-alert.html).
 const CARD_SIDE: f64 = 17.0;
 const SHOW_FOR: Duration = Duration::from_secs(6);
+/// From showing the card's window to its sound: about when the card is actually on screen.
+const SOUND_DELAY: Duration = Duration::from_millis(700);
 /// Logical px the pill occupies at the notch window's near edge on an upright edge (`#pill` in
 /// notch.html is 70 px wide); used as an approximation of its depth when the notch lies flat too,
 /// since a flat pill's own height is not a fixed constant the way its width is.
 const PILL_DEPTH: f64 = 70.0;
+/// The folded pill (`#rest`, 10 px deep) plus a small gap: with Show on hover the notch rests at
+/// this depth, so the card sits right against it instead of where the open pill would reach.
+const REST_DEPTH: f64 = 16.0;
+
+/// Whether the shown card hangs off the notch (rather than the taskbar strip), and what it was
+/// placed with: the notch folding or opening under it moves it with the pill.
+struct Placed {
+    edge: String,
+    density: f64,
+    width: u32,
+    height: u32,
+    visible: bool,
+}
+static PLACED: Mutex<Option<Placed>> = Mutex::new(None);
+/// The renewed provider's ring on the open notch, in physical px along its edge from the notch
+/// window's start, as the notch page measures it: the card's tail points at it instead of the middle.
+static ANCHOR: Mutex<Option<f64>> = Mutex::new(None);
+
+/// Told to the notch page as a card comes and goes: which ring to point at and, after its first
+/// moments, the token to dismiss it with when the pointer opens the hover card instead.
+#[derive(Serialize, Clone)]
+struct Shown {
+    provider: String,
+    token: u64,
+}
+/// Bumped by every move, so a glide still running gives way to the newer one.
+static GLIDE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[derive(Default)]
 struct QueueState {
@@ -153,6 +178,8 @@ fn show_on_main(app: &AppHandle, event: ResetEvent, token: u64) -> Result<(), St
     };
     let vertical = config::edge_is_vertical(&edge);
     let geometry = notch_geometry(app);
+    *ANCHOR.lock().unwrap() = None;
+    let provider = event.provider.clone();
     // The hidden notch window still sits at its old place on its edge, which is not where the user
     // looks once the taskbar strip stands in for it.
     let popup = if visible { None } else { crate::taskbar::popup_beside_strip(app, &event.provider, CARD_W, CARD_H, CARD_SIDE) };
@@ -234,37 +261,9 @@ fn show_on_main(app: &AppHandle, event: ResetEvent, token: u64) -> Result<(), St
     let (x, y) = match &popup {
         // Kept on the strip's own monitor, which need not be the one the notch is set to.
         Some(p) => (p.x, p.y),
-        None => {
-            let (x, y) = match geometry {
-                // Beside (or above/below) the pill's own measured rectangle, not the screen edge: a notch
-                // dragged along its edge, or a taskbar docked to it, can leave the pill short of flush.
-                Some((nx, ny, nw, nh)) => {
-                    let pill = (PILL_DEPTH * density).round() as i32;
-                    match edge.as_str() {
-                        "left" => (nx + pill, ny + nh / 2 - height as i32 / 2),
-                        "top" => (nx + nw / 2 - width as i32 / 2, ny + pill),
-                        "bottom" => (nx + nw / 2 - width as i32 / 2, ny + nh - pill - height as i32),
-                        _ => (nx + nw - pill - width as i32, ny + nh / 2 - height as i32 / 2),
-                    }
-                }
-                // The notch window could not be measured (very unlikely, since it exists from launch): fall
-                // back to a plain clearance from the work area's own edge.
-                None => {
-                    let inset = ((if visible { 100.0 } else { 8.0 }) * density).round() as i32;
-                    let along = |span: i32, len: i32| {
-                        ((span as f64 * 0.5 - len as f64 / 2.0).round() as i32).clamp(0, (span - len).max(0))
-                    };
-                    match edge.as_str() {
-                        "left" => (ax + inset, ay + along(ah, height as i32)),
-                        "top" => (ax + along(aw, width as i32), ay + inset),
-                        "bottom" => (ax + along(aw, width as i32), ay + ah - height as i32 - inset),
-                        _ => (ax + aw - width as i32 - inset, ay + along(ah, height as i32)),
-                    }
-                }
-            };
-            (x.clamp(ax, ax + aw - width as i32), y.clamp(ay, ay + ah - height as i32))
-        }
+        None => notch_spot(geometry, &edge, density, width, height, visible, (ax, ay, aw, ah)),
     };
+    *PLACED.lock().unwrap() = popup.is_none().then(|| Placed { edge: edge.clone(), density, width, height, visible });
     window
         .set_position(tauri::PhysicalPosition::new(x, y))
         .map_err(|e| e.to_string())?;
@@ -276,21 +275,110 @@ fn show_on_main(app: &AppHandle, event: ResetEvent, token: u64) -> Result<(), St
         let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
     }
     window.show().map_err(|e| e.to_string())?;
+    if popup.is_none() {
+        let _ = app.emit_to("notch", "reset_card", Some(Shown { provider, token }));
+    }
 
-    let sound_on = app.state::<AppState>().cfg.lock().unwrap().reset_notification_sound;
-    if sound_on {
-        play_notification_sound();
+    let sound = {
+        let st = app.state::<AppState>();
+        let cfg = st.cfg.lock().unwrap();
+        cfg.reset_notification_sound.then(|| (cfg.reset_sound.clone(), cfg.reset_sound_volume))
+    };
+    if let Some((sound, volume)) = sound {
+        // The window shows before WebView2 has painted the card and its wobble has grown it in, so
+        // a sound played now (Windows' beep included) came well ahead of it. Held back, it lands with it.
+        std::thread::spawn(move || {
+            std::thread::sleep(SOUND_DELAY);
+            crate::sounds::play(&sound, volume);
+        });
     }
     Ok(())
 }
 
-#[cfg(windows)]
-fn play_notification_sound() {
-    let _ = unsafe { MessageBeep(MB_ICONASTERISK) };
+/// Where the card goes beside the notch: its tail on the middle of the pill, against the open pill
+/// or, folded, against the small resting one.
+fn notch_spot(
+    geometry: Option<(i32, i32, i32, i32)>,
+    edge: &str,
+    density: f64,
+    width: u32,
+    height: u32,
+    visible: bool,
+    (ax, ay, aw, ah): (i32, i32, i32, i32),
+) -> (i32, i32) {
+    let (x, y) = match geometry {
+        // Beside (or above/below) the pill's own measured rectangle, open or folded, not the screen
+        // edge: a notch dragged along its edge, or a taskbar docked to it, can leave the pill short of flush.
+        Some((nx, ny, nw, nh)) => {
+            let depth = if crate::notch_folded() { REST_DEPTH } else { PILL_DEPTH };
+            let pill = (depth * density).round() as i32;
+            // Open, the tail (the middle of the card's window, reset-alert.html) meets the renewed
+            // provider's own ring; folded, the rings are hidden and it meets the resting pill's middle.
+            let anchor = if crate::notch_folded() { None } else { *ANCHOR.lock().unwrap() };
+            let mid_y = anchor.map_or(ny + nh / 2, |a| ny + a.round() as i32);
+            let mid_x = anchor.map_or(nx + nw / 2, |a| nx + a.round() as i32);
+            match edge {
+                "left" => (nx + pill, mid_y - height as i32 / 2),
+                "top" => (mid_x - width as i32 / 2, ny + pill),
+                "bottom" => (mid_x - width as i32 / 2, ny + nh - pill - height as i32),
+                _ => (nx + nw - pill - width as i32, mid_y - height as i32 / 2),
+            }
+        }
+        // The notch window could not be measured (very unlikely, since it exists from launch): fall
+        // back to a plain clearance from the work area's own edge.
+        None => {
+            let inset = ((if visible { 100.0 } else { 8.0 }) * density).round() as i32;
+            let along = |span: i32, len: i32| {
+                ((span as f64 * 0.5 - len as f64 / 2.0).round() as i32).clamp(0, (span - len).max(0))
+            };
+            match edge {
+                "left" => (ax + inset, ay + along(ah, height as i32)),
+                "top" => (ax + along(aw, width as i32), ay + inset),
+                "bottom" => (ax + along(aw, width as i32), ay + ah - height as i32 - inset),
+                _ => (ax + aw - width as i32 - inset, ay + along(ah, height as i32)),
+            }
+        }
+    };
+    (x.clamp(ax, ax + aw - width as i32), y.clamp(ay, ay + ah - height as i32))
 }
 
-#[cfg(not(windows))]
-fn play_notification_sound() {}
+/// Where the notch page found the renewed provider's ring (None: not on the notch); the card glides there.
+#[tauri::command]
+pub fn reset_card_anchor(app: AppHandle, along: Option<f64>) {
+    *ANCHOR.lock().unwrap() = along.filter(|a| a.is_finite() && *a >= 0.0);
+    follow_notch(&app);
+}
+
+/// The notch folded or opened, or the ring was found, while a card hangs off it: it glides to match.
+pub fn follow_notch(app: &AppHandle) {
+    let Some(window) = app.get_webview_window(LABEL) else { return };
+    let target = {
+        let placed = PLACED.lock().unwrap();
+        let Some(p) = placed.as_ref() else { return };
+        let Some(screen) = crate::target_screen(app) else { return };
+        notch_spot(notch_geometry(app), &p.edge, p.density, p.width, p.height, p.visible, screen.area())
+    };
+    let Ok(from) = window.outer_position() else { return };
+    let turn = GLIDE.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    let app = app.clone();
+    std::thread::spawn(move || {
+        const FRAMES: i32 = 14;
+        for frame in 1..=FRAMES {
+            std::thread::sleep(Duration::from_millis(16));
+            if GLIDE.load(std::sync::atomic::Ordering::SeqCst) != turn { return; }
+            // Ease-out cubic, the curve the hover card glides between rings on
+            let t = 1.0 - (1.0 - frame as f64 / FRAMES as f64).powi(3);
+            let x = from.x + ((target.0 - from.x) as f64 * t).round() as i32;
+            let y = from.y + ((target.1 - from.y) as f64 * t).round() as i32;
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if let Some(w) = handle.get_webview_window(LABEL) {
+                    let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
+                }
+            });
+        }
+    });
+}
 
 fn word_renewed(lang: &str) -> &'static str {
     match lang {
@@ -334,7 +422,25 @@ fn word_dismiss(lang: &str) -> &'static str {
     }
 }
 
+/// How long reset-alert.html's exit (`body.leaving`) takes, with a frame to spare.
+const LEAVE_FOR: Duration = Duration::from_millis(290);
+
 fn close(app: &AppHandle) {
+    // The card squashes away first, so it leaves the way it came in instead of vanishing
+    let app_for_leave = app.clone();
+    let (left_sender, left_receiver) = mpsc::sync_channel(1);
+    if app
+        .run_on_main_thread(move || {
+            let shown = app_for_leave
+                .get_webview_window(LABEL)
+                .is_some_and(|w| w.eval("document.body.classList.add('leaving')").is_ok());
+            let _ = left_sender.send(shown);
+        })
+        .is_ok()
+        && left_receiver.recv_timeout(Duration::from_secs(15)) == Ok(true)
+    {
+        std::thread::sleep(LEAVE_FOR);
+    }
     let app_for_main = app.clone();
     let (sender, receiver) = mpsc::sync_channel(1);
     if app
@@ -342,6 +448,9 @@ fn close(app: &AppHandle) {
             if let Some(window) = app_for_main.get_webview_window(LABEL) {
                 let _ = window.destroy();
             }
+            *PLACED.lock().unwrap() = None;
+            *ANCHOR.lock().unwrap() = None;
+            let _ = app_for_main.emit_to("notch", "reset_card", None::<Shown>);
             let _ = sender.send(());
         })
         .is_ok()
@@ -372,6 +481,11 @@ pub fn dismiss_reset_alert(app: AppHandle, token: u64) {
 pub fn preview_reset_alert(app: AppHandle) -> Result<(), String> {
     if crate::target_screen(&app).is_none() {
         return Err("No display available for the reset card".into());
+    }
+    // One card at a time: a preview while one is up (or still on its way out) is the same preview,
+    // and queueing more would only line up copies of it behind the one on screen
+    if app.state::<AppState>().reset_alerts.state.lock().unwrap().running {
+        return Ok(());
     }
     let now = crate::now_ms();
     enqueue_unchecked(

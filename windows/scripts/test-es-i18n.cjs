@@ -14,8 +14,8 @@ function card(lang) {
 test('Spanish card keeps numbers, plan names and unknown vendor messages', () => {
   const {textCopy, ui} = card('es');
   assert.equal(textCopy('Current session'), 'Sesión actual');
-  assert.equal(textCopy('Claude and GPT models'), 'Modelos Claude, GPT y Argon');
-  assert.equal(textCopy('Argon'), 'Argon');
+  assert.equal(textCopy('Claude and GPT models'), 'Modelos Claude, GPT y Carbon');
+  assert.equal(textCopy('Carbon'), 'Carbon');
   assert.equal(textCopy('Credits'), 'Créditos');
   assert.equal(textCopy('$0.00 remaining of $2.00 · 39.1M tokens'), '$0.00 restantes de $2.00 · 39.1M tokens');
   assert.equal(textCopy('$2.00 of $2.00 used · $0.00 left · 39.1M tokens'), '$2.00 de $2.00 usados · $0.00 restantes · 39.1M tokens');

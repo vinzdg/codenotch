@@ -35,3 +35,9 @@ The UI supports separate anti-aliasing modes configured through Settings:
 - **Open Edge**: The side of the pill meeting the display edge never renders a stroke.
 - **Contour Guard**: `#pill` retains its native CSS fill until `#pillContour` has valid measured dimensions (`body.contour-ready`), and SVG filters (`#ssaaSmooth`, `#ssaa8x`, `#ssaaUltra`) reside in an always-mounted `#aaDefs` container so the notch background is always visible from the first frame across all anti-aliasing modes.
 
+## Antigravity Multi-Account UI
+
+- `notch.html` expands `agSnap.accounts` via `antigravityCells()` into individual rings (`gemini` for the default account, `gemini@<id>` for additional accounts).
+- `settings.html` renders per-account rows for Antigravity with sign-in, enable/disable, remove (for non-default accounts), and an `Add an Antigravity account` action backed by `antigravity_accounts.rs`.
+- Switching a provider or account on or off slides its row to the other group (FLIP: each row carries a `data-key`, measured before and after the redraw) while the rest close the gap and both group boxes ease to their new height; skipped under `prefers-reduced-motion`.
+

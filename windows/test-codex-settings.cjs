@@ -22,7 +22,9 @@ function profile(id, status, backoff_until = 0) {
 async function settings(accounts, providers = ['codex']) {
   const calls = [], errors = [], messages = [], nodes = {};
   let watch;
+  // Hidden, as nothing is laid out here: the rows are drawn without sliding.
   const node = id => nodes[id] ||= {
+    hidden: true,
     addEventListener(event, handler) { this[event] = handler; },
     showModal() { this.open = true; }, close() { this.open = false; }, focus() {},
   };
@@ -218,7 +220,7 @@ test('Profiles signed in to the same account name each other until one signs in 
   const same = (a, ids) => ({ ...a, same_as:ids });
   const view = await settings([same(profile('codex', 'ok'), ['codex@2']), same(profile('codex@2', 'ok'), ['codex']),
     same({ ...profile('codex@3', 'ok'), name:'<b>3</b>' }, ['codex@gone']), profile('codex@4', 'ok')]);
-  const rows = view.on.split(/<div class="acct(?: off)?">/).filter(r => r.includes('data-codex="'));
+  const rows = view.on.split(/<div (?:data-key="[^"]*" )?class="acct(?: off)?"[^>]*>/).filter(r => r.includes('data-codex="'));
   const row = id => rows.find(r => r.includes('data-codex="' + id + '"'));
   assert.doesNotMatch(row('codex'), /codex-same|Mesma conta/);
   assert.match(row('codex@2'), /data-codex-sign-in="codex@2">Entrar novamente.*Conectado<\/div><div class="acct-detail codex-same">Mesma conta que Codex\. Entre novamente com outra conta\.<\/div>/);
@@ -233,7 +235,7 @@ test('Signing an extra in again answers in its own row at once, follows the brow
   const same = (a, ids) => ({ ...a, same_as:ids });
   const pair = () => [same(profile('codex', 'ok'), ['codex@2']), same(profile('codex@2', 'ok'), ['codex'])];
   const view = await settings(pair());
-  const rows = () => view.on.split(/<div class="acct(?: off)?">/);
+  const rows = () => view.on.split(/<div (?:data-key="[^"]*" )?class="acct(?: off)?"[^>]*>/);
   const row = id => rows().find(r => r.includes('data-codex="' + id + '"'));
   const addRow = () => rows().find(r => r.includes('Adicionar uma conta Codex'));
   let release;

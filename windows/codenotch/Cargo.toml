@@ -39,6 +39,11 @@ base64 = "0.22"
 gtk = "0.18"
 
 [target.'cfg(windows)'.dependencies]
+# The reset card's own sounds: the mp3s in ../media are compiled into the binary (include_bytes!,
+# sounds.rs) and decoded from memory, so nothing is read from disk when one plays. mp3 only;
+# Windows only, as the Linux build has no ALSA to link against.
+rodio = { version = "0.20", default-features = false, features = ["symphonia-mp3"] }
+
 windows = { version = "0.58", features = [
   "Win32_Foundation",
   "Win32_UI_Accessibility",

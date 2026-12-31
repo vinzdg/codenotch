@@ -27,11 +27,13 @@ mod taskbar_render;
 mod codex;
 mod reset_watch;
 mod reset_alert;
+mod sounds;
 mod cursor;
 mod deepseek_harness;
 mod grok;
 mod copilot;
 mod antigravity;
+mod antigravity_accounts;
 mod glm;
 mod opencode;
 mod commandcode;
@@ -896,19 +898,22 @@ static HOT: Mutex<Vec<[f64; 4]>> = Mutex::new(Vec::new());
 static EXPANDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Folded, the hot rectangle is the resting pill, and it answers to `WakeGate` instead of the slack
-/// an open notch gets.
+/// an open notch gets. A reset card beside the notch follows it too.
 static FOLDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn notch_folded() -> bool { FOLDED.load(std::sync::atomic::Ordering::Relaxed) }
 
 #[tauri::command]
 fn set_hot(app: AppHandle, rects: Vec<[f64; 4]>, expanded: bool, folded: Option<bool>, probe: Option<[f64; 4]>) {
     #[cfg(target_os = "linux")]
     linux_pointer::set_hot(&app, rects.clone());
-    #[cfg(not(target_os = "linux"))]
-    let _ = app;
     *HOT.lock().unwrap() = rects;
     backdrop::set_probe(probe);
     EXPANDED.store(expanded, std::sync::atomic::Ordering::Relaxed);
-    FOLDED.store(folded.unwrap_or(false), std::sync::atomic::Ordering::Relaxed);
+    let folded = folded.unwrap_or(false);
+    // A reset card beside the notch follows the pill between its open and folded depths
+    if FOLDED.swap(folded, std::sync::atomic::Ordering::Relaxed) != folded {
+        reset_alert::follow_notch(&app);
+    }
 }
 
 /// Setting `WS_EX_TRANSPARENT` by hand instead looks like it should work, and does not: it applies
@@ -1996,6 +2001,59 @@ fn set_reset_notifications(app: AppHandle, on: bool) -> bool {
     on
 }
 
+#[derive(serde::Serialize)]
+struct ResetSound {
+    sound: String,
+    volume: u8,
+}
+
+#[tauri::command]
+fn get_reset_sound(app: AppHandle) -> ResetSound {
+    let st = app.state::<AppState>();
+    let cfg = st.cfg.lock().unwrap();
+    ResetSound { sound: sounds::normalize(&cfg.reset_sound), volume: sounds::clamp_volume(cfg.reset_sound_volume) }
+}
+
+/// Saves the choice and plays it, so the list can be tried by ear.
+#[tauri::command]
+fn set_reset_sound(app: AppHandle, sound: String) -> ResetSound {
+    let st = app.state::<AppState>();
+    let mut cfg = st.cfg.lock().unwrap();
+    cfg.reset_sound = sounds::normalize(&sound);
+    config::save(&cfg);
+    let chosen = ResetSound { sound: cfg.reset_sound.clone(), volume: sounds::clamp_volume(cfg.reset_sound_volume) };
+    drop(cfg);
+    sounds::play(&chosen.sound, chosen.volume);
+    chosen
+}
+
+/// Saves the volume, kept within 25 to 100 %, and plays the chosen sound at it.
+#[tauri::command]
+fn set_reset_sound_volume(app: AppHandle, volume: u8) -> ResetSound {
+    let st = app.state::<AppState>();
+    let mut cfg = st.cfg.lock().unwrap();
+    cfg.reset_sound_volume = sounds::clamp_volume(volume);
+    config::save(&cfg);
+    let chosen = ResetSound { sound: sounds::normalize(&cfg.reset_sound), volume: cfg.reset_sound_volume };
+    drop(cfg);
+    sounds::play(&chosen.sound, chosen.volume);
+    chosen
+}
+
+#[tauri::command]
+fn get_installed_dot(app: AppHandle) -> bool {
+    app.state::<AppState>().cfg.lock().unwrap().installed_dot
+}
+
+#[tauri::command]
+fn set_installed_dot(app: AppHandle, on: bool) -> bool {
+    let st = app.state::<AppState>();
+    let mut cfg = st.cfg.lock().unwrap();
+    cfg.installed_dot = on;
+    config::save(&cfg);
+    on
+}
+
 #[tauri::command]
 fn get_reset_notification_sound(app: AppHandle) -> bool {
     app.state::<AppState>().cfg.lock().unwrap().reset_notification_sound
@@ -2460,6 +2518,13 @@ fn main() {
             claude_accounts::add_claude_account,
             claude_accounts::set_claude_account_enabled,
             claude_accounts::connect_claude_account,
+            claude_accounts::remove_claude_account,
+            antigravity_accounts::get_antigravity_accounts,
+            antigravity_accounts::get_antigravity_auth,
+            antigravity_accounts::add_antigravity_account,
+            antigravity_accounts::set_antigravity_account_enabled,
+            antigravity_accounts::connect_antigravity_account,
+            antigravity_accounts::remove_antigravity_account,
             taskbar::get_taskbar_options,
             taskbar::set_taskbar_options,
             taskbar::get_taskbar_items,
@@ -2488,6 +2553,12 @@ fn main() {
             set_reset_notification_sound,
             reset_alert::preview_reset_alert,
             reset_alert::dismiss_reset_alert,
+            reset_alert::reset_card_anchor,
+            get_installed_dot,
+            set_installed_dot,
+            get_reset_sound,
+            set_reset_sound,
+            set_reset_sound_volume,
             get_cursor,
             get_grok,
             get_copilot,
