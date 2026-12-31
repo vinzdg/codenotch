@@ -78,6 +78,9 @@ jobs:
       - name: Test that every ring fits
         run: node --test scripts/test-notch-fit.cjs
 
+      - name: Test the pinned card
+        run: node --test scripts/test-card-pin.cjs
+
       - uses: actions/setup-node@v6
         with:
           node-version: 22
