@@ -915,6 +915,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 .sink { [weak fleet] in fleet?.apply(weeklyRingDashed: $0) }
                 .store(in: &cancellables)
 
+            preferences.$showUsageCadence
+                .receive(on: RunLoop.main)
+                .sink { [weak fleet] in fleet?.apply(showUsageCadence: $0) }
+                .store(in: &cancellables)
+
             preferences.$weeklyReading
                 .receive(on: RunLoop.main)
                 .sink { [weak fleet] in fleet?.apply(weeklyReading: $0) }
@@ -1282,6 +1287,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fleet.apply(typographyScale: preferences.fontSizeOption.scale)
         fleet.apply(weeklyRing: preferences.weeklyRing)
         fleet.apply(weeklyRingDashed: preferences.weeklyRingDashed)
+        fleet.apply(showUsageCadence: preferences.showUsageCadence)
         fleet.apply(showsNotchReadings: preferences.showsNotchReadings)
         fleet.apply(weeklyReading: preferences.weeklyReading)
         fleet.apply(showsRemainingInNotch: preferences.showsRemainingInNotch)

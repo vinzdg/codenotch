@@ -110,6 +110,15 @@ enum NotchLayout {
     /// the bezel is never touched — `NotchLayoutTests` pins both.
     static let weeklyOutsideRadius = Design.px(65)
 
+    // The usage window cadence indicator: three tiny pills under a cell
+    // (left = 5h, center = week, right = month), small enough to read as
+    // texture rather than text and clear of the bezel and next cell on every edge.
+    static let cadencePillWidth   = Design.px(8)
+    static let cadencePillHeight  = Design.px(14)
+    static let cadencePillSpacing = Design.px(7)
+    static let cadencePillStroke  = Design.px(2.5)
+    static let cadencePillGap     = Design.px(6)
+
     // The settings orb: it lives *below* the notch, not inside it. At rest only
     // an arc of its edge is drawn, tucked into the corner the bottom flare
     // makes; on hover the same circle fills in and takes a gear. One circle,

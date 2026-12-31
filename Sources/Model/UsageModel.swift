@@ -140,6 +140,30 @@ enum Percent {
     }
 }
 
+/// Which reset window a usage reading refers to, for the three-pill cadence
+/// indicator under a provider ring (left = 5h, center = week, right = month).
+enum UsageCadence: Int, CaseIterable, Equatable, Hashable {
+    case fiveHour = 0
+    case week = 1
+    case month = 2
+
+    /// Maps a window's reported duration to one of the three standard cadences.
+    /// Windows with other durations (e.g. a 1-day pace ring) return nil rather
+    /// than mislabeling a pill.
+    init?(duration: TimeInterval?) {
+        guard let duration, duration.isFinite, duration > 0 else { return nil }
+        if abs(duration - 5 * 3600) < 60 {
+            self = .fiveHour
+        } else if abs(duration - 7 * 86_400) <= 3600 {
+            self = .week
+        } else if duration >= 27 * 86_400 && duration <= 32 * 86_400 {
+            self = .month
+        } else {
+            return nil
+        }
+    }
+}
+
 /// One metered window a provider exposes — Claude has two (the rolling session
 /// and the longer all-models window), others have one.
 struct LimitWindow: Identifiable, Codable, Equatable {
@@ -240,6 +264,9 @@ struct LimitWindow: Identifiable, Codable, Equatable {
         // end, and the difference is not always a whole number of seconds.
         return abs(duration - 5 * 3600) < 60
     }
+
+    /// Which of the three notch cadences (5h, week, month) this window spans.
+    var cadence: UsageCadence? { UsageCadence(duration: duration) }
 
     /// A count short enough to sit inside a 44 pt ring.
     ///
@@ -427,6 +454,15 @@ struct ProviderSnapshot: Identifiable, Equatable {
 
     var usedFraction: Double? { headline?.usedFraction }
     var bandOverride: UsageBand? { headline?.bandOverride }
+
+    /// The headline window's cadence when the provider's windows span more than
+    /// one cadence. Providers with a single window type stay clean (nil).
+    var displayedCadence: UsageCadence? {
+        guard localModel == nil, hasReading, headline?.usedFraction != nil,
+              let active = headline?.cadence else { return nil }
+        let distinct = Set(windows.compactMap(\.cadence))
+        return distinct.count > 1 ? active : nil
+    }
 
     /// The five-hour window, where the provider has one: the headline when it
     /// is that window, otherwise the account's own.
