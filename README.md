@@ -29,6 +29,19 @@ resolves to the newest one and the link never needs updating. Signed,
 notarized, and updating itself from then on. Take this one unless you have a
 reason not to; the [release page](../../releases/latest) has the notes.
 
+Or install with [Homebrew](https://brew.sh):
+
+```sh
+brew tap vinzdg/codenotch https://github.com/vinzdg/codenotch.git
+brew install --cask vinzdg/codenotch/codenotch
+```
+
+If `/Applications/Codenotch.app` is already installed from the disk image, pass
+`--adopt` to let Homebrew track it without reinstalling. Codenotch still updates
+itself via Sparkle; to update through Homebrew instead, run
+`brew upgrade --cask codenotch` (plain `brew upgrade` skips self-updating casks
+unless you pass `--greedy`).
+
 To try unreleased `main` without an Xcode install, the [preview
 build](../../releases/tag/preview) is rebuilt from every commit, and the
 Package workflow keeps a per-commit disk image on each of its
