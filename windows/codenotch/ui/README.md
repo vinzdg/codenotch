@@ -35,10 +35,3 @@ The UI supports separate anti-aliasing modes configured through Settings:
 - **Open Edge**: The side of the pill meeting the display edge never renders a stroke.
 - **Contour Guard**: `#pill` retains its native CSS fill until `#pillContour` has valid measured dimensions (`body.contour-ready`), and SVG filters (`#ssaaSmooth`, `#ssaa8x`, `#ssaaUltra`) reside in an always-mounted `#aaDefs` container so the notch background is always visible from the first frame across all anti-aliasing modes.
 
-## Antigravity Composite Calculation
-
-The overall Antigravity percentage in `headlineOf` is computed using weighted quotas:
-- 25% Argon
-- 25% Claude and GPT (5h)
-- 50% Gemini Models (5h)
-
