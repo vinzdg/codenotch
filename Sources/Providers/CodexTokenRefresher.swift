@@ -189,6 +189,8 @@ final class CodexTokenRefresher {
             Log.usage.error("codex token renewal could not start: \(String(describing: error), privacy: .public)")
             return
         }
+        // A CLI that exits at once would otherwise raise SIGPIPE and take the app with it.
+        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         let payload = requests.joined(separator: "\n") + "\n"
         try? input.fileHandleForWriting.write(contentsOf: Data(payload.utf8))
 
