@@ -33,14 +33,62 @@ import SQLite3
 /// `staleAfter` still applies on top of the unfinished-message marker: a server
 /// that crashed mid-turn leaves `completed` missing forever, and without the
 /// recency bound that dead row would spin the ring for the rest of the month.
+/// Caches the most recent OpenCode activity query by `(inode, mtime, size)` of
+/// `opencode.db` and `-wal` so idle 2-second polls do not scan `session` /
+/// `session_v2` across a large database on every tick (#661).
+final class OpenCodeGeminiActivityCache {
+    struct Entry {
+        let updatedMillis: Int
+        let session: AgentSession
+    }
+
+    private var stamp: FileStamp.Database?
+    private var queriedAt: Date = .distantPast
+    private var queriedStaleAfter: TimeInterval = 0
+    private var entries: [Entry] = []
+
+    func sessions(
+        database: URL,
+        staleAfter: TimeInterval,
+        now: Date,
+        load: () -> [Entry]
+    ) -> [AgentSession] {
+        let current = FileStamp.ofDatabase(at: database)
+        let cutoffMillis = Int((now.timeIntervalSince1970 - staleAfter) * 1000)
+        if let stamp, stamp == current, now >= queriedAt, staleAfter <= queriedStaleAfter {
+            return entries.filter { $0.updatedMillis >= cutoffMillis }.map(\.session)
+        }
+        let fetched = current.exists ? load() : []
+        stamp = current
+        queriedAt = now
+        queriedStaleAfter = staleAfter
+        entries = fetched
+        return fetched.filter { $0.updatedMillis >= cutoffMillis }.map(\.session)
+    }
+}
+
 enum OpenCodeGeminiActivity {
     static var database: URL { OpenCodeGeminiUsage.database }
 
     static func read(
         database: URL = OpenCodeGeminiActivity.database,
         staleAfter: TimeInterval,
-        now: Date = Date()
+        now: Date = Date(),
+        cache: OpenCodeGeminiActivityCache? = nil
     ) -> [AgentSession] {
+        if let cache {
+            return cache.sessions(database: database, staleAfter: staleAfter, now: now) {
+                fetchEntries(database: database, staleAfter: staleAfter, now: now)
+            }
+        }
+        return fetchEntries(database: database, staleAfter: staleAfter, now: now).map(\.session)
+    }
+
+    private static func fetchEntries(
+        database: URL,
+        staleAfter: TimeInterval,
+        now: Date
+    ) -> [OpenCodeGeminiActivityCache.Entry] {
         guard let db = SQLiteStore.open(database) else { return [] }
         defer { sqlite3_close(db) }
 
@@ -56,7 +104,7 @@ enum OpenCodeGeminiActivity {
         )
 
         var seen: Set<String> = []
-        var out: [AgentSession] = []
+        var out: [OpenCodeGeminiActivityCache.Entry] = []
         for row in rows {
             let root = row[0]
             guard !root.isEmpty, !seen.contains(root) else { continue }
@@ -69,14 +117,15 @@ enum OpenCodeGeminiActivity {
             let detail = directory.isEmpty
                 ? row[1]
                 : URL(fileURLWithPath: directory).lastPathComponent
-            out.append(AgentSession(
+            let session = AgentSession(
                 id: "gemini-api.opencode.\(root)",
                 name: "OpenCode",
                 detail: "Working in \(detail)",
                 state: .busy,
                 waitingFor: nil,
                 since: Date(timeIntervalSince1970: created / 1000)
-            ))
+            )
+            out.append(.init(updatedMillis: Int(updated), session: session))
         }
         return out
     }

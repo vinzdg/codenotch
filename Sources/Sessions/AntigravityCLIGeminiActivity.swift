@@ -12,12 +12,13 @@ import Foundation
 /// whose class is isolated through `AgentActivityMonitor`.
 @MainActor
 enum AntigravityCLIGeminiActivity {
-    static func read(stores: [URL], staleAfter: TimeInterval, now: Date = Date()) -> [AgentSession] {
+    static func read(stores: [URL], staleAfter: TimeInterval, now: Date = Date(),
+                     cache: AntigravityActivityCache? = nil) -> [AgentSession] {
         let newest = stores
             .filter { AntigravityCLIGeminiUsage.usesAPIKey(store: $0) }
             .flatMap {
                 AntigravityActivityMonitor.read(
-                    root: $0.appendingPathComponent("brain"), staleAfter: staleAfter, now: now)
+                    root: $0.appendingPathComponent("brain"), staleAfter: staleAfter, now: now, cache: cache)
             }
             .max { $0.since < $1.since }
         guard let session = newest else { return [] }

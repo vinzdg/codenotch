@@ -31,6 +31,9 @@ final class GeminiAPIActivityMonitor: AgentActivityMonitor {
     /// because a model can think for a while between two lines.
     private let staleAfter: TimeInterval
     private var timer: Timer?
+    private let openCodeCache = OpenCodeGeminiActivityCache()
+    private let hermesCache = HermesGeminiActivityCache()
+    private let antigravityCache = AntigravityActivityCache()
 
     init(geminiRoot: URL = GeminiCLIUsage.sessionsRoot,
          opencodeDatabase: URL = OpenCodeGeminiActivity.database,
@@ -67,7 +70,10 @@ final class GeminiAPIActivityMonitor: AgentActivityMonitor {
             opencodeDatabase: opencodeDatabase,
             hermesDatabase: hermesDatabase,
             antigravityStores: antigravityStores,
-            staleAfter: staleAfter
+            staleAfter: staleAfter,
+            openCodeCache: openCodeCache,
+            hermesCache: hermesCache,
+            antigravityCache: antigravityCache
         )
         guard found != sessions else { return }
         sessions = found
@@ -79,14 +85,17 @@ final class GeminiAPIActivityMonitor: AgentActivityMonitor {
         hermesDatabase: URL,
         antigravityStores: [URL],
         staleAfter: TimeInterval,
-        now: Date = Date()
+        now: Date = Date(),
+        openCodeCache: OpenCodeGeminiActivityCache? = nil,
+        hermesCache: HermesGeminiActivityCache? = nil,
+        antigravityCache: AntigravityActivityCache? = nil
     ) -> [AgentSession] {
         GeminiCLIActivity.read(root: geminiRoot, staleAfter: staleAfter, now: now)
             + OpenCodeGeminiActivity.read(
-                database: opencodeDatabase, staleAfter: staleAfter, now: now)
+                database: opencodeDatabase, staleAfter: staleAfter, now: now, cache: openCodeCache)
             + HermesGeminiActivity.read(
-                database: hermesDatabase, staleAfter: staleAfter, now: now)
+                database: hermesDatabase, staleAfter: staleAfter, now: now, cache: hermesCache)
             + AntigravityCLIGeminiActivity.read(
-                stores: antigravityStores, staleAfter: staleAfter, now: now)
+                stores: antigravityStores, staleAfter: staleAfter, now: now, cache: antigravityCache)
     }
 }
