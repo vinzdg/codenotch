@@ -86,4 +86,24 @@ enum SQLiteStore {
         }
         return out
     }
+
+    /// First column of every row, as bytes. BLOBs cannot go through `rows`:
+    /// binary data is not UTF-8 and would be cut at the first NUL.
+    static func blobs(in db: OpaquePointer?, sql: String, bind: Int64) -> [Data] {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return [] }
+        defer { sqlite3_finalize(statement) }
+
+        sqlite3_bind_int64(statement, 1, bind)
+        var out: [Data] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            let count = Int(sqlite3_column_bytes(statement, 0))
+            if count > 0, let bytes = sqlite3_column_blob(statement, 0) {
+                out.append(Data(bytes: bytes, count: count))
+            } else {
+                out.append(Data())
+            }
+        }
+        return out
+    }
 }

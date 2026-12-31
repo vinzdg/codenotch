@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 
 /// Claude's own limits, read out of Claude Desktop's HTTP cache.
 ///
@@ -12,11 +13,14 @@ import Foundation
 /// 30% of the session used, and a dark ring in the notch.
 ///
 /// Claude Desktop is Chromium, so its `GET /api/organizations/<id>/usage` — the
-/// very response its own usage panel draws — lands in a Simple Cache entry on
-/// disk, and this reads that entry. No token, no cookie, no keychain, no request
-/// to Anthropic, no subprocess, and no write of any kind. If Desktop is absent,
-/// closed, has no cache, or the entry is unreadable, this returns nil and the
-/// caller falls back to the paths it already had.
+/// very response its own usage panel draws — lands in its HTTP cache on disk:
+/// Simple Cache entry files, or the SQL disk cache (`sqldb0`–`sqldb2` with
+/// `-wal`) when Chromium's SQL backend is enabled. This reads either. No token,
+/// no cookie, no keychain, no request to Anthropic, no subprocess, and no write
+/// to Claude's directory: SQLite shards are copied to a temporary directory
+/// before SQLite opens them. If Desktop is absent, closed, has no cache, or the
+/// entry is unreadable, this returns nil and the caller falls back to the paths
+/// it already had.
 ///
 /// Finding the entry means looking at its neighbours, and the *amount* looked at
 /// is the point: of every other file in that directory this reads the first few
@@ -32,7 +36,9 @@ import Foundation
 /// private format shifts. So this reads only what it must: the file header (for
 /// the key), the body at the offset that header implies, and — for the timestamp
 /// — the `date:` line, found by looking for it rather than by walking a pickle.
-/// Every step is bounded, and every failure is nil.
+/// The SQL backend is read the same way: `resources` carries the key and `head`,
+/// `blobs` the body, and both go through the same parser. Every step is bounded,
+/// and every failure is nil.
 struct ClaudeDesktopUsageCache: Sendable {
     /// One reading, and where it came from.
     struct Reading: Equatable, Sendable {
@@ -156,6 +162,9 @@ struct ClaudeDesktopUsageCache: Sendable {
     /// recent enough to show as live is the caller's call, and only the caller
     /// knows what it would fall through to.
     func read(organization: String, now: Date = Date()) -> Reading? {
+        if let sqlite = sqliteReading(organization: organization, now: now) {
+            return sqlite
+        }
         // Newest first, so the live entry turns up within a handful of files.
         //
         // The reset block is written under its own key and refreshed separately,
@@ -292,6 +301,144 @@ struct ClaudeDesktopUsageCache: Sendable {
         return (bytes, modified)
     }
 
+    // MARK: - The SQLite cache
+
+    /// Chromium's SQL disk cache stores each shard in `sqldb0`, `sqldb1`, …,
+    /// with its write-ahead log beside it as `-wal`. Copying both before opening
+    /// keeps SQLite from creating or updating `-shm` in Claude's directory while
+    /// still reading the newest committed frames.
+    private func sqliteReading(organization: String, now: Date) -> Reading? {
+        let shards = sqliteShards()
+        guard !shards.isEmpty else { return nil }
+
+        let scratch = FileManager.default.temporaryDirectory
+            .appendingPathComponent("codenotch-claude-sql-\(UUID().uuidString)", isDirectory: true)
+        guard (try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)) != nil
+        else { return nil }
+        defer { try? FileManager.default.removeItem(at: scratch) }
+
+        var candidates: [(reading: Reading, order: Date)] = []
+        for shard in shards {
+            let copy = scratch.appendingPathComponent(shard.lastPathComponent)
+            let copyWAL = URL(fileURLWithPath: copy.path + "-wal")
+            defer {
+                try? FileManager.default.removeItem(at: copy)
+                try? FileManager.default.removeItem(at: copyWAL)
+            }
+            guard (try? FileManager.default.copyItem(at: shard, to: copy)) != nil else { continue }
+            let wal = URL(fileURLWithPath: shard.path + "-wal")
+            if FileManager.default.fileExists(atPath: wal.path) {
+                guard (try? FileManager.default.copyItem(at: wal, to: copyWAL)) != nil else { continue }
+            }
+            guard let db = SQLiteStore.open(copy) else { continue }
+            defer { sqlite3_close(db) }
+            candidates.append(contentsOf: sqliteReadings(in: db, shard: shard,
+                                                         organization: organization, now: now))
+        }
+
+        let sorted = candidates.sorted { $0.order > $1.order }
+        var newest: Reading?
+        var resets: ResetReading?
+        for (index, candidate) in sorted.enumerated() {
+            if newest == nil { newest = candidate.reading }
+            if resets == nil { resets = candidate.reading.resets }
+            if resets != nil { break }
+            if newest != nil, index >= Self.resetSearchDepth { break }
+        }
+        newest?.resets = resets
+        return newest
+    }
+
+    /// Shard files only: `sqldb` followed by digits, never the `-wal` or `-shm`
+    /// sidecars that share the directory.
+    private func sqliteShards() -> [URL] {
+        let keys: [URLResourceKey] = [.isRegularFileKey]
+        guard let names = try? FileManager.default.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: keys,
+            options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants]
+        ) else { return [] }
+        return names.filter { url in
+            let name = url.lastPathComponent
+            guard name.hasPrefix("sqldb"), name.count > "sqldb".count,
+                  name.dropFirst("sqldb".count).allSatisfy({ $0 >= "0" && $0 <= "9" }),
+                  let values = try? url.resourceValues(forKeys: [.isRegularFileKey]),
+                  values.isRegularFile == true
+            else { return false }
+            return true
+        }
+        .sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    private func sqliteReadings(in db: OpaquePointer, shard: URL,
+                                organization: String, now: Date) -> [(reading: Reading, order: Date)] {
+        let rows = SQLiteStore.rows(
+            in: db,
+            sql: """
+            SELECT res_id, cache_key, body_end, last_used
+            FROM resources
+            WHERE doomed = 0 AND cache_key LIKE '%/api/organizations/%/usage%'
+            ORDER BY last_used DESC, res_id DESC
+            LIMIT \(Self.maxEntriesExamined)
+            """,
+            columns: 4
+        )
+        var out: [(reading: Reading, order: Date)] = []
+        for row in rows {
+            guard row.count == 4,
+                  let resID = Int64(row[0]),
+                  let bodyEnd = Int64(row[2]),
+                  let lastUsed = Int64(row[3]),
+                  bodyEnd > 0, bodyEnd <= Self.maxEntryBytes,
+                  Self.usageOrganization(inKey: row[1]) == organization
+            else { continue }
+
+            let head = SQLiteStore.blobs(
+                in: db, sql: "SELECT head FROM resources WHERE res_id = ?", bind: resID
+            ).first ?? Data()
+            var body = Data()
+            var oversized = false
+            for blob in SQLiteStore.blobs(
+                in: db, sql: "SELECT blob FROM blobs WHERE res_id = ? ORDER BY start", bind: resID
+            ) {
+                guard body.count + blob.count <= Self.maxEntryBytes else {
+                    oversized = true
+                    break
+                }
+                body.append(blob)
+            }
+            guard !oversized, !body.isEmpty,
+                  let parsed = Self.parseSQLite(key: row[1], body: body, head: head),
+                  parsed.organization == organization
+            else { continue }
+            guard let response = try? UsageResponse.decoder.decode(UsageResponse.self, from: parsed.body) else {
+                Log.usage.debug("claude desktop cache: entry body was not a usage response")
+                continue
+            }
+            let lastUsedDate = Self.date(fromWindowsMicroseconds: lastUsed)
+            let capturedAt = parsed.date ?? lastUsedDate ?? now
+            let windows = response.limitWindows(readAt: capturedAt)
+            guard !windows.isEmpty else { continue }
+            out.append((
+                Reading(
+                    windows: windows,
+                    capturedAt: capturedAt,
+                    entry: shard,
+                    resets: response.reportsResetCredits || parsed.requestsResetCredits
+                        ? ResetReading(value: response.cedarEmber, capturedAt: capturedAt) : nil
+                ),
+                lastUsedDate ?? capturedAt
+            ))
+        }
+        return out
+    }
+
+    /// `resources.last_used` is microseconds since the Windows epoch, the way
+    /// Chromium's SQL layer binds and reads `base::Time` values.
+    private static func date(fromWindowsMicroseconds value: Int64) -> Date? {
+        guard value > 0 else { return nil }
+        return Date(timeIntervalSince1970: Double(value) / 1_000_000 - 11_644_473_600)
+    }
+
     // MARK: - The entry format
     //
     // Chromium's Simple Cache, and only the three things needed out of it.
@@ -332,7 +479,7 @@ struct ClaudeDesktopUsageCache: Sendable {
         let entry = [UInt8](bytes)
 
         guard let key = key(in: entry),
-              let organization = usageOrganization(inKey: key)
+              usageOrganization(inKey: key) != nil
         else { return nil }
 
         // `keyLength` is a byte count, and the key decoded from exactly that
@@ -351,14 +498,38 @@ struct ClaudeDesktopUsageCache: Sendable {
 
         let frame = Array(entry[bodyStart...])
         guard let body = decompress(frame: frame) else { return nil }
-        return Parsed(body: body.data, organization: organization,
-                      // Everything after the frame is the stream Chromium wrote
-                      // next, which is where the header block lives. Bounding the
-                      // search to it keeps `date:` from being found in the body's
-                      // own JSON.
-                      date: httpDate(inTrailer: Array(frame[body.frameSize...])),
-                      requestsResetCredits: key.split(separator: "?").dropFirst().first?
-                        .split(separator: "&").contains("cedar_ember=1") == true)
+        // Everything after the frame is the stream Chromium wrote next, which is
+        // where the header block lives. Bounding the search to it keeps `date:`
+        // from being found in the body's own JSON.
+        return parsed(key: key, body: body.data, head: Array(frame[body.frameSize...]))
+    }
+
+    /// The SQL backend keeps the same zstd body in `blobs` and the pickled
+    /// `HttpResponseInfo` in `resources.head`; only the way they are fetched
+    /// differs.
+    private static func parseSQLite(key: String, body bytes: Data, head: Data) -> Parsed? {
+        guard usageOrganization(inKey: key) != nil else { return nil }
+        let frame = [UInt8](bytes)
+        guard frame.count > zstdMagic.count,
+              Array(frame.prefix(zstdMagic.count)) == zstdMagic
+        else {
+            Log.usage.debug("claude desktop cache: usage entry is not zstd-encoded")
+            return nil
+        }
+        guard let body = decompress(frame: frame) else { return nil }
+        return parsed(key: key, body: body.data, head: Array(head))
+    }
+
+    private static func parsed(key: String, body: Data, head: [UInt8]) -> Parsed? {
+        guard let organization = usageOrganization(inKey: key) else { return nil }
+        return Parsed(body: body, organization: organization,
+                      date: httpDate(inTrailer: head),
+                      requestsResetCredits: requestsResetCredits(inKey: key))
+    }
+
+    private static func requestsResetCredits(inKey key: String) -> Bool {
+        key.split(separator: "?").dropFirst().first?
+            .split(separator: "&").contains("cedar_ember=1") == true
     }
 
     /// The cache key an entry begins with, or nil when these bytes are not a
@@ -399,7 +570,7 @@ struct ClaudeDesktopUsageCache: Sendable {
     }
 
     /// The response's `Date:`, found in the header block Chromium stores after
-    /// the body.
+    /// the body in Simple Cache, or in the SQL backend's `head` blob.
     ///
     /// That block is a run of NUL-separated `name:value` strings, which is enough
     /// structure to read one field out of without parsing the pickle around it.

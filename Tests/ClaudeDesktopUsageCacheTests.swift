@@ -1,3 +1,4 @@
+import SQLite3
 import XCTest
 @testable import Codenotch
 
@@ -110,6 +111,28 @@ final class ClaudeDesktopUsageCacheTests: XCTestCase {
         /// A stand-in for the pickled `HttpResponseInfo`: the NUL-separated
         /// header block, which is the only part of it that is read.
         private func trailer() -> Data {
+            var out = Data([0x01, 0x00, 0x00, 0x00])
+            out.append(Data("HTTP/1.1 200".utf8))
+            out.append(0)
+            if let responseDate {
+                out.append(Data("date:\(responseDate)".utf8))
+                out.append(0)
+            }
+            out.append(Data("content-encoding:zstd".utf8))
+            out.append(contentsOf: [0, 0])
+            return out
+        }
+    }
+
+    /// One row in Chromium's SQL disk cache: `resources` plus its `blobs` body.
+    struct SQLiteEntry {
+        var key = "1/0/https://claude.ai/api/organizations/"
+            + ClaudeDesktopUsageCacheTests.organization + "/usage?via=plan&pace=1"
+        var body: Data = Body.full
+        var responseDate: String? = "Wed, 09 Sep 2026 16:12:08 GMT"
+        var lastUsed: Int64 = 1_700_000_000_000_000
+        var doomed = false
+        var head: Data {
             var out = Data([0x01, 0x00, 0x00, 0x00])
             out.append(Data("HTTP/1.1 200".utf8))
             out.append(0)
@@ -633,7 +656,163 @@ final class ClaudeDesktopUsageCacheTests: XCTestCase {
         XCTAssertEqual(second.windows.first?.usedFraction, 0.12)
     }
 
+    // MARK: - SQLite cache
+
+    func testASQLiteCacheEntryYieldsTheUsageWindowsAndDate() throws {
+        let directory = makeSQLiteCache([("sqldb0", [SQLiteEntry()])])
+        let reading = try XCTUnwrap(ClaudeDesktopUsageCache(directory: directory)
+            .read(organization: Self.organization))
+        XCTAssertEqual(reading.windows.map(\.id), ["session", "weekly_all"])
+        XCTAssertEqual(reading.windows[0].usedFraction, 0.30)
+        XCTAssertEqual(reading.windows[1].usedFraction, 0.74)
+        XCTAssertEqual(reading.capturedAt, Self.fixtureDate)
+        XCTAssertEqual(reading.entry.lastPathComponent, "sqldb0")
+    }
+
+    func testSQLiteCacheReadsTheNewestAlternatingKeyAcrossShards() throws {
+        var older = SQLiteEntry()
+        older.body = Body.fiveHourOnly
+        older.responseDate = nil
+        older.lastUsed = Self.windowsMicroseconds(Date(timeIntervalSince1970: 1_000_000))
+        var newer = SQLiteEntry()
+        newer.body = Body.full
+        newer.responseDate = nil
+        newer.lastUsed = Self.windowsMicroseconds(Date(timeIntervalSince1970: 2_000_000))
+        let directory = makeSQLiteCache([
+            ("sqldb0", [older]),
+            ("sqldb1", [newer]),
+            ("sqldb2", [])
+        ])
+        let reading = try XCTUnwrap(ClaudeDesktopUsageCache(directory: directory)
+            .read(organization: Self.organization))
+        XCTAssertEqual(reading.windows.first?.usedFraction, 0.30)
+        XCTAssertEqual(reading.entry.lastPathComponent, "sqldb1")
+        XCTAssertEqual(reading.capturedAt.timeIntervalSince1970, 2_000_000, accuracy: 1)
+    }
+
+    func testSQLiteCacheReadsResetMetadataAndSkipsDoomedAndOtherRows() throws {
+        var reset = SQLiteEntry()
+        reset.key += "&cedar_ember=1"
+        reset.body = ClaudeResetFixture.availableCacheBody
+        reset.responseDate = nil
+        reset.lastUsed = Self.windowsMicroseconds(Date(timeIntervalSince1970: 1_000_000))
+        var plain = SQLiteEntry()
+        plain.responseDate = nil
+        plain.lastUsed = Self.windowsMicroseconds(Date(timeIntervalSince1970: 2_000_000))
+        var doomed = SQLiteEntry()
+        doomed.doomed = true
+        doomed.body = Body.scoped
+        doomed.lastUsed = Self.windowsMicroseconds(Date(timeIntervalSince1970: 3_000_000))
+        var otherOrg = SQLiteEntry()
+        otherOrg.key = "1/0/https://claude.ai/api/organizations/99999999-8888-7777-6666-555555555555/usage"
+        otherOrg.body = Body.scoped
+        otherOrg.lastUsed = Self.windowsMicroseconds(Date(timeIntervalSince1970: 4_000_000))
+        let directory = makeSQLiteCache([("sqldb0", [reset, plain, doomed, otherOrg])])
+        let now = Date()
+        let reading = try XCTUnwrap(ClaudeDesktopUsageCache(directory: directory)
+            .read(organization: Self.organization))
+        XCTAssertEqual(reading.windows.first?.usedFraction, 0.30)
+        XCTAssertEqual(reading.resets?.credits(at: now)?.availableCount, 1)
+    }
+
+    func testSQLiteCacheReadsUncheckpointedWALWithoutWritingIntoTheCacheDirectory() throws {
+        let directory = makeCacheDirectory([:])
+        let db = try XCTUnwrap(openSQLiteShard([SQLiteEntry()], name: "sqldb0", in: directory, wal: true))
+        defer { sqlite3_close(db) }
+        let before = try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted()
+        let reading = try XCTUnwrap(ClaudeDesktopUsageCache(directory: directory)
+            .read(organization: Self.organization))
+        XCTAssertEqual(reading.windows.first?.usedFraction, 0.30)
+        let after = try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted()
+        XCTAssertEqual(after, before)
+    }
+
+    func testSQLiteCacheIgnoresABodyThatIsNotZstd() {
+        var entry = SQLiteEntry()
+        entry.body = Data(#"{"five_hour":{"utilization":30.0}}"#.utf8)
+        let directory = makeSQLiteCache([("sqldb0", [entry])])
+        XCTAssertNil(ClaudeDesktopUsageCache(directory: directory).read(organization: Self.organization))
+    }
+
     // MARK: - Helpers
+
+    private static func windowsMicroseconds(_ date: Date) -> Int64 {
+        Int64((date.timeIntervalSince1970 + 11_644_473_600) * 1_000_000)
+    }
+
+    private func makeSQLiteCache(_ shards: [(name: String, entries: [SQLiteEntry])],
+                                 file: StaticString = #filePath,
+                                 line: UInt = #line) -> URL {
+        let directory = makeCacheDirectory([:], file: file, line: line)
+        for shard in shards {
+            let db = openSQLiteShard(shard.entries, name: shard.name, in: directory, wal: false,
+                                     file: file, line: line)
+            sqlite3_close(db)
+        }
+        return directory
+    }
+
+    private func openSQLiteShard(_ entries: [SQLiteEntry], name: String, in directory: URL,
+                                 wal: Bool,
+                                 file: StaticString = #filePath,
+                                 line: UInt = #line) -> OpaquePointer? {
+        var db: OpaquePointer?
+        let path = directory.appendingPathComponent(name).path
+        XCTAssertEqual(sqlite3_open(path, &db), SQLITE_OK, file: file, line: line)
+        if wal {
+            sqlite3_exec(db, "PRAGMA journal_mode=WAL;", nil, nil, nil)
+            sqlite3_exec(db, "PRAGMA wal_autocheckpoint=0;", nil, nil, nil)
+        }
+        XCTAssertEqual(sqlite3_exec(db, """
+            CREATE TABLE resources(res_id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+              last_used INTEGER NOT NULL, hints INTEGER NOT NULL, body_end INTEGER NOT NULL,
+              bytes_usage INTEGER NOT NULL, doomed INTEGER NOT NULL, check_sum INTEGER NOT NULL,
+              cache_key_hash INTEGER NOT NULL, cache_key TEXT NOT NULL, head BLOB);
+            CREATE TABLE blobs(blob_id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+              res_id INTEGER NOT NULL, start INTEGER NOT NULL, "end" INTEGER NOT NULL,
+              check_sum INTEGER NOT NULL, blob BLOB NOT NULL);
+            """, nil, nil, nil), SQLITE_OK, file: file, line: line)
+        for entry in entries { insert(entry, into: db, file: file, line: line) }
+        return db
+    }
+
+    private func insert(_ entry: SQLiteEntry, into db: OpaquePointer?,
+                        file: StaticString = #filePath,
+                        line: UInt = #line) {
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        var stmt: OpaquePointer?
+        let resourceSQL = """
+        INSERT INTO resources(last_used, hints, body_end, bytes_usage, doomed, check_sum,
+          cache_key_hash, cache_key, head)
+        VALUES (?, 0, ?, ?, ?, 0, 0, ?, ?)
+        """
+        XCTAssertEqual(sqlite3_prepare_v2(db, resourceSQL, -1, &stmt, nil), SQLITE_OK,
+                       file: file, line: line)
+        sqlite3_bind_int64(stmt, 1, entry.lastUsed)
+        sqlite3_bind_int64(stmt, 2, Int64(entry.body.count))
+        sqlite3_bind_int64(stmt, 3, Int64(entry.key.utf8.count + entry.body.count + entry.head.count))
+        sqlite3_bind_int64(stmt, 4, entry.doomed ? 1 : 0)
+        sqlite3_bind_text(stmt, 5, entry.key, -1, transient)
+        let head = [UInt8](entry.head)
+        _ = head.withUnsafeBytes { raw in
+            sqlite3_bind_blob(stmt, 6, raw.baseAddress, Int32(raw.count), transient)
+        }
+        XCTAssertEqual(sqlite3_step(stmt), SQLITE_DONE, file: file, line: line)
+        sqlite3_finalize(stmt)
+        let resID = sqlite3_last_insert_rowid(db)
+
+        let blobSQL = "INSERT INTO blobs(res_id, start, \"end\", check_sum, blob) VALUES (?, 0, ?, 0, ?)"
+        XCTAssertEqual(sqlite3_prepare_v2(db, blobSQL, -1, &stmt, nil), SQLITE_OK,
+                       file: file, line: line)
+        sqlite3_bind_int64(stmt, 1, resID)
+        sqlite3_bind_int64(stmt, 2, Int64(entry.body.count))
+        let body = [UInt8](entry.body)
+        _ = body.withUnsafeBytes { raw in
+            sqlite3_bind_blob(stmt, 3, raw.baseAddress, Int32(raw.count), transient)
+        }
+        XCTAssertEqual(sqlite3_step(stmt), SQLITE_DONE, file: file, line: line)
+        sqlite3_finalize(stmt)
+    }
 
     private func readFixture(date: String?, modified: Date) -> ClaudeDesktopUsageCache.Reading? {
         var entry = Entry(); entry.responseDate = date
