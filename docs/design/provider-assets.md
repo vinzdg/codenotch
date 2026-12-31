@@ -115,6 +115,13 @@ The upstream MIT copyright and license are included in
 `LocalModelBrandTests` verifies asset lookup, nonempty nonrectangular native
 rendering and the bundled license; notch and tooltip fixtures cover all marks.
 
+## Codex
+
+`glyph-codex` is the path of Lobe Icons' `src/Codex/components/Mono.tsx`, with
+the same changes to the root. The flags of its arcs are also spaced out
+(`0 013.046` became `0 0 1 3.046`): the asset compiler misreads the compact
+form and distorts the mark. Its gradient in colour is the one in `Color.tsx`.
+
 ## Apify
 
 `Sources/Assets.xcassets/glyph-apify.imageset/apify.svg` is Apify's own mark,

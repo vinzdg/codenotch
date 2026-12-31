@@ -630,6 +630,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             statusItem.autoOrders = preferences.ringOrder == .remaining
             statusItem.reading = preferences.menuBarReading
             statusItem.visualMode = preferences.menuBarVisualMode
+            statusItem.colouredLogos = preferences.colouredLogos
+            statusItem.codexLogo = preferences.codexLogo
             statusItem.watchLimit = preferences.watchLimit
             statusItem.criticalLimit = preferences.criticalLimit
             statusItem.activityStyle = preferences.menuBarActivityStyle
@@ -705,6 +707,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 .removeDuplicates()
                 .receive(on: DispatchQueue.main)
                 .sink { [weak statusItem] in statusItem?.reading = $0 }
+                .store(in: &cancellables)
+
+            preferences.$colouredLogos
+                .removeDuplicates()
+                .receive(on: DispatchQueue.main)
+                .sink { [weak statusItem] in statusItem?.colouredLogos = $0 }
+                .store(in: &cancellables)
+
+            preferences.$codexLogo
+                .removeDuplicates()
+                .receive(on: DispatchQueue.main)
+                .sink { [weak statusItem] in statusItem?.codexLogo = $0 }
                 .store(in: &cancellables)
 
             preferences.$menuBarVisualMode
