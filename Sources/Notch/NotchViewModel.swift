@@ -782,7 +782,14 @@ final class NotchViewModel: ObservableObject {
     @Published var revealsTheOtherCopy = false
 
     /// Where the first drawn copy starts along the panel.
-    var notchAlongLead: CGFloat { wings.first?.lead ?? slack }
+    var notchAlongLead: CGFloat { notchAlongLead(in: wings) }
+
+    /// Where the drawn notch begins along the panel — the first wing that
+    /// actually has length, ignoring a zero-length placeholder on the far
+    /// side of the hardware cutout.
+    func notchAlongLead(in wings: [Wing]) -> CGFloat {
+        wings.first { $0.length > 0 }?.lead ?? wings.first?.lead ?? slack
+    }
 
     /// The copy that carries the readings. Rings, hover bands, tooltips and
     /// handles all belong to it; the other is the container and nothing else.

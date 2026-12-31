@@ -32,7 +32,7 @@ final class CursorGeometryTests: XCTestCase {
     // The previous uncached regions are the reference, including AppKit's
     // actual (rounded) panel size rather than the model's requested size.
     private func originalNotch(_ m: NotchViewModel, _ p: NotchPlacement) -> CGRect {
-        p.rect(along: m.wings.first?.lead ?? m.slack, across: 0,
+        p.rect(along: m.notchAlongLead, across: 0,
                length: m.drawnAlongExtent, depth: m.notchDepth * m.sizeScale)
     }
 
@@ -131,6 +131,127 @@ final class CursorGeometryTests: XCTestCase {
         XCTAssertEqual(g.cellIndex(at: first), 1)
         XCTAssertNil(g.cellIndex(at: CGPoint(x: -1000, y: -1000)))
         XCTAssertEqual(g.cellIndex(at: first), 1)
+    }
+
+    /// When the top notch sits near a hardware cutout without merging into it,
+    /// the zero-length placeholder wing on the far side of the cutout must not
+    /// pull `notchRect` off the carrying wing — otherwise the second ring
+    /// (e.g. OpenCode Go beside Codex) falls outside `notchRect` and its live
+    /// interactive region.
+    func testUnjoinedTopNotchNearCutoutCoversEveryRingInNotchAndLiveRects() {
+        let now = Date()
+        let m = NotchViewModel()
+        m.edge = .top
+        m.requestedScale = NotchSize.large.scale
+        m.snapshots = [
+            ProviderSnapshot(
+                id: "codex", displayName: "Codex", glyph: .openai,
+                fidelity: .official, status: .ok,
+                windows: [
+                    LimitWindow(id: "5h", label: "5-hour", usedFraction: 0.25, resetsAt: now.addingTimeInterval(3600)),
+                    LimitWindow(id: "7d", label: "Weekly", usedFraction: 0.40, resetsAt: now.addingTimeInterval(86400)),
+                ]
+            ),
+            ProviderSnapshot(
+                id: "opencode", displayName: "OpenCode", glyph: .opencode,
+                fidelity: .official, status: .ok,
+                windows: [
+                    LimitWindow(id: "rolling", label: "5-hour", usedFraction: 0.15, resetsAt: now.addingTimeInterval(3600)),
+                    LimitWindow(id: "weekly", label: "Weekly", usedFraction: 0.30, resetsAt: now.addingTimeInterval(86400)),
+                    LimitWindow(id: "monthly", label: "Monthly", usedFraction: 0.55, resetsAt: now.addingTimeInterval(86400 * 10)),
+                ],
+                headlineID: "rolling", weeklyID: "weekly", plan: "Go"
+            ),
+        ]
+        m.adopt(screen: Screen(hardwareNotch: HardwareNotch(width: 220, height: 38)))
+        m.cutout = CutoutProximity(depth: 38, overlap: -5, width: 220, joined: false)
+        m.isExpanded = true
+
+        let g = geometry(m)
+        XCTAssertEqual(g.notchRect.minX, m.cellWing.lead, accuracy: 0.001)
+        XCTAssertEqual(g.notchRect.width, m.cellWing.length, accuracy: 0.001)
+
+        let ringAcross = (NotchLayout.ringMargin(for: .top) + NotchLayout.ringDiameter / 2) * m.sizeScale
+        for index in m.snapshots.indices {
+            let point = g.placement.point(along: m.ringAlong(index: index, in: m.cellWing),
+                                          across: ringAcross)
+            XCTAssertTrue(g.notchRect.contains(point), "notchRect missed ring \(index)")
+            XCTAssertTrue(g.liveRect(gripRevealed: false).contains(point), "liveRect missed ring \(index)")
+            XCTAssertEqual(g.cellIndex(at: point), index, "cellIndex(at:) missed ring \(index)")
+        }
+    }
+
+    func testTopNotchLargeHoverReopensOpenCodeGoCardAfterCodexAndAway() throws {
+        let now = Date()
+        let codex = ProviderSnapshot(
+            id: "codex", displayName: "Codex", glyph: .openai,
+            fidelity: .official, status: .ok,
+            windows: [
+                LimitWindow(id: "5h", label: "5-hour", usedFraction: 0.25, resetsAt: now.addingTimeInterval(3600)),
+                LimitWindow(id: "7d", label: "Weekly", usedFraction: 0.40, resetsAt: now.addingTimeInterval(86400)),
+            ]
+        )
+        let opencode = ProviderSnapshot(
+            id: "opencode", displayName: "OpenCode", glyph: .opencode,
+            fidelity: .official, status: .ok,
+            windows: [
+                LimitWindow(id: "rolling", label: "5-hour", usedFraction: 0.15, resetsAt: now.addingTimeInterval(3600)),
+                LimitWindow(id: "weekly", label: "Weekly", usedFraction: 0.30, resetsAt: now.addingTimeInterval(86400)),
+                LimitWindow(id: "monthly", label: "Monthly", usedFraction: 0.55, resetsAt: now.addingTimeInterval(86400 * 10)),
+            ],
+            headlineID: "rolling", weeklyID: "weekly", plan: "Go"
+        )
+
+        let controller = NotchWindowController()
+        controller.model.edge = .top
+        controller.model.requestedScale = NotchSize.large.scale
+        controller.model.snapshots = [codex, opencode]
+        controller.foldsForFullScreen = false
+        controller.show()
+        defer { controller.stop() }
+        controller.apply(alongOffset: 0.15)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        XCTAssertTrue(controller.model.renderedCellFrames.isEmpty,
+                      "folded notch should not retain rendered cell frames")
+
+        let frameFolded = try XCTUnwrap(controller.panelFrameForTesting)
+        let gFolded = geometry(controller.model, size: frameFolded.size)
+        controller.cursorMoved(at: CGPoint(x: gFolded.restingRect.midX, y: gFolded.restingRect.midY))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+
+        let frameOpen = try XCTUnwrap(controller.panelFrameForTesting)
+        let m = controller.model
+        let gOpen = geometry(m, size: frameOpen.size)
+        let hosting = try XCTUnwrap(controller.panelContentViewForTesting?.subviews.first
+                                    as? NotchHostingView<NotchRootView>)
+        let ringAcross = (NotchLayout.ringMargin(for: .top) + NotchLayout.ringDiameter / 2) * m.sizeScale + m.edgeGap
+        let codexPoint = gOpen.placement.point(along: m.ringAlong(index: 0, in: m.cellWing), across: ringAcross)
+        let openCodePoint = gOpen.placement.point(along: m.ringAlong(index: 1, in: m.cellWing), across: ringAcross)
+
+        XCTAssertTrue(gOpen.notchRect.contains(codexPoint))
+        XCTAssertTrue(gOpen.notchRect.contains(openCodePoint))
+
+        // Hover Codex
+        controller.cursorMoved(at: codexPoint)
+        XCTAssertEqual(m.hoveredIndex, 0)
+        XCTAssertEqual(m.hoveredSnapshot?.id, "codex")
+
+        // Move to OpenCode Go
+        controller.cursorMoved(at: openCodePoint)
+        XCTAssertEqual(m.hoveredIndex, 1)
+        XCTAssertEqual(m.hoveredSnapshot?.id, "opencode")
+        XCTAssertTrue(hosting.interactiveRects.contains { $0.contains(openCodePoint) },
+                      "interactiveRects must cover OpenCode Go ring")
+
+        // Move away, wait past hoverGrace, then hover OpenCode Go again
+        controller.cursorMoved(at: CGPoint(x: gOpen.notchRect.maxX + 100, y: gOpen.notchRect.maxY + 100))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+        XCTAssertNil(m.hoveredIndex)
+
+        controller.cursorMoved(at: openCodePoint)
+        XCTAssertEqual(m.hoveredIndex, 1)
+        XCTAssertEqual(m.hoveredSnapshot?.id, "opencode")
     }
 
     func testGripCanBeRevealedAndHiddenWithinTheSameEvaluation() {
