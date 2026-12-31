@@ -75,6 +75,9 @@ jobs:
       - name: Test the working arc
         run: node --test scripts/test-activity-arc.cjs
 
+      - name: Test that every ring fits
+        run: node --test scripts/test-notch-fit.cjs
+
       - uses: actions/setup-node@v6
         with:
           node-version: 22

@@ -41,12 +41,12 @@
   /* The pill on the right edge */
   #pill{
     position:absolute;right:0;top:calc(50% + var(--pill-shift, 0px));transform:translateY(-50%);
-    width:70px;padding:18px 0;background:var(--pill);
+    width:70px;padding:calc(18px * var(--fit)) 0;background:var(--pill);
     border-radius:20px 0 0 20px;
     /* Stays visible on dark wallpapers: a thin stroke plus a faint glow, the only outline when black sits on black */
     border:var(--edge-w) solid var(--edge);border-right:none;
     box-shadow:none;
-    display:flex;flex-direction:column;align-items:center;gap:14px;cursor:pointer;
+    display:flex;flex-direction:column;align-items:center;gap:calc(14px * var(--fit));cursor:pointer;
   }
   /* Fillets: the concave arcs between the pill's top/bottom and the screen edge (the inverse rounded
      corner in the upstream design frame). An R×R black square hugs the edge and a radial gradient
@@ -66,12 +66,13 @@
     bottom:calc(-1 * var(--fillet));
     background:radial-gradient(circle at 0 100%, transparent calc(var(--fillet) - var(--edge-w) - 0.5px - var(--aa-feather)), var(--edge) calc(var(--fillet) - var(--edge-w) - 0.5px + var(--aa-feather)), var(--edge) calc(var(--fillet) - 0.5px - var(--aa-feather)), var(--pill) calc(var(--fillet) + 0.5px + var(--aa-feather)));
   }
-  .cell{display:flex;flex-direction:column;align-items:center;gap:6px}
+  .cell{display:flex;flex-direction:column;align-items:center;gap:calc(6px * var(--fit))}
   /* The ring takes the Mac's own share of the body, NotchLayout.ringDiameter against sideBodyDepth: 44 in
      70. At 56 it left an outside weekly ring 2.8 px from the screen edge, where the Mac keeps it about 10
      clear ("far enough in that the bezel is never touched"). The arcs are drawn in a 56-unit viewBox and
      scale with the ring on their own; the glyphs are sized here in px, so they take the same factor. */
-  :root{--ring:44px;--k:calc(44 / 56)}
+  /* --fit is 1 until there are more rings than the screen has room for (fitNotch) */
+  :root{--fit:1;--ring:calc(44px * var(--fit));--k:calc(44 / 56 * var(--fit))}
   .ringwrap{position:relative;width:var(--ring);height:var(--ring);transition:transform .3s cubic-bezier(.34,1.4,.64,1)}
   .ringwrap.pressed{transform:scale(.93)}
   .ringwrap > svg.ring,.ringwrap > svg.reading,.ringwrap > svg.activity{position:absolute;inset:0;overflow:visible} /* pins only the ring itself; an inline logo svg must not match this or it ends up in the top-left corner */
@@ -88,7 +89,7 @@
   .glyph img.appicon{width:calc(30px * var(--k));height:calc(30px * var(--k));border-radius:calc(8px * var(--k));object-fit:cover}
   .c-head .mark{display:inline-block;width:16px;height:16px;color:var(--ink-2);margin-right:2px}
   .c-head .mark svg{width:16px;height:16px;fill:currentColor}
-  .pct{font-size:15px;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
+  .pct{font-size:calc(15px * var(--fit));font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
   .dim{opacity:.55}
   /* A stale reading dims the reading only. The track, the week and the glyph are all saying the same
      old thing, but whether an agent is running right now is current either way, so the activity arc
@@ -175,7 +176,7 @@
      than a fixed 70 px column. The card is centred under (or over) the hovered ring by `placeCard`. */
   body[data-edge="top"] #pill,body[data-edge="bottom"] #pill{
     right:auto;left:calc(50% + var(--pill-shift, 0px));top:auto;transform:translateX(-50%);
-    flex-direction:row;width:auto;height:auto;padding:12px 18px;
+    flex-direction:row;width:auto;height:auto;padding:12px calc(18px * var(--fit));
     /* Both ends have a flare here, and each flare's edge line runs on into the pill's own: without this
        one, the far flare's line stopped short at the pill and stood out of it as a stub */
     border-right:var(--edge-w) solid var(--edge);
@@ -693,6 +694,8 @@ function applySlide(v){
   reportHot();
 }
 listen('notch_slide',e=>applySlide(e.payload)).catch(()=>{});
+// The window grows with its rings (fitNotch), and can report its new length after the slide has arrived
+addEventListener('resize',()=>applySlide(slideTarget));
 invoke('get_notch_slide').then(applySlide).catch(()=>{});
 function applyEdge(e){
   if(CARD_ONLY) return;
@@ -1743,6 +1746,7 @@ function renderRing(){
       <div class="ringwrap"><svg class="ring" viewBox="0 0 56 56"></svg><svg class="reading" viewBox="0 0 56 56"></svg><svg class="activity" viewBox="0 0 56 56"></svg><div class="glyph ${(!glyphs[p.base]&&p.glyph.length>1)?'small':''}">${glyphHtml(p)}</div></div>
       <div class="pct">—</div></div>`).join('');
     pill.dataset.cells=want;
+    fitNotch();
   }
   for(const p of ps){
     const cell=pill.querySelector(`.cell[data-p="${p.id}"]`); if(!cell) continue;
@@ -2212,12 +2216,12 @@ document.addEventListener('mousemove',e=>{
    from the cells, not from the pill, which is only ever one of the two. Borders included. */
 function carryShape(){
   const cells=[...pill.querySelectorAll('.cell')], n=Math.max(1,cells.length);
-  const cw=cells[0]?cells[0].offsetWidth:44, ch=cells[0]?cells[0].offsetHeight:70, gap=14, ends=36;
+  const cw=cells[0]?cells[0].offsetWidth:44, ch=cells[0]?cells[0].offsetHeight:70, gap=14*notchFit, ends=36*notchFit;
   return {
     radius:20, fillet:parseFloat(getComputedStyle(pill).getPropertyValue('--fillet'))||38.7,
     upright:{depth:70, length:ends+n*ch+(n-1)*gap+2, pitch:ch+gap, inset:34.5},
     flat:{depth:24+ch+1, length:ends+n*cw+(n-1)*gap+2, pitch:cw+gap, inset:12+ch/2},
-    cells:cells.map(el=>el.outerHTML)
+    fit:notchFit, cells:cells.map(el=>el.outerHTML)
   };
 }
 // Emptied once the overlay has this notch drawn, and shown again where it was put down, after which
@@ -2258,6 +2262,33 @@ function notice(msg){
    each, as on the Mac, not the whole box; the card gives way while either is under the pointer.
    A click on the orb opens Settings; holding the dots carries the notch, as Alt+drag does. */
 const orb=document.getElementById('orb');
+/* Room for every ring (#613). The window is made as long as the pill, both ends' curves and the
+   handles past the far one; the pill sits in its middle, so the near end gets as much. Where that is
+   more than the screen has, or on a flat edge, whose window keeps its width, the rings, their gaps
+   and their figures shrink together rather than drop off the end, as the taskbar strip's do. */
+// FIT_START
+const PILL_ENDS=94, PILL_BORDERS=5, FIT_LEAST=.5;
+// From a pill `drawn` long at `fit`, how long it is at full size, and how much of that `room` allows
+function fullLength(drawn,fit){ return (drawn-PILL_BORDERS)/fit+PILL_BORDERS; }
+function fitFor(full,room){ return Math.max(FIT_LEAST,Math.min(1,(room-2*PILL_ENDS-PILL_BORDERS)/(full-PILL_BORDERS))); }
+// FIT_END
+let notchFit=1, fitAsked=0;
+function fitNotch(){
+  if(CARD_ONLY) return;
+  const drawn=edgeIsVertical()?pill.offsetHeight:pill.offsetWidth;
+  if(!drawn) return;
+  const full=fullLength(drawn,notchFit), asked=++fitAsked;
+  invoke('set_notch_need',{length:full+2*PILL_ENDS}).then(room=>{
+    if(asked!==fitAsked||typeof room!=='number') return;
+    const next=fitFor(full,room);
+    if(Math.abs(next-notchFit)<.004) return;
+    notchFit=next;
+    document.documentElement.style.setProperty('--fit',next.toFixed(3));
+    layoutSlide(); // a shorter pill can sit nearer a corner
+    if(card.classList.contains('show')) placeCard();
+    reportHot();
+  }).catch(()=>{});
+}
 const HANDLE_REACH=28.5; // the Mac's hot zone, half of 57
 let orbAt=null, hovered=null, orbSpins=0;
 let showRemaining=false;
@@ -2802,7 +2833,7 @@ invoke('get_activity').then(a=>{activity=a||activity;renderRing();}).catch(()=>{
 invoke('get_glyphs').then(g=>{glyphs=g||glyphs;renderRing();}).catch(()=>{});
 // The edge: pushed on every placement (a drag that snapped elsewhere, or Settings), and asked for once
 // at startup in case the placement happened before this page was listening.
-listen('notch_edge',e=>applyEdge(e.payload)).catch(()=>{});
+listen('notch_edge',e=>{applyEdge(e.payload);fitNotch();}).catch(()=>{}); // another edge, size or screen: another length
 // applyEdge measures for the edge it is given; on the right-hand one it returns early, so the first
 // measurement is made here either way — and still made if the ask fails, from the default edge.
 invoke('get_notch_edge').then(e=>{applyEdge(e);reportDpr();}).catch(()=>reportDpr());
