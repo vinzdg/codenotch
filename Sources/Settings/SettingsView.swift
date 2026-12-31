@@ -2626,6 +2626,28 @@ private struct AccountRow: View {
                     }
             }
 
+            // OpenCode Go main ring period dropdown
+            if isConnected, provider.id == OpenCodeHeadline.providerID {
+                let periods = OpenCodeRingPeriod.available(
+                    for: provider.reportedWindowIDs,
+                    selecting: preferences.openCodeRingPeriod
+                )
+                HStack(spacing: 8) {
+                    Text(L10n.t("Main ring period"))
+                        .foregroundStyle(.secondary)
+                    Picker(L10n.t("Main ring period"), selection: $preferences.openCodeRingPeriod) {
+                        ForEach(periods) { period in
+                            Text(period.title).tag(period)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(width: 140)
+                }
+                .padding(.top, 2)
+                .help(L10n.t("Choose which OpenCode Go window appears on the main ring. Default follows your global ring setting."))
+            }
+
             // Google publishes no limit for a bare API key, so the ring fills
             // against a user-configured ceiling or one inferred from peak usage.
             if isConnected, provider.id == "gemini-api" {
