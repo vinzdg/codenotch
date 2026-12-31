@@ -214,6 +214,9 @@ final class GLMCredentialsTests: XCTestCase {
     private let testSecret = "codenotch-test-secret"
     private let sealedOAuthToken = "enc:v1:AAECAwQFBgcICQoL.Ry_i-Pdd5-Q9anxf-qmhuw.F8EQAm0pm9G8_FWoIA"
     private let sealedAccountKey = "enc:v1:EBESExQVFhcYGRob.uwR9hDp2bhbEHb7rLSi-4A.t8lOm_4Hb-lm_4iiqmz2L5hPZw"
+    /// Sealed by ZCode's v2 construction under a Keychain key this test does
+    /// not have, so no secret opens it.
+    private let sealedV2OAuthToken = "enc:v2:os:4bb06f8e4e3a7715d201d573:ICEiIyQlJicoKSor.RFe09p9TTJVlNgIVyScGlw.FhBxkZ6BUb6MyTcIQw"
 
     private func load(claude: String? = nil, zcodeConfig: String? = nil,
                       zcode: String? = nil,
@@ -377,6 +380,20 @@ final class GLMCredentialsTests: XCTestCase {
             secret: testSecret
         )
         XCTAssertNil(malformed)
+    }
+
+    /// ZCode 3.18 and later seal values as `enc:v2:`, behind a key kept in
+    /// the Keychain. That is ciphertext, not a token: it must not be sent,
+    /// and it must not stand in front of a key another tool holds in the
+    /// clear.
+    func testAZCodeValueSealedAsV2DoesNotHideAnOpenCodeKey() throws {
+        let credential = try load(
+            zcode: #"{"oauth:zai:access_token": "\#(sealedV2OAuthToken)"}"#,
+            openCode: #"{"zai-coding-plan": "opencode-key"}"#,
+            secret: testSecret
+        )
+        XCTAssertEqual(credential?.token, "opencode-key")
+        XCTAssertEqual(credential?.source, "OpenCode")
     }
 
     /// The plan's own key, filed per account, is the credential being
@@ -599,6 +616,16 @@ final class ZCodeCredentialCipherTests: XCTestCase {
         XCTAssertEqual(ZCodeCredentialCipher.decrypt("zai-token-xyz", secret: secret), "zai-token-xyz")
         XCTAssertFalse(ZCodeCredentialCipher.isEncrypted("zai-token-xyz"))
         XCTAssertTrue(ZCodeCredentialCipher.isEncrypted(sealedOAuthToken))
+    }
+
+    /// A seal this reader does not know is still a seal. ZCode's own legacy
+    /// reader refuses any `enc:` value other than `enc:v1:` instead of
+    /// handing it on, and so does this one.
+    func testAnUnknownSealIsNilNotPlaintext() {
+        let v2 = "enc:v2:os:4bb06f8e4e3a7715d201d573:ICEiIyQlJicoKSor.RFe09p9TTJVlNgIVyScGlw.FhBxkZ6BUb6MyTcIQw"
+        XCTAssertNil(ZCodeCredentialCipher.decrypt(v2, secret: secret))
+        XCTAssertNil(ZCodeCredentialCipher.decrypt("enc:v2:env:4bb06f8e4e3a7715d201d573:AA.AA.AA", secret: secret))
+        XCTAssertNil(ZCodeCredentialCipher.decrypt("enc:v3:anything", secret: secret))
     }
 
     func testTheEnvironmentOverrideWinsTrimmed() {
