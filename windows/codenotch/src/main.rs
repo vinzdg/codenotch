@@ -3,6 +3,7 @@
 mod autostart;
 mod backdrop;
 mod config;
+mod costs;
 mod doctor;
 mod focus;
 mod hooks_install;
@@ -2526,6 +2527,9 @@ fn main() {
             set_weekly_ring_dashed,
             get_show_activity,
             set_show_activity,
+            costs::get_costs,
+            costs::get_show_costs,
+            costs::set_show_costs,
             get_color_transition,
             set_color_transition,
             get_watch_limit,
@@ -2621,6 +2625,7 @@ fn main() {
             qoder::start(handle.clone());
             mistral::start(handle.clone());
             workbuddy::start(handle.clone());
+            costs::start(handle.clone());
             activity::start(handle.clone());
             reset_watch::start(handle.clone());
             // Collecting glyphs may read icon resources out of a few executables; do it off the main thread and push when done
