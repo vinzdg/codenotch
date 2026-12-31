@@ -574,7 +574,7 @@ dependencies = [
 
 [[package]]
 name = "codenotch"
-version = "1.27.0"
+version = "1.29.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",

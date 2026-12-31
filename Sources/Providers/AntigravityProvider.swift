@@ -42,7 +42,7 @@ actor AntigravityProvider: UsageProvider {
     private var completionPausedUntil: Date = .distantPast
     private var everBridged = false
 
-    /// Official `agy` CLI (`agy -p /usage --output-format json`), tried first on
+    /// Official `agy` CLI (`agy usage --output-format json`), tried first on
     /// the default profile so quota reads stay inside Google's unmodified runtime
     /// without touching Keychain OAuth tokens or calling `cloudcode-pa` directly.
     nonisolated private let cli: AntigravityUsageCLI?
@@ -59,6 +59,7 @@ actor AntigravityProvider: UsageProvider {
     /// nothing a test can arrange, and the ordering this fixes is exactly what
     /// would otherwise go uncovered.
     private let localQuotaOverride: (@Sendable () async -> [LimitWindow]?)?
+    private let completionCredentialsOverride: (@Sendable () -> AntigravityCredentials?)?
 
     init(profile: AntigravityProfile = .default(),
          session: URLSession = .shared,
@@ -67,7 +68,8 @@ actor AntigravityProvider: UsageProvider {
          liveCLIRefreshInterval: TimeInterval = 2 * 60,
          minManualRefreshInterval: TimeInterval = 30,
          now: @escaping @Sendable () -> Date = { Date() },
-         localQuota: (@Sendable () async -> [LimitWindow]?)? = nil) {
+         localQuota: (@Sendable () async -> [LimitWindow]?)? = nil,
+         completionCredentials: (@Sendable () -> AntigravityCredentials?)? = nil) {
         self.profile = profile
         self.id = profile.id
         self.displayName = profile.displayName
@@ -78,6 +80,7 @@ actor AntigravityProvider: UsageProvider {
         self.minManualRefreshInterval = minManualRefreshInterval
         self.now = now
         self.localQuotaOverride = localQuota
+        self.completionCredentialsOverride = completionCredentials
         self.localSession = URLSession(configuration: .ephemeral,
                                        delegate: LocalhostTrust(),
                                        delegateQueue: nil)
@@ -118,10 +121,13 @@ actor AntigravityProvider: UsageProvider {
         // session at all, and "Active" would be a claim nothing backs.
         let cliAnswered = cli != nil && UserDefaults.standard.bool(forKey: Self.cliAnsweredKey)
         if profile.slug == nil && (cliAnswered || UserDefaults.standard.bool(forKey: "AntigravityEverBridged")) {
+            let source = cliAnswered
+                ? "Antigravity CLI"
+                : Self.resolvedBridgeSourceName()
             return ProviderAccount(
                 label: L10n.t("Local Session"),
                 plan: L10n.t("Active"),
-                source: cliAnswered ? "Antigravity CLI" : "Antigravity IDE",
+                source: source,
                 manageURL: cliAnswered ? URL(string: "https://antigravity.google") : nil
             )
         }
@@ -299,6 +305,7 @@ actor AntigravityProvider: UsageProvider {
                 if let windows = try? await AntigravityBridge.quota(from: bridge, session: localSession), !windows.isEmpty {
                     everBridged = true
                     UserDefaults.standard.set(true, forKey: "AntigravityEverBridged")
+                    UserDefaults.standard.set(bridge.sourceName ?? "Antigravity CLI", forKey: Self.bridgeSourceKey)
                     return officialSnapshot(windows)
                 }
             }
@@ -458,10 +465,28 @@ actor AntigravityProvider: UsageProvider {
             tried.append(bridge)
             do {
                 let windows = try await AntigravityBridge.quota(from: bridge, session: localSession)
-                if !windows.isEmpty { return windows }
+                if !windows.isEmpty {
+                    if let sourceName = bridge.sourceName {
+                        UserDefaults.standard.set(sourceName, forKey: Self.bridgeSourceKey)
+                    }
+                    return windows
+                }
             } catch {
                 Log.usage.debug("Antigravity cached bridge endpoint gone: \(String(describing: error), privacy: .public)")
                 self.bridge = nil
+            }
+        }
+
+        for daemon in AntigravityBridge.discoverFromDaemonFiles() where !tried.contains(daemon) {
+            tried.append(daemon)
+            do {
+                let windows = try await AntigravityBridge.quota(from: daemon, session: localSession)
+                if !windows.isEmpty {
+                    self.bridge = daemon
+                    return windows
+                }
+            } catch {
+                Log.usage.debug("Antigravity daemon-file bridge error: \(String(describing: error), privacy: .public)")
             }
         }
 
@@ -472,6 +497,9 @@ actor AntigravityProvider: UsageProvider {
                 let windows = try await AntigravityBridge.quota(from: discovered, session: localSession)
                 if !windows.isEmpty {
                     self.bridge = discovered
+                    if let sourceName = discovered.sourceName {
+                        UserDefaults.standard.set(sourceName, forKey: Self.bridgeSourceKey)
+                    }
                     return windows
                 }
             } catch {
@@ -492,6 +520,9 @@ actor AntigravityProvider: UsageProvider {
                 let windows = try await AntigravityBridge.quota(from: owned, session: localSession)
                 if !windows.isEmpty {
                     self.bridge = owned
+                    if let sourceName = owned.sourceName {
+                        UserDefaults.standard.set(sourceName, forKey: Self.bridgeSourceKey)
+                    }
                     return windows
                 }
             } catch {
@@ -531,8 +562,29 @@ actor AntigravityProvider: UsageProvider {
         return nil
     }
 
-    /// Set once `agy /usage` has returned a reading on this Mac — see `account()`.
+    /// Set once `agy usage` has returned a reading on this Mac — see `account()`.
     static let cliAnsweredKey = "AntigravityCLIAnswered"
+    /// Last bridge source label (`"Antigravity"`, `"Antigravity IDE"`, `"Antigravity CLI"`,
+    /// or `"Antigravity ACP"`) recorded by a successful local bridge read.
+    static let bridgeSourceKey = "AntigravityBridgeSource"
+
+    /// Resolves the local-session source label without spawning a subprocess.
+    /// Avoids mislabeling standalone Antigravity desktop app sessions as
+    /// `"Antigravity IDE"` when `Antigravity IDE.app` is not installed (#625).
+    nonisolated static func resolvedBridgeSourceName(
+        defaults: UserDefaults = .standard,
+        applications: [URL] = AntigravityBridge.defaultApplicationsDirectories,
+        fileManager: FileManager = .default
+    ) -> String {
+        if let stored = defaults.string(forKey: bridgeSourceKey), !stored.isEmpty {
+            if stored == "Antigravity IDE"
+                && !AntigravityBridge.isIDEInstalled(applications: applications, fileManager: fileManager) {
+                return "Antigravity"
+            }
+            return stored
+        }
+        return AntigravityBridge.installedDesktopSourceName(applications: applications, fileManager: fileManager)
+    }
 
     private func fetchFromOfficialCLI(freshness: UsageFreshness) async -> [LimitWindow]? {
         guard let cli else { return nil }
@@ -569,11 +621,11 @@ actor AntigravityProvider: UsageProvider {
             lastCLIReading = (windows, currentNow)
             lastCLIFailure = nil
             UserDefaults.standard.set(true, forKey: Self.cliAnsweredKey)
-            Log.usage.debug("\(self.id, privacy: .public): read \(windows.count) window(s) from agy /usage")
+            Log.usage.debug("\(self.id, privacy: .public): read \(windows.count) window(s) from agy usage")
             return windows
         } catch {
             lastCLIFailure = currentNow
-            Log.usage.debug("\(self.id, privacy: .public): agy /usage failed: \(String(describing: error), privacy: .public)")
+            Log.usage.debug("\(self.id, privacy: .public): agy usage failed: \(String(describing: error), privacy: .public)")
             if freshness == .fromSource, let last = lastCLIReading {
                 return last.windows
             }
@@ -611,16 +663,26 @@ actor AntigravityProvider: UsageProvider {
     ///
     /// Returns nil when there is nothing to add or the direct answer cannot be
     /// had, so the caller keeps what it already has.
-    private func completedWindows(_ bridged: [LimitWindow]) async -> [LimitWindow]? {
+    func completedWindows(_ bridged: [LimitWindow]) async -> [LimitWindow]? {
         let preferred = Preferences.storedAntigravityHeadlineModel().rawValue
         guard !bridged.contains(where: { $0.id.hasPrefix(preferred) }) else { return nil }
         // An account that has no such group answers the same way every poll,
         // and each try is a keychain read and a round trip to Google. So a try
         // that could not help waits half an hour before the next.
-        let now = Date()
-        guard now >= completionPausedUntil else { return nil }
-        completionPausedUntil = now.addingTimeInterval(Self.completionPause)
-        guard let credentials = try? AntigravityCredentials.load(for: profile) else { return nil }
+        let currentNow = now()
+        guard currentNow >= completionPausedUntil else { return nil }
+        completionPausedUntil = currentNow.addingTimeInterval(Self.completionPause)
+        let loaded = completionCredentialsOverride != nil
+            ? completionCredentialsOverride?()
+            : (try? AntigravityCredentials.load(for: profile))
+        guard var credentials = loaded else { return nil }
+        if (credentials.isExpired || credentials.accessToken.isEmpty), credentials.refreshToken != nil {
+            if let refreshed = try? await AntigravityCredentials.refresh(credentials: credentials, session: session) {
+                credentials = refreshed
+                AntigravityCredentials.updateHeld(refreshed, for: profile)
+            }
+        }
+        guard !credentials.isExpired, !credentials.accessToken.isEmpty else { return nil }
         guard let direct = try? await quota(token: credentials.accessToken,
                                             project: credentials.projectId),
               !direct.isEmpty else { return nil }

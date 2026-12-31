@@ -40,13 +40,13 @@
 
   /* The pill on the right edge */
   #pill{
-    position:absolute;right:0;top:50%;transform:translateY(-50%);
-    width:70px;padding:18px 0;background:var(--pill);
+    position:absolute;right:0;top:calc(50% + var(--pill-shift, 0px));transform:translateY(-50%);
+    width:70px;padding:calc(18px * var(--fit)) 0;background:var(--pill);
     border-radius:20px 0 0 20px;
     /* Stays visible on dark wallpapers: a thin stroke plus a faint glow, the only outline when black sits on black */
     border:var(--edge-w) solid var(--edge);border-right:none;
     box-shadow:none;
-    display:flex;flex-direction:column;align-items:center;gap:14px;cursor:pointer;
+    display:flex;flex-direction:column;align-items:center;gap:calc(14px * var(--fit));cursor:pointer;
   }
   /* Fillets: the concave arcs between the pill's top/bottom and the screen edge (the inverse rounded
      corner in the upstream design frame). An R×R black square hugs the edge and a radial gradient
@@ -66,12 +66,13 @@
     bottom:calc(-1 * var(--fillet));
     background:radial-gradient(circle at 0 100%, transparent calc(var(--fillet) - var(--edge-w) - 0.5px - var(--aa-feather)), var(--edge) calc(var(--fillet) - var(--edge-w) - 0.5px + var(--aa-feather)), var(--edge) calc(var(--fillet) - 0.5px - var(--aa-feather)), var(--pill) calc(var(--fillet) + 0.5px + var(--aa-feather)));
   }
-  .cell{display:flex;flex-direction:column;align-items:center;gap:6px}
+  .cell{display:flex;flex-direction:column;align-items:center;gap:calc(6px * var(--fit))}
   /* The ring takes the Mac's own share of the body, NotchLayout.ringDiameter against sideBodyDepth: 44 in
      70. At 56 it left an outside weekly ring 2.8 px from the screen edge, where the Mac keeps it about 10
      clear ("far enough in that the bezel is never touched"). The arcs are drawn in a 56-unit viewBox and
      scale with the ring on their own; the glyphs are sized here in px, so they take the same factor. */
-  :root{--ring:44px;--k:calc(44 / 56)}
+  /* --fit is 1 until there are more rings than the screen has room for (fitNotch) */
+  :root{--fit:1;--ring:calc(44px * var(--fit));--k:calc(44 / 56 * var(--fit))}
   .ringwrap{position:relative;width:var(--ring);height:var(--ring);transition:transform .3s cubic-bezier(.34,1.4,.64,1)}
   .ringwrap.pressed{transform:scale(.93)}
   .ringwrap > svg.ring,.ringwrap > svg.reading,.ringwrap > svg.activity{position:absolute;inset:0;overflow:visible} /* pins only the ring itself; an inline logo svg must not match this or it ends up in the top-left corner */
@@ -88,7 +89,7 @@
   .glyph img.appicon{width:calc(30px * var(--k));height:calc(30px * var(--k));border-radius:calc(8px * var(--k));object-fit:cover}
   .c-head .mark{display:inline-block;width:16px;height:16px;color:var(--ink-2);margin-right:2px}
   .c-head .mark svg{width:16px;height:16px;fill:currentColor}
-  .pct{font-size:15px;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
+  .pct{font-size:calc(15px * var(--fit));font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
   .dim{opacity:.55}
   /* A stale reading dims the reading only. The track, the week and the glyph are all saying the same
      old thing, but whether an agent is running right now is current either way, so the activity arc
@@ -98,10 +99,13 @@
   /* Session arc animation */
   @keyframes spin{to{transform:rotate(360deg)}}
   @keyframes pulse{0%,100%{opacity:1}50%{opacity:.25}}
-  /* A 60 fps SVG transform animation in a transparent always-on-top window slows the whole desktop
-     compositor (other apps stutter). steps() drops repaints to ~10 fps; it still reads as spinning/breathing. */
-  .arc-spin{animation:spin 1.2s steps(12) infinite;transform-origin:center}
-  .arc-pulse{animation:pulse 1.1s steps(6) infinite}
+  /* On the arc's own <svg> element, never on a shape inside it: an element's transform and opacity are
+     moved by the compositor from one painted layer, where a shape inside an SVG is painted again every
+     frame, which in a transparent always-on-top window made other apps stutter (it used to turn in
+     twelve steps to keep that down). Still while folded, when there is nothing to see. */
+  .arc-spin{animation:spin 1.2s linear infinite;will-change:transform}
+  .arc-pulse{animation:pulse 1.1s ease-in-out infinite;will-change:opacity}
+  body.folded .arc-spin,body.folded .arc-pulse{animation-play-state:paused}
   /* Windows' Animation effects switch: a still arc and a solid ring, as on the Mac under Reduce Motion */
   /* The Mac's NotchMotion.glide: an open card travels to the next cell as one object, its tail with it,
      instead of jumping there. Only between cells; a card that opens appears where it belongs. */
@@ -132,6 +136,11 @@
   #card.show + #tail{display:block}
   .c-head{display:flex;align-items:center;gap:8px;margin-bottom:4px}
   .c-title{font-size:14px;font-weight:700}
+  .c-pin{margin:-5px -6px -5px auto;width:26px;height:26px;padding:0;border:0;border-radius:7px;background:none;color:var(--ink-dim);cursor:pointer;flex:none;display:grid;place-items:center}
+  .c-pin svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round;transform:rotate(35deg);transition:transform .3s cubic-bezier(.34,1.4,.64,1)}
+  .c-pin:hover,.c-pin:focus-visible{color:var(--ink);background:var(--btn-hover);outline:none}
+  .c-pin.on{color:var(--ink)}
+  .c-pin.on svg{fill:currentColor;transform:none}
   .c-sub{font-size:11px;color:var(--ink-dim);margin-bottom:10px}
   .c-account{overflow-wrap:anywhere}
   .c-account + .c-sub{margin-top:-6px}
@@ -145,6 +154,14 @@
   .g-head{font-size:12px;font-weight:700;color:var(--ink-2);margin-top:12px}
   .g-box{border:1px solid var(--card-line);border-radius:10px;padding:0 10px 8px;margin-top:6px}
   .c-note{font-size:12px;color:var(--ink-3);line-height:1.5;margin-top:6px}
+  .c-costs{margin-top:12px;border-top:1px solid var(--card-rule);padding-top:10px}
+  .k-sums{display:flex;justify-content:space-between;gap:8px}
+  .k-sum b{display:block;font-size:15px;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums;letter-spacing:-.2px}
+  .k-sum span{font-size:11px;color:var(--ink-dim)}
+  .k-days{display:flex;align-items:flex-end;gap:3px;height:26px;margin-top:10px}
+  .k-days i{flex:1;min-height:2px;border-radius:1.5px;background:var(--bar)}
+  .k-days i:last-child{background:var(--ink)}
+  .k-note{font-size:11px;line-height:1.4;color:var(--ink-dim);margin-top:6px}
   .c-sessions{margin-top:12px;border-top:1px solid var(--card-rule);padding-top:8px}
   .s-row{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--ink-4);padding:2px 0}
   .s-dot{width:6px;height:6px;border-radius:3px;flex:0 0 auto}
@@ -171,8 +188,8 @@
   /* Top and bottom: the pill lies flat, so it is a row and its thickness comes from the cells rather
      than a fixed 70 px column. The card is centred under (or over) the hovered ring by `placeCard`. */
   body[data-edge="top"] #pill,body[data-edge="bottom"] #pill{
-    right:auto;left:50%;top:auto;transform:translateX(-50%);
-    flex-direction:row;width:auto;height:auto;padding:12px 18px;
+    right:auto;left:calc(50% + var(--pill-shift, 0px));top:auto;transform:translateX(-50%);
+    flex-direction:row;width:auto;height:auto;padding:12px calc(18px * var(--fit));
     /* Both ends have a flare here, and each flare's edge line runs on into the pill's own: without this
        one, the far flare's line stopped short at the pill and stood out of it as a stub */
     border-right:var(--edge-w) solid var(--edge);
@@ -198,8 +215,8 @@
      pointing down at the ring; turned over when the taskbar is at the top. Both are pinned to the
      strip's side of the window, so the card grows away from the taskbar as the window does. */
   html.card-only #root > :not(#card):not(#tail){display:none!important}
-  html.card-only #card{display:block;left:0;right:auto;transform:none;margin:0;width:100%;max-width:none;max-height:none;overflow:visible}
-  html.card-only #tail{display:block;right:auto;width:32.7px;height:28.2px;clip-path:path('M0 0C8.18 0 12.43 16.36 16.36 28.2C20.29 16.36 24.54 0 32.72 0Z')}
+  html.card-only #card{left:0;right:auto;transform:none;margin:0;width:100%;max-width:none;max-height:none;overflow:visible}
+  html.card-only #tail{right:auto;width:32.7px;height:28.2px;clip-path:path('M0 0C8.18 0 12.43 16.36 16.36 28.2C20.29 16.36 24.54 0 32.72 0Z')}
   /* The tail moves with the card between rings, on the curve Rust moves the window on (GLIDE_MS) */
   html.card-only #tail{transition:left .3s cubic-bezier(.33,1,.68,1)}
   html.card-only.below #tail{clip-path:path('M0 28.2C8.18 28.2 12.43 11.84 16.36 0C20.29 11.84 24.54 28.2 32.72 28.2Z')}
@@ -259,7 +276,7 @@
      wallpaper or a light one on a white page, so it has an edge of its own: at least 3:1 against the
      pill's fill in either palette, where --edge is 1.5:1. */
   #rest{position:absolute;box-sizing:border-box;background:var(--pill);border:var(--edge-w) solid var(--rest-edge);pointer-events:none;
-    right:0;top:50%;translate:0 -50%;width:10px;height:79px;border-right:none;border-radius:6px 0 0 6px;
+    right:0;top:calc(50% + var(--pill-shift, 0px));translate:0 -50%;width:10px;height:79px;border-right:none;border-radius:6px 0 0 6px;
     opacity:0;transition:opacity .16s ease,background-color .3s ease,border-color .3s ease}
   body.folded #rest{opacity:1;transition:opacity .2s ease .18s,background-color .3s ease,border-color .3s ease} /* arrives as the clip does */
   /* With Adaptive pill on, it follows what is behind it instead, as the iPhone's home indicator does:
@@ -268,7 +285,7 @@
   body[data-behind="dark"] #rest{--pill:#f5f5f7;--rest-edge:#86868b}
   body[data-behind="light"] #rest{--pill:#000;--rest-edge:#5c5c5c}
   body[data-edge="left"] #rest{right:auto;left:0;border-right:var(--edge-w) solid var(--rest-edge);border-left:none;border-radius:0 6px 6px 0}
-  body[data-edge="top"] #rest,body[data-edge="bottom"] #rest{right:auto;left:50%;top:auto;translate:-50% 0;width:79px;height:10px;border:var(--edge-w) solid var(--rest-edge)}
+  body[data-edge="top"] #rest,body[data-edge="bottom"] #rest{right:auto;left:calc(50% + var(--pill-shift, 0px));top:auto;translate:-50% 0;width:79px;height:10px;border:var(--edge-w) solid var(--rest-edge)}
   body[data-edge="top"] #rest{top:0;border-top:none;border-radius:0 0 6px 6px}
   body[data-edge="bottom"] #rest{bottom:0;border-bottom:none;border-radius:6px 6px 0 0}
   /* The rings leave by fading and sliding a little toward the edge, one after another — the Mac's
@@ -305,6 +322,10 @@
   /* The quarter that faces the fillet: up and outward past the far end on the right */
   body[data-edge="left"] #orb,body[data-edge="top"] #orb{--arc:180deg}
   body[data-edge="bottom"] #orb{--arc:90deg}
+  /* Near the far corner the handles move to the other end of the pill: turn the resting arc over too. */
+  body[data-edge="right"] #orb.flipped{--arc:90deg}
+  body[data-edge="left"] #orb.flipped,body[data-edge="top"] #orb.flipped{--arc:0deg}
+  body[data-edge="bottom"] #orb.flipped{--arc:270deg}
   @media (prefers-reduced-motion: reduce){.handle > *{transition:none}}
   /* Carried, the orb's parts are drawn frame by frame from the carry's times (drawCarriedHandle) */
   .handle.carried > *{transition:none}
@@ -627,6 +648,7 @@ function usedCopy(w){
 
 let usage={status:'',windows:[],fetched_at:0,note:''};
 let codexSnap={status:'absent',windows:[],fetched_at:0,note:''};
+let codexAccounts=null; // the list supersedes the single-account feed, even when empty
 let cursorSnap={status:'absent',windows:[],fetched_at:0,note:''};
 // Grok Build credits, from the Grok CLI's own session; absent until that CLI is signed in
 let grokSnap={status:'absent',windows:[],fetched_at:0,note:''};
@@ -661,6 +683,33 @@ function applyInsets(v){
 // Pushed on every placement, and asked for once in case the placement happened before this page was listening
 listen('notch_insets',e=>applyInsets(e.payload)).catch(()=>{});
 invoke('get_notch_insets').then(applyInsets).catch(()=>{});
+/* Where the pill's centre sits in the fixed-length window (Rust's notch_slide, CSS px). The window
+   stops at the work area's ends, so away from the middle the pill slides inside it instead of the
+   whole window hanging off screen; this is what lets it reach a corner. Clamped by the pill's own
+   half-length so the whole pill stays visible. */
+let slideTarget=null;
+function layoutSlide(){
+  if(CARD_ONLY) return;
+  const L=edgeIsVertical()?innerHeight:innerWidth;
+  if(!(L>0)) return;
+  let center=L/2;
+  if(slideTarget!=null){
+    const half=(edgeIsVertical()?pill.offsetHeight:pill.offsetWidth)/2||0;
+    center=Math.min(Math.max(slideTarget,half),L-half);
+  }
+  document.documentElement.style.setProperty('--pill-shift',(center-L/2)+'px');
+}
+function applySlide(v){
+  slideTarget=(typeof v==='number'&&Number.isFinite(v))?v:null;
+  layoutSlide();
+  if(CARD_ONLY) return;
+  if(card&&card.classList.contains('show')) placeCard();
+  reportHot();
+}
+listen('notch_slide',e=>applySlide(e.payload)).catch(()=>{});
+// The window grows with its rings (fitNotch), and can report its new length after the slide has arrived
+addEventListener('resize',()=>applySlide(slideTarget));
+invoke('get_notch_slide').then(applySlide).catch(()=>{});
 function applyEdge(e){
   if(CARD_ONLY) return;
   const next=(e==='left'||e==='top'||e==='bottom')?e:'right';
@@ -670,6 +719,7 @@ function applyEdge(e){
   // The window changes shape with the edge, and so does the width the zoom correction measures against
   reportDpr();
   // The pill changes shape, so both the hot rectangles and the card's anchor have to be measured again
+  layoutSlide();
   if(card&&card.classList.contains('show')) placeCard();
   reportHot();
 }
@@ -722,6 +772,8 @@ const TEXT={
     'Sign in to qodercli to see usage.':'사용량을 확인하려면 qodercli에 로그인하세요.',
     'needs your input':'응답을 기다리는 중',
     'Working in':'작업 위치:',
+    'Pin card':'카드 고정','Unpin':'고정 해제',
+    'Today':'오늘','7 days':'7일','30 days':'30일','Estimated at API prices':'API 가격 기준 추정치','A model has no price, so the sum is short.':'일부 모델의 가격을 알 수 없어 실제보다 적을 수 있어요.',
     'Sign in':'로그인',
     'Signing in...':'로그인 중…',
     'Refresh':'새로 고침',
@@ -755,6 +807,8 @@ const TEXT={
   },
   'pt-BR':{
     'Included usage':'Uso incluído',
+    'Pin card':'Fixar cartão','Unpin':'Deixar de fixar',
+    'Today':'Hoje','7 days':'7 dias','30 days':'30 dias','Estimated at API prices':'Estimativa a preços de API','A model has no price, so the sum is short.':'Falta o preço de um modelo, então a soma está incompleta.',
     'Sign in':'Entrar',
     'Signing in...':'Entrando...',
     'Refresh':'Atualizar',
@@ -818,6 +872,8 @@ const TEXT={
   },
   uk:{
     'Included usage':'Використання в тарифі',
+    'Pin card':'Закріпити картку','Unpin':'Відкріпити',
+    'Today':'Сьогодні','7 days':'7 днів','30 days':'30 днів','Estimated at API prices':'Оцінка за цінами API','A model has no price, so the sum is short.':'Ціна однієї з моделей невідома, тож сума неповна.',
     'Sign in':'Увійти',
     'Signing in...':'Вхід...',
     'Refresh':'Оновити',
@@ -881,6 +937,8 @@ const TEXT={
   },
   es:{
     'Included usage':'Uso incluido',
+    'Pin card':'Fijar tarjeta','Unpin':'Dejar de fijar',
+    'Today':'Hoy','7 days':'7 días','30 days':'30 días','Estimated at API prices':'Estimación a precios de API','A model has no price, so the sum is short.':'Falta el precio de un modelo, así que la suma está incompleta.',
     'Sign in':'Iniciar sesión',
     'Signing in...':'Iniciando sesión...',
     'Refresh':'Actualizar',
@@ -947,6 +1005,8 @@ const TEXT={
     'Last known usage — not current.':'Последние известные данные — не текущие лимиты.',
     'Last reported reset':'Последнее известное время сброса',
     'Included usage':'Включённое использование',
+    'Pin card':'Закрепить карточку','Unpin':'Открепить',
+    'Today':'Сегодня','7 days':'7 дней','30 days':'30 дней','Estimated at API prices':'Оценка по ценам API','A model has no price, so the sum is short.':'Цена одной из моделей неизвестна, поэтому сумма неполная.',
     'Sign in':'Авторизоваться',
     'Signing in...':'Вход…',
     'Browser sign-in through Claude Code':'Вход через браузер с помощью Claude Code',
@@ -1046,6 +1106,8 @@ const TEXT={
     'Completions':'代码补全',
     'needs your input':'等待你的输入',
     'Working in':'工作于',
+    'Pin card':'固定卡片','Unpin':'取消固定',
+    'Today':'今天','7 days':'7 天','30 days':'30 天','Estimated at API prices':'按 API 价格估算','A model has no price, so the sum is short.':'有模型没有价格，合计不完整。',
     'Sign in':'登录',
     'Signing in...':'正在登录…',
     'Refresh':'刷新',
@@ -1109,6 +1171,8 @@ const TEXT={
     'Completions':'程式碼補全',
     'needs your input':'等待你的輸入',
     'Working in':'工作於',
+    'Pin card':'固定卡片','Unpin':'取消固定',
+    'Today':'今天','7 days':'7 天','30 days':'30 天','Estimated at API prices':'依 API 價格估算','A model has no price, so the sum is short.':'有模型沒有價格，合計不完整。',
     'Sign in':'登入',
     'Signing in...':'正在登入…',
     'Refresh':'重新整理',
@@ -1562,9 +1626,14 @@ function antigravityCells(){
   }
   return [{id:'gemini',base:'gemini',name:'Antigravity',glyph:'Ag',snap:agSnap}];
 }
+function codexCells(){
+  const accounts=codexAccounts??[{id:'codex',name:'Codex',enabled:true,snapshot:codexSnap}];
+  return accounts.filter(a=>a.enabled&&a.snapshot&&a.snapshot.status!=='absent')
+    .map(a=>({id:a.id,base:'codex',name:a.name,glyph:'Cx',snap:a.snapshot}));
+}
 function providers(){
   const list=claudeCells();
-  if(codexSnap.status!=='absent') list.push({id:'codex',base:'codex',name:'Codex',glyph:'Cx',snap:codexSnap});
+  list.push(...codexCells());
   if(glmSnap.status!=='absent') list.push({id:'glm',base:'glm',name:'z.ai',glyph:'Z.ai',snap:glmSnap});
   if(deepseekSnap.status!=='absent') list.push({id:'deepseek',base:'deepseek',name:'DeepSeek Harness',glyph:'DS',snap:deepseekSnap});
   if(opencodeSnap.status!=='absent') list.push({id:'opencode',base:'opencode',name:'OpenCode',glyph:'OC',snap:opencodeSnap});
@@ -1589,6 +1658,7 @@ let agPrefs={limit:'automatic',model:'gemini'};
 // Where the weekly limit's own ring goes, from settings: 'off', 'inside' or 'outside'
 let weeklyRing='off';
 let weeklyRingDashed=false;
+let showActivity=true;
 // The tightest metered window, ties going to the lower id so the choice never flickers
 function tightestOf(ws){
   return ws.filter(w=>w.count==null&&w.amount==null).reduce((a,b)=>!a||b.used>a.used||(b.used===a.used&&b.id<a.id)?b:a,null);
@@ -1603,7 +1673,8 @@ function laneIs(w,limit){
 function headlineOf(snap,id){
   const ws=snap.windows; if(!ws.length) return null;
   const byId=x=>ws.find(w=>w.id===x)||null;
-  if(id==='claude') return byId('session')||byId('spend'); // an Enterprise seat reports only its spend limit
+  // An Enterprise seat reports only its spend limit, and some plans have no session, only weeks
+  if(id==='claude') return byId('session')||byId('spend')||weeklyOf(snap,id);
   if(id==='codex') return byId('primary');
   if(id==='cursor') return byId('included')||byId('api');
   if(id==='grok') return byId('credits')||ws[0];
@@ -1616,34 +1687,6 @@ function headlineOf(snap,id){
   if(id==='mistral') return ws[0];
   // The context window is WorkBuddy's only real share of a limit; its credits row carries no arc
   if(id==='workbuddy') return byId('context')||ws.find(w=>w.count==null&&w.amount==null)||ws[0];
-  const isCarbon=w=>(w.id&&w.id.toLowerCase().includes('carbon'))||(w.label&&w.label.toLowerCase().includes('carbon'));
-  const isClaude5h=w=>!isCarbon(w)&&((w.id&&(w.id.toLowerCase().includes('claude')||w.id.toLowerCase().includes('gpt')||w.id.toLowerCase().includes('3p')))||(w.group&&w.group.toLowerCase().includes('claude')))&&laneIs(w,'5h');
-  const isGemini5h=w=>((w.id&&w.id.toLowerCase().includes('gemini'))||(w.group&&w.group.toLowerCase().includes('gemini')))&&laneIs(w,'5h');
-  const wCarbon=ws.find(isCarbon);
-  const wClaude=ws.find(isClaude5h);
-  const wGemini=ws.find(isGemini5h);
-  let totalWeight=0, sum=0;
-  const resets=[];
-  if(wCarbon && typeof wCarbon.used==='number' && Number.isFinite(wCarbon.used)){
-    sum+=0.25*Math.min(Math.max(wCarbon.used,0),1);
-    totalWeight+=0.25;
-    if(wCarbon.resets_at) resets.push(wCarbon.resets_at);
-  }
-  if(wClaude && typeof wClaude.used==='number' && Number.isFinite(wClaude.used)){
-    sum+=0.25*Math.min(Math.max(wClaude.used,0),1);
-    totalWeight+=0.25;
-    if(wClaude.resets_at) resets.push(wClaude.resets_at);
-  }
-  if(wGemini && typeof wGemini.used==='number' && Number.isFinite(wGemini.used)){
-    sum+=0.50*Math.min(Math.max(wGemini.used,0),1);
-    totalWeight+=0.50;
-    if(wGemini.resets_at) resets.push(wGemini.resets_at);
-  }
-  if(totalWeight>0){
-    const used=Math.min(Math.max(sum/totalWeight,0),1);
-    const resets_at=resets.length?Math.min(...resets):null;
-    return {id:'antigravity-total',label:'Total',used,resets_at,duration_ms:5*3600*1000};
-  }
   const fam=ws.filter(w=>laneFamily(w)===agPrefs.model), lanes=fam.length?fam:ws;
   if(agPrefs.limit!=='automatic'){ const w=tightestOf(lanes.filter(w=>laneIs(w,agPrefs.limit))); if(w) return w; }
   return tightestOf(lanes.filter(w=>w.used<1))||tightestOf(lanes)||lanes[0];
@@ -1723,6 +1766,15 @@ function dashedArc(r,frac,color,width,extra=''){
 }
 
 // QUOTA_RING_RENDER_START
+let headlineLimit='5h';
+// What the main ring and the thin one read, in that order: the same rule as ring_windows in main.rs,
+// which draws the tray and the taskbar. Decided by how long the windows run, not by what they are called
+function ringPair(snap,id){
+  const head=headlineOf(snap,id), week=weeklyOf(snap,id), day=86400000;
+  const weekLeads=headlineLimit==='weekly'&&id!=='gemini'&&!!week&&week.duration_ms>=6*day&&week.duration_ms<=8*day
+    &&!(head&&head.duration_ms>=week.duration_ms);
+  return weekLeads?[week,head]:[head,week];
+}
 function renderRing(){
   const ps=providers();
   // Rebuild the DOM only when the structure changes (never swap the element under the cursor)
@@ -1732,18 +1784,23 @@ function renderRing(){
       <div class="ringwrap"><svg class="ring" viewBox="0 0 56 56"></svg><svg class="reading" viewBox="0 0 56 56"></svg><svg class="activity" viewBox="0 0 56 56"></svg><div class="glyph ${(!glyphs[p.base]&&p.glyph.length>1)?'small':''}">${glyphHtml(p)}</div></div>
       <div class="pct">—</div></div>`).join('');
     pill.dataset.cells=want;
+    fitNotch();
   }
   for(const p of ps){
     const cell=pill.querySelector(`.cell[data-p="${p.id}"]`); if(!cell) continue;
+    if(p.base==='codex') cell.setAttribute('aria-label',p.name);
     const svg=cell.querySelector('svg.ring'), reading=cell.querySelector('svg.reading'), activity=cell.querySelector('svg.activity'), pct=cell.querySelector('.pct'), glyph=cell.querySelector('.glyph'), wrap=cell.querySelector('.ringwrap');
-    const h=ringWindow(p.snap,p.base,headlineOf(p.snap,p.base));
+    // The Codex activity probe watches the default home only.
+    const ws=!showActivity||p.base==='codex'&&p.id!=='codex'?'idle':workState(p.base);
+    const [main,thin]=ringPair(p.snap,p.base);
+    const h=ringWindow(p.snap,p.base,main);
     let inner=`<circle cx="28" cy="28" r="22" fill="${HOLE}"/><circle cx="28" cy="28" r="25" fill="none" stroke="${TRACK}" stroke-width="5"/>`;
     wrap.classList.toggle('pressed',!!refreshing[p.id]);
     reading.innerHTML=h && h.count==null && h.amount==null?svgArc(25,Math.min(Math.max(meteredFraction(h.used,showRemaining),0),1),tone(h.used),5):'';
     if(weeklyRing!=='off'){ // the week, thinner and at its own radius, in its own colour: a session at 12% beside a week at 91% is the case this exists for
-      const wk=ringWindow(p.snap,p.base,weeklyOf(p.snap,p.base));
+      const wk=ringWindow(p.snap,p.base,thin);
       // Inside, it shares the gap with the working indicator, so it stands down while that is showing
-      const taken=weeklyRing==='inside'&&workState(p.base)!=='idle';
+      const taken=weeklyRing==='inside'&&ws!=='idle';
       if(wk&&(!h||wk.id!==h.id)&&!taken){
         const r=weeklyRing==='inside'?16:31;
         const frac=Math.min(Math.max(meteredFraction(wk.used,showRemaining),0),1);
@@ -1759,10 +1816,14 @@ function renderRing(){
     svg.innerHTML=inner;
     { // thin inner arc: spinning white = working, yellow pulse = waiting on you (one animation for all four, different sources)
       // Its own layer, so a stale reading can dim around it without dimming it: see `.ringwrap.stale`
-      const ws=workState(p.base);
-      if(ws==='running') activity.innerHTML=`<g class="arc-spin">${svgArc(19,0.28,INK,2.5)}</g>`;
-      else if(ws==='attention') activity.innerHTML=`<g class="arc-pulse"><circle cx="28" cy="28" r="19" fill="none" stroke="${WATCH}" stroke-width="2.5"/></g>`;
-      else activity.innerHTML='';
+      const [motion,arc]=ws==='running'?[' arc-spin',svgArc(19,0.28,INK,2.5)]
+        :ws==='attention'?[' arc-pulse',`<circle cx="28" cy="28" r="19" fill="none" stroke="${WATCH}" stroke-width="2.5"/>`]:['',''];
+      // Left alone when it is already the one wanted, or every reading would start its turn over
+      if(cell.activityDrawn!==motion+arc){
+        cell.activityDrawn=motion+arc;
+        activity.setAttribute('class','activity'+motion);
+        activity.innerHTML=arc;
+      }
     }
     if(p.snap.status==='needsAuth'||p.snap.status==='none') pct.textContent='—';
     else if(h && h.count!=null) pct.textContent='~'+h.count;
@@ -1772,6 +1833,7 @@ function renderRing(){
     glyph.classList.toggle('dim', !!(h && h.used>=1));
     wrap.classList.toggle('stale', staleOf(p.snap));
   }
+  if(typeof layoutSlide==='function') layoutSlide();
   reportHot(); // a provider appearing or leaving resizes the pill
 }
 
@@ -1831,14 +1893,17 @@ async function signInClaude(){
 // CLAUDE_AUTH_ACTIONS_END
 function renderCard(){
   const c=document.getElementById('card');
-  const p=providers().find(x=>x.id===hoverId)||providers()[0];
+  const p=providers().find(x=>x.id===hoverId);
+  // A taskbar hover can precede its first snapshot or outlive a disabled profile.
+  if(CARD_ONLY) c.classList.toggle('show',!!p);
+  if(!p){ c.innerHTML=''; hideCard(true); return; } // nothing left to wobble away
   const snap=p.snap;
   const headIcon=glyphHtml(p,true);
   // Several accounts of one provider share its title, and the line under it says whose card it is
   const title=p.account?({claude:'Claude',gemini:'Antigravity'}[p.base]||p.name):p.name;
-  let html=`<div class="c-head">${headIcon}<span class="c-title">${esc(ui().title(title))}</span></div>`;
+  let html=`<div class="c-head">${headIcon}<span class="c-title">${esc(ui().title(title))}</span>${pinHtml(p.id)}</div>`;
   if(p.account) html+=`<div class="c-sub c-account">${esc(p.account)}</div>`;
-  if(staleOf(snap)&&snap.fetched_at) html+=`<div class="c-sub">${ui().updated(ago(snap.fetched_at))}</div>`;
+  if(snap.fetched_at&&(p.base==='codex'||staleOf(snap))) html+=`<div class="c-sub">${ui().updated(ago(snap.fetched_at))}</div>`;
   if(snap.status==='needsAuth'){
     const who={claude:'Sign in to Claude Code to see usage.',cursor:'Sign in to Cursor to see usage.',codex:'Sign in to Codex to see usage.',grok:'Run grok login to see usage.',copilot:'Run gh auth login to see usage.',opencode:'Run opencode auth login to see usage.',commandcode:'Sign in with the Command Code app to read your usage.',gemini:'Sign in to Antigravity to see usage.',qoder:'Sign in to qodercli to see usage.'}[p.base]||'';
     html+=`<div class="c-note">${textCopy(who)}<br>${esc(textCopy(snap.note||''))}</div>`;
@@ -1875,6 +1940,7 @@ function renderCard(){
     if(snap.note) html+=`<div class="c-note">${esc(textCopy(snap.note))}</div>`;
   }
   if(offersClaudeSignIn(p)) html+=claudeAuthHtml(claudeAuth,claudeActionMessage);
+  html+=costsHtml(costs&&costs[p.id]);
   if(p.base==='claude'){ // live sessions (a full list with jump-to-session is a follow-up)
     const act=stateSnap.sessions.filter(s=>s.state!=='idle');
     if(act.length){
@@ -1884,7 +1950,7 @@ function renderCard(){
       }
       html+=moreRow(act.length-SESSION_ROWS)+`</div>`;
     }
-  }else{ // other providers: detected activity rows (Cursor reports state; Codex/Antigravity are inferred from recent writes)
+  }else if(p.id===p.base){ // activity rows belong to the provider's default home
     // Waiting before busy, newest first within each, so what gets cut is what matters least
     const acts=activity.filter(a=>a.provider===p.base).sort((a,b)=>(b.state==='waiting')-(a.state==='waiting')||b.since-a.since);
     if(acts.length){
@@ -1897,10 +1963,31 @@ function renderCard(){
     }
   }
   c.innerHTML=html;
+  const pinButton=c.querySelector('.c-pin');
+  if(pinButton) pinButton.onclick=e=>{e.stopPropagation();togglePin();};
   const signIn=c.querySelector('#claude-sign-in');
   if(signIn) signIn.onclick=e=>{e.stopPropagation();signInClaude();};
   placeCard();
 }
+/* What the account's work would have cost at API prices (costs.rs): three sums and the last two weeks,
+   today last. Null while Settings has it off, or there is nothing to count. A computed figure, so it
+   carries the '~' the derived ones do. */
+let costs=null;
+const COST_DAYS=14;
+function money(usd){
+  const whole=usd>=100;
+  return '~'+new Intl.NumberFormat(ui().locale,{style:'currency',currency:'USD',currencyDisplay:'narrowSymbol',minimumFractionDigits:whole?0:2,maximumFractionDigits:whole?0:2}).format(usd);
+}
+function costsHtml(c){
+  if(CARD_ONLY||!c||!Array.isArray(c.days)||!c.days.length) return '';
+  const sum=n=>c.days.slice(0,n).reduce((a,d)=>a+d.usd,0);
+  const sums=[['Today',1],['7 days',7],['30 days',30]].map(([label,n])=>`<div class="k-sum"><b>${esc(money(sum(n)))}</b><span>${esc(textCopy(label))}</span></div>`).join('');
+  const last=c.days.slice(0,COST_DAYS).reverse(), top=Math.max(...last.map(d=>d.usd),.01);
+  const bars=last.map(d=>`<i style="height:${(d.usd/top*100).toFixed(1)}%"></i>`).join('');
+  return `<div class="c-costs"><div class="k-sums">${sums}</div><div class="k-days" aria-hidden="true">${bars}</div>`
+    +`<div class="k-note">${esc(textCopy('Estimated at API prices'))}${c.unpriced?'. '+esc(textCopy('A model has no price, so the sum is short.')):''}</div></div>`;
+}
+
 // The card follows the hovered cell: centred on it along the pill (kept inside the window), tail pointing at it.
 // On the upright edges that means matching its vertical centre; on the flat ones, its horizontal centre,
 // and the card is pushed clear of a pill whose thickness follows the cells it holds.
@@ -1946,6 +2033,7 @@ function placeCard(){
 // a top taskbar; until a new height is in, the card keeps its place and only its far edge moves.
 let cardTail=null, cardShownId=null, lastCardSize='', cardReady=false;
 function placeTaskbarCard(){
+  if(!card.classList.contains('show')) return;
   const below=!!(cardTail&&cardTail.below), k=window.devicePixelRatio||1, tw=tail.offsetWidth||33;
   document.documentElement.classList.toggle('below',below);
   card.style.top=below?TAIL_LENGTH+'px':'auto'; card.style.bottom=below?'auto':TAIL_LENGTH+'px';
@@ -2031,7 +2119,8 @@ function wakeAfterReset(){
 listen('reset_card',e=>{
   const p=e.payload;
   resetCard=p&&p.provider?{provider:p.provider,token:p.token,since:performance.now()}:null;
-  if(resetCard){ if(card.classList.contains('show')) hideCard(); reportResetAnchor(); } else clearTimeout(resetWake);
+  if(resetCard){ if(card.classList.contains('show')) hideCard(); reportResetAnchor(); }
+  else{ clearTimeout(resetWake); if(pinned&&!pointerIn) restCard(); } // the pinned card waited for it
 }).catch(()=>{});
 function stopCardMotion(){ cardLeaving=false; for(const a of cardMotion) a.cancel(); cardMotion=[]; }
 function cardOrigin(){
@@ -2074,7 +2163,31 @@ function hideCard(now){
   }
   stopCardMotion(); card.classList.remove('show'); reportHot();
 }
-function scheduleHide(){clearTimeout(hideTimer);hideTimer=setTimeout(hideCard,250);}
+function scheduleHide(){clearTimeout(hideTimer);hideTimer=setTimeout(restCard,250);}
+/* Pinned, a provider's card is what the notch comes back to rather than nothing: it can be left up
+   beside the work, the other rings still answer to the pointer, and Show on hover does not fold the
+   notch from under it. Only a full-screen app and a carry put it away, until they are done. */
+let pinned=null;
+function pinHtml(id){
+  if(CARD_ONLY) return '';
+  const on=pinned===id, label=esc(textCopy(on?'Unpin':'Pin card'));
+  return `<button class="c-pin${on?' on':''}" aria-pressed="${on}" aria-label="${label}" title="${label}"><svg viewBox="0 0 16 16"><path d="M5.5 2h5M6.3 2v4.2L4.2 9h7.6L9.7 6.2V2M8 9v5"/></svg></button>`;
+}
+function togglePin(){
+  pinned=pinned===hoverId?null:hoverId;
+  renderCard();
+  if(!pinned) scheduleFold();
+}
+// Where the card goes once the pointer is done with it
+function restCard(){
+  if(pinned&&!providers().some(p=>p.id===pinned)) pinned=null; // its provider is gone
+  // A reset card is up only for a moment: a pinned card gives it the place and comes back after it
+  if(!pinned||folded||dragging||resetCard){ hideCard(); return; }
+  if(card.classList.contains('show')&&!cardLeaving){
+    if(hoverId===pinned) return;
+    hoverId=pinned; glideCard(); renderCard(); armWatchdog();
+  }else{ hoverId=pinned; showCard(); }
+}
 // ===== Diagnostics + geometry =====
 function jslog(m){invoke('log_js',{msg:String(m)}).catch(()=>{});}
 function callq(cmd,args){ // invoke with visible failure: any command error is reported on screen (a silent .catch used to swallow them)
@@ -2098,16 +2211,18 @@ function tailReach(){
 function reportHot(){
   if(CARD_ONLY) return;
   paintPillContour();
-  if(folded){ callq('set_hot',{rects:[wakeRect()],expanded:false,probe:probeRect(),folded:true}).catch(()=>{}); return; }
+  if(folded){ callq('set_hot',{rects:[wakeRect()],expanded:false,folded:true,probe:probeRect()}).catch(()=>{}); return; }
   const open=card.classList.contains('show');
   const rects=open?[rectOf(pill),tailReach(),rectOf(card)]:[rectOf(pill)];
   if(placeHandles()){ rects.push(rectOf(orb)); if(gripOut()||handleCarry) rects.push(gripRect()); }
   callq('set_hot',{rects,expanded:open,folded:false}).catch(()=>{});
 }
-/* What wakes the folded notch: the resting pill, as long along the edge as the pill and deepened into
-   the screen by the Mac's pillHotZone — Design.px(90), 34 here — because the pill is small and the
-   place that opens it should not be (NotchViewModel.wakeLength and wakeDepth). */
-const WAKE_BAND=34;
+/* What wakes the folded notch: the resting pill itself. The Mac deepens it into the screen by
+   pillHotZone and makes the pointer wait in that band; here the band sat over other windows' scroll
+   bars and close buttons, opening on the way to them and taking their clicks. The pill touches the
+   screen edge, so pushing the pointer against it is enough to find it. Linux keeps the band: it opens
+   on the window's own crossing events, not on WakeGate in main.rs. */
+const WAKE_BAND=isLinux?34:0;
 function wakeRect(){
   const r=document.getElementById('rest').getBoundingClientRect(), k=window.devicePixelRatio||1;
   const b=WAKE_BAND*(parseFloat(document.documentElement.style.zoom)||1); // rects come back zoomed
@@ -2155,7 +2270,7 @@ function reportDpr(settled){
 // Not measured yet: the width to measure against depends on the edge, and only Rust knows it. The
 // ask is at the bottom of this file and answers in a round trip; measuring first would zoom a flat
 // window by 520/360 for that moment.
-window.addEventListener('resize',()=>{clearTimeout(window._dprT);window._dprT=setTimeout(()=>{reportDpr(true);reportHot();},120);});
+window.addEventListener('resize',()=>{clearTimeout(window._dprT);window._dprT=setTimeout(()=>{reportDpr(true);layoutSlide();reportHot();},120);});
 matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener('change',()=>reportDpr());
 // A landing on a screen at another scale: empty the page, which leaves the transparent window
 // invisible while it is resized and re-zoomed, and say so once that has painted — hiding the window
@@ -2201,7 +2316,7 @@ document.addEventListener('mousemove',e=>{
   if(folded){ pointerIn=true; unfold(); }
   if(dragging)return; // no card while dragging
   setHovered(onHandle(e.clientX,e.clientY));
-  if(hovered){ if(card.classList.contains('show')){ clearTimeout(hideTimer); hideCard(); } return; }
+  if(hovered){ if(card.classList.contains('show')){ clearTimeout(hideTimer); restCard(); } return; }
   const hot=pointerInHot(e.clientX,e.clientY);
   if(hot){
     clearTimeout(hideTimer);
@@ -2216,7 +2331,7 @@ document.addEventListener('mouseout',e=>{ // relatedTarget null = the cursor lef
   if(isLinux&&!e.relatedTarget){ pointerIn=false; setHovered(null); scheduleFold(); }
   if(!e.relatedTarget && card.classList.contains('show')){ if(hideLogged++<5) jslog('mouseout left the page -> collapse'); scheduleHide(); }
 });
-listen('pointer_left',()=>{clearTimeout(hideTimer);hideCard();}).catch(()=>{});
+listen('pointer_left',()=>{clearTimeout(hideTimer);restCard();}).catch(()=>{});
 // Card content changes change its height -> report the hot rectangles again
 listen('usage',()=>{if(card.classList.contains('show'))armWatchdog();}).catch(()=>{});
 listen('state',()=>{if(card.classList.contains('show'))armWatchdog();}).catch(()=>{});
@@ -2230,12 +2345,12 @@ const PRESS_MIN=380, PRESS_MAX=6000;
 const refreshing={};
 function refreshRing(id){
   if(refreshing[id]) return;
+  const cell=providers().find(p=>p.id===id);
+  if(!cell) return;
   refreshing[id]={at:Date.now(),timer:setTimeout(()=>settle(id),PRESS_MAX)};
   renderRing();
   turnReading(id);
-  // The cell id addresses the DOM, the provider id addresses Rust: a second Claude
-  // account's cell is `claude@work`, which no command answers to.
-  const provider=(providers().find(p=>p.id===id)||{}).base||id;
+  const provider=cell.base==='codex'?cell.id:cell.base;
   invoke('refresh_ring',{provider}).then(coming=>{if(!coming)settle(id);}).catch(()=>settle(id));
 }
 // The reading has a layer of its own that renders never replace, turned as a whole element so the
@@ -2271,12 +2386,12 @@ document.addEventListener('mousemove',e=>{
    from the cells, not from the pill, which is only ever one of the two. Borders included. */
 function carryShape(){
   const cells=[...pill.querySelectorAll('.cell')], n=Math.max(1,cells.length);
-  const cw=cells[0]?cells[0].offsetWidth:44, ch=cells[0]?cells[0].offsetHeight:70, gap=14, ends=36;
+  const cw=cells[0]?cells[0].offsetWidth:44, ch=cells[0]?cells[0].offsetHeight:70, gap=14*notchFit, ends=36*notchFit;
   return {
     radius:20, fillet:parseFloat(getComputedStyle(pill).getPropertyValue('--fillet'))||38.7,
     upright:{depth:70, length:ends+n*ch+(n-1)*gap+2, pitch:ch+gap, inset:34.5},
     flat:{depth:24+ch+1, length:ends+n*cw+(n-1)*gap+2, pitch:cw+gap, inset:12+ch/2},
-    cells:cells.map(el=>el.outerHTML)
+    fit:notchFit, cells:cells.map(el=>el.outerHTML)
   };
 }
 // Emptied once the overlay has this notch drawn, and shown again where it was put down, after which
@@ -2300,7 +2415,7 @@ document.addEventListener('contextmenu',e=>{
 listen('drag_end',()=>{
   dragging=false; press=null; document.body.style.cursor=hovered==='grip'?'grab':'';
   if(handleCarry&&!handleCarry.landedAt){ handleCarry.landedAt=Date.now(); runGrip(); }
-  reportHot(); scheduleFold();
+  reportHot(); scheduleFold(); restCard();
 }).catch(()=>{});
 
 function notice(msg){
@@ -2317,6 +2432,33 @@ function notice(msg){
    each, as on the Mac, not the whole box; the card gives way while either is under the pointer.
    A click on the orb opens Settings; holding the dots carries the notch, as Alt+drag does. */
 const orb=document.getElementById('orb');
+/* Room for every ring (#613). The window is made as long as the pill, both ends' curves and the
+   handles past the far one; the pill sits in its middle, so the near end gets as much. Where that is
+   more than the screen has, or on a flat edge, whose window keeps its width, the rings, their gaps
+   and their figures shrink together rather than drop off the end, as the taskbar strip's do. */
+// FIT_START
+const PILL_ENDS=94, PILL_BORDERS=5, FIT_LEAST=.5;
+// From a pill `drawn` long at `fit`, how long it is at full size, and how much of that `room` allows
+function fullLength(drawn,fit){ return (drawn-PILL_BORDERS)/fit+PILL_BORDERS; }
+function fitFor(full,room){ return Math.max(FIT_LEAST,Math.min(1,(room-2*PILL_ENDS-PILL_BORDERS)/(full-PILL_BORDERS))); }
+// FIT_END
+let notchFit=1, fitAsked=0;
+function fitNotch(){
+  if(CARD_ONLY) return;
+  const drawn=edgeIsVertical()?pill.offsetHeight:pill.offsetWidth;
+  if(!drawn) return;
+  const full=fullLength(drawn,notchFit), asked=++fitAsked;
+  invoke('set_notch_need',{length:full+2*PILL_ENDS}).then(room=>{
+    if(asked!==fitAsked||typeof room!=='number') return;
+    const next=fitFor(full,room);
+    if(Math.abs(next-notchFit)<.004) return;
+    notchFit=next;
+    document.documentElement.style.setProperty('--fit',next.toFixed(3));
+    layoutSlide(); // a shorter pill can sit nearer a corner
+    if(card.classList.contains('show')) placeCard();
+    reportHot();
+  }).catch(()=>{});
+}
 const HANDLE_REACH=28.5; // the Mac's hot zone, half of 57
 let orbAt=null, hovered=null, orbSpins=0;
 let showRemaining=false;
@@ -2339,7 +2481,13 @@ function put(el,x,y,z){
   return {x,y,reach:HANDLE_REACH*z};
 }
 // The orb hangs off the pill's far end on every edge, so away from the notch is on along the edge
-const away=()=>edgeIsVertical()?[0,1]:[1,0];
+// - unless the pill has reached the far corner and the handles moved to its other end.
+let handleFlipped=false;
+const away=()=>{
+  const [dx,dy]=edgeIsVertical()?[0,1]:[1,0];
+  const f=handleFlipped?-1:1;
+  return [dx*f,dy*f];
+};
 function placeHandles(){
   const r=pill.getBoundingClientRect();
   if(!r.width) return false;
@@ -2348,9 +2496,23 @@ function placeHandles(){
   const R=(parseFloat(getComputedStyle(pill).getPropertyValue('--fillet'))||38.7)*z;
   // The fillet's centre: the corner of its square diagonally opposite the one on the screen edge. The
   // square is placed from the pill's padding box, so the border at that end is not part of it
-  const cs=getComputedStyle(pill), bb=(parseFloat(cs.borderBottomWidth)||0)*z, br=(parseFloat(cs.borderRightWidth)||0)*z;
-  const far=notchEdge==='left'?[r.left+R,r.bottom-bb+R]:notchEdge==='top'?[r.right-br+R,r.top+R]
-    :notchEdge==='bottom'?[r.right-br+R,r.bottom-R]:[r.right-R,r.bottom-bb+R];
+  const cs=getComputedStyle(pill);
+  const bt=(parseFloat(cs.borderTopWidth)||0)*z, bb=(parseFloat(cs.borderBottomWidth)||0)*z;
+  const bl=(parseFloat(cs.borderLeftWidth)||0)*z, br=(parseFloat(cs.borderRightWidth)||0)*z;
+  const padTop=r.top+bt, padBottom=r.bottom-bb, padLeft=r.left+bl, padRight=r.right-br;
+  const plus=notchEdge==='left'?[padLeft+R,padBottom+R]:notchEdge==='top'?[padRight+R,padTop+R]
+    :notchEdge==='bottom'?[padRight+R,padBottom-R]:[padRight-R,padBottom+R];
+  const minus=notchEdge==='left'?[padLeft+R,padTop-R]:notchEdge==='top'?[padLeft-R,padTop+R]
+    :notchEdge==='bottom'?[padLeft-R,padBottom-R]:[padRight-R,padTop-R];
+  // Past the far end there must be room for the orb and the whole dotted grip, or the buttons move
+  // to the other end of the pill (near a corner the window itself ends there).
+  const L=edgeIsVertical()?innerHeight:innerWidth;
+  const plusRoom=L-(edgeIsVertical()?plus[1]:plus[0]);
+  const minusRoom=edgeIsVertical()?minus[1]:minus[0];
+  const need=(GRIP_REACH+GRIP_HOT+2)*z;
+  handleFlipped=plusRoom<need&&minusRoom>plusRoom;
+  const far=handleFlipped?minus:plus;
+  orb.classList.toggle('flipped',handleFlipped);
   orbAt=put(orb,far[0],far[1],z);
   grip.style.left=(far[0]/z)+'px'; grip.style.top=(far[1]/z)+'px';
   grip.classList.add('placed');
@@ -2581,7 +2743,12 @@ const ARC_DIVIDES=340, ARC_RETURN=400, ARC_QUICK=260, TURNS_BACK=500;
 const ARC_DIVIDE=bezier(.35,0,.25,1), EASE_IN_OUT=bezier(.42,0,.58,1), EASE_OUT=bezier(0,0,.58,1), RELEASE=bezier(.3,0,.2,1);
 let arcSep=1, arcRun=null, arcHome=-Infinity, release=null, tuckTimer=null;
 // Into the notch from the fillet's centre: the middle of the quarter the arc lies in
-function pocket(){ const s=Math.SQRT1_2; return notchEdge==='right'?[s,-s]:notchEdge==='bottom'?[-s,s]:[-s,-s]; }
+function pocket(){
+  const s=Math.SQRT1_2;
+  const p=notchEdge==='right'?[s,-s]:notchEdge==='bottom'?[-s,s]:[-s,-s];
+  if(handleFlipped){ if(edgeIsVertical()) p[1]=-p[1]; else p[0]=-p[0]; }
+  return p;
+}
 
 /* The part `a` to `b` (0 to 1) of the quarter circle facing `m` round the fillet's centre, `r` out
    and moved by (sx, sy): the Mac's FlareArc, whose flare is a circle here */
@@ -2709,7 +2876,7 @@ function holdOrb(){ release=null; orb.classList.remove('releasing'); runGrip(); 
    never folds mid-carry, mid-drag or under the right-click menu, all of which take the pointer off the
    notch on purpose — folding under them is what #239's reviewers caught, so it is ruled out here. */
 const FOLD_GRACE=450; // NotchWindowController.foldGrace
-function foldAllowed(){ return (onHover||fullScreen)&&!pointerIn&&!dragging&&!menuOpen; }
+function foldAllowed(){ return (onHover&&!pinned||fullScreen)&&!pointerIn&&!dragging&&!menuOpen; }
 function setFolded(f){
   if(f===folded||CARD_ONLY) return;
   folded=f;
@@ -2722,7 +2889,7 @@ function unfold(){ clearTimeout(foldTimer); clearTimeout(tuckTimer); setFolded(f
    goes home, while there is still a notch to go into; and only then does the notch fold */
 function scheduleFold(){
   clearTimeout(foldTimer); clearTimeout(tuckTimer);
-  if(!onHover&&!fullScreen){ setFolded(false); arcOut(); return; }
+  if((!onHover||pinned)&&!fullScreen){ setFolded(false); arcOut(); if(pinned&&!pointerIn&&!dragging) restCard(); return; }
   if(!foldAllowed()){ if(!folded) arcOut(); return; }
   const turnBack=gripOut()?TURNS_BACK:release?Math.max(0,release.start+release.dur-performance.now()):0;
   tuckTimer=setTimeout(()=>{ if(foldAllowed()) arcIn(false); },turnBack);
@@ -2741,7 +2908,7 @@ invoke('get_full_screen').then(applyFullScreen).catch(()=>{});
 if(isLinux) window.codenotchPointer = inside => {
   pointerIn=inside;
   if(inside){ clearTimeout(hideTimer); unfold(); }
-  else if(!dragging){ setHovered(null); clearTimeout(hideTimer); hideCard(); scheduleFold(); }
+  else if(!dragging){ setHovered(null); clearTimeout(hideTimer); restCard(); scheduleFold(); }
 };
 // Off the notch is off the orb too: once the window is click-through the page may never see it leave
 listen('notch_pointer',e=>{
@@ -2765,7 +2932,26 @@ listen('usage',e=>{usage=e.payload||usage;claudeActionMessage='';settle('claude'
 listen('state',e=>{stateSnap=e.payload||stateSnap;setUiLanguage(stateSnap.lang_resolved);renderRing();if(card.classList.contains('show'))renderCard();})
   .catch(e=>notice('listen(state) failed: '+e));
 listen('notice',e=>notice(e.payload)).catch(()=>{});
-listen('codex',e=>{codexSnap=e.payload||codexSnap;settle('codex');renderRing();if(card.classList.contains('show'))renderCard();}).catch(()=>{});
+function applyCodexAccounts(rows){
+  if(!Array.isArray(rows)) return;
+  const previous=codexAccounts;
+  codexAccounts=rows;
+  // One account finishing its request must not release a sibling's pressed ring.
+  for(const {id,snapshot:old} of previous||[]){
+    if(!refreshing[id]) continue;
+    const next=rows.find(a=>a.id===id&&a.enabled)?.snapshot;
+    if(!next||old.fetched_at!==next.fetched_at||old.status!==next.status||old.backoff_until!==next.backoff_until) settle(id);
+  }
+  renderRing();
+  if(!CARD_ONLY&&card.classList.contains('show')) renderCard();
+}
+listen('codex_accounts',e=>applyCodexAccounts(e.payload)).catch(()=>{})
+  .then(()=>invoke('get_codex_accounts'))
+  .then(rows=>{if(codexAccounts===null) applyCodexAccounts(rows);}).catch(()=>{});
+listen('codex',e=>{
+  if(codexAccounts!==null) return;
+  codexSnap=e.payload||codexSnap;settle('codex');renderRing();if(card.classList.contains('show'))renderCard();
+}).catch(()=>{});
 listen('cursor',e=>{cursorSnap=e.payload||cursorSnap;settle('cursor');renderRing();if(card.classList.contains('show'))renderCard();}).catch(()=>{});
 invoke('get_cursor').then(u=>{cursorSnap=u||cursorSnap;renderRing();}).catch(()=>{});
 listen('grok',e=>{grokSnap=e.payload||grokSnap;settle('grok');renderRing();if(card.classList.contains('show'))renderCard();}).catch(()=>{});
@@ -2796,11 +2982,18 @@ listen('notch_slots',e=>{
   if(card.classList.contains('show')){renderCard();armWatchdog();}
 }).catch(()=>{});
 invoke('get_antigravity_prefs').then(p=>{if(p){agPrefs=p;renderRing();}}).catch(()=>{});
+invoke('get_headline_limit').then(v=>{if(typeof v==='string'){headlineLimit=v;renderRing();}}).catch(()=>{});
+listen('headline_limit',e=>{if(typeof e.payload==='string'){headlineLimit=e.payload;renderRing();}}).catch(()=>{});
 invoke('get_weekly_ring').then(v=>{if(typeof v==='string'){weeklyRing=v;renderRing();}}).catch(()=>{});
 listen('weekly_ring',e=>{if(typeof e.payload==='string'){weeklyRing=e.payload;renderRing();}}).catch(()=>{});
 invoke('get_color_transition').then(v=>{if(typeof v==='string'){colorTransition=v;renderRing();}}).catch(()=>{});
 listen('color_transition',e=>{if(typeof e.payload==='string'){colorTransition=e.payload;renderRing();}}).catch(()=>{});
 invoke('get_weekly_ring_dashed').then(v=>{if(typeof v==='boolean'){weeklyRingDashed=v;renderRing();}}).catch(()=>{});
+invoke('get_show_activity').then(v=>{if(typeof v==='boolean'){showActivity=v;renderRing();}}).catch(()=>{});
+listen('show_activity',e=>{if(typeof e.payload==='boolean'){showActivity=e.payload;renderRing();}}).catch(()=>{});
+function applyCosts(v){ costs=v&&typeof v==='object'?v:null; if(card.classList.contains('show')){ renderCard(); armWatchdog(); } }
+invoke('get_costs').then(applyCosts).catch(()=>{});
+listen('costs',e=>applyCosts(e.payload)).catch(()=>{});
 listen('weekly_ring_dashed',e=>{if(typeof e.payload==='boolean'){weeklyRingDashed=e.payload;renderRing();}}).catch(()=>{});
 invoke('get_watch_limit').then(v=>{if(typeof v==='number'){watchLimit=v;renderRing();}}).catch(()=>{});
 listen('watch_limit',e=>{if(typeof e.payload==='number'){watchLimit=e.payload;renderRing();}}).catch(()=>{});
@@ -2813,11 +3006,11 @@ invoke('get_activity').then(a=>{activity=a||activity;renderRing();}).catch(()=>{
 invoke('get_glyphs').then(g=>{glyphs=g||glyphs;renderRing();}).catch(()=>{});
 // The edge: pushed on every placement (a drag that snapped elsewhere, or Settings), and asked for once
 // at startup in case the placement happened before this page was listening.
-listen('notch_edge',e=>applyEdge(e.payload)).catch(()=>{});
+listen('notch_edge',e=>{applyEdge(e.payload);fitNotch();}).catch(()=>{}); // another edge, size or screen: another length
 // applyEdge measures for the edge it is given; on the right-hand one it returns early, so the first
 // measurement is made here either way — and still made if the ask fails, from the default edge.
 invoke('get_notch_edge').then(e=>{applyEdge(e);reportDpr();}).catch(()=>reportDpr());
-invoke('get_codex').then(u=>{codexSnap=u||codexSnap;renderRing();}).catch(()=>{});
+invoke('get_codex').then(u=>{if(codexAccounts===null){codexSnap=u||codexSnap;renderRing();}}).catch(()=>{});
 invoke('get_usage').then(u=>{usage=u||usage;renderRing();}).catch(e=>notice('get_usage failed: '+e));
 invoke('get_state').then(s=>{stateSnap=s||stateSnap;setUiLanguage(stateSnap.lang_resolved);renderRing();}).catch(()=>{});
 setInterval(()=>{renderRing();if(card.classList.contains('show'))renderCard();},30_000); // freshness changes even without a new response
@@ -2836,10 +3029,9 @@ if(CARD_ONLY){
   const cardId=id=>id==='claude@default'?'claude':id;
   cardShownId=window.__CODENOTCH_TASKBAR_ITEM_ID__||null;
   hoverId=cardId(cardShownId);
-  card.classList.add('show');
   // Every reading that redraws the rings redraws the card, which measures it again
   const drawRings=renderRing;
-  renderRing=function(){ drawRings(); if(providers().length) renderCard(); };
+  renderRing=function(){ drawRings(); renderCard(); };
   listen('taskbar_hover_item',e=>{ cardShownId=e.payload; hoverId=cardId(cardShownId); lastCardSize=''; renderRing(); }).catch(()=>{});
   listen('taskbar_hover_tail',e=>{ cardTail=e.payload; placeCard(); }).catch(()=>{});
   // Holding the card open while the pointer is on it is Rust's: it also lets clicks through the

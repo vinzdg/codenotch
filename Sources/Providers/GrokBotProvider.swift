@@ -5,7 +5,7 @@ import os
 /// Reads Grok Bot's weekly usage from the cache it keeps on this Mac.
 ///
 /// No endpoint is called and no credential is borrowed: the number is Grok
-/// Bot's own last reading, parsed out of its `sand-client-persistence` blobs.
+/// Bot's own last reading, parsed out of its `sand-client-persistence` cache.
 /// That is also the honest limit of it — the cache only moves while Grok Bot
 /// runs, so a reading past its `expiresAtMs` is shown dimmed as stale rather
 /// than as the present truth. Hidden until Grok Bot has been signed in at

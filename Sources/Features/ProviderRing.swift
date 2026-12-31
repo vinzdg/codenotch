@@ -19,6 +19,7 @@ struct ProviderRing: View {
     /// there is no arc to draw, and inventing one would be a lie in a shape.
     let usedFraction: Double?
     let glyph: ProviderGlyph
+    var providerID: String? = nil
     var customIconFilename: String? = nil
     /// Whether the arcs sweep by what is left rather than what is spent.
     /// Only the sweep flips: the bands still judge by what is spent, so a
@@ -62,6 +63,7 @@ struct ProviderRing: View {
     @Environment(\.usageWatchLimit) private var watchLimit
     @Environment(\.usageCriticalLimit) private var criticalLimit
     @Environment(\.colorTransitionStyle) private var colorTransitionStyle
+    @AppStorage(Preferences.codexLogoKey) private var codexLogo = CodexLogo.openai
     @Environment(\.codenotchAccentColor) private var accentColor
     @Environment(\.weeklyRingDashed) private var weeklyRingDashed
     @Environment(\.busyIndicatorStyle) private var busyIndicatorStyle
@@ -114,12 +116,51 @@ struct ProviderRing: View {
         return UsageBand.rampColor(for: 1, watchLimit: watchLimit, accent: accentColor)
     }
 
-    private var primaryRingColor: Color {
-        if showsShutRings { return shutRingColor }
+    static func primaryStrokeColor(
+        usedFraction: Double?,
+        isBlocked: Bool,
+        weeklyExhausted: Bool,
+        shutRingsWhenSpent: Bool,
+        showsRemaining: Bool,
+        tint: Color?,
+        bandOverride: UsageBand?,
+        watchLimit: Double,
+        criticalLimit: Double,
+        colorTransitionStyle: ColorTransitionStyle,
+        accentColor: Color
+    ) -> Color {
+        if let tint { return tint }
+        let showsShut = shutRingsWhenSpent && (weeklyExhausted || (usedFraction ?? 0) >= 1)
+        if showsShut {
+            if showsRemaining { return Palette.textSecondary }
+            guard colorTransitionStyle == .ramp else { return UsageBand.exhausted.color(accent: accentColor) }
+            return UsageBand.rampColor(for: 1, watchLimit: watchLimit, accent: accentColor)
+        }
+        let band: UsageBand = {
+            guard !isBlocked else { return .exhausted }
+            if let bandOverride { return bandOverride }
+            return UsageBand.band(for: usedFraction ?? 0, watchLimit: watchLimit, criticalLimit: criticalLimit)
+        }()
         guard !isBlocked, bandOverride == nil, colorTransitionStyle == .ramp else {
             return band.color(accent: accentColor)
         }
         return UsageBand.rampColor(for: usedFraction ?? 0, watchLimit: watchLimit, accent: accentColor)
+    }
+
+    private var primaryRingColor: Color {
+        Self.primaryStrokeColor(
+            usedFraction: usedFraction,
+            isBlocked: isBlocked,
+            weeklyExhausted: weeklyExhausted,
+            shutRingsWhenSpent: shutRingsWhenSpent,
+            showsRemaining: showsRemaining,
+            tint: nil,
+            bandOverride: bandOverride,
+            watchLimit: watchLimit,
+            criticalLimit: criticalLimit,
+            colorTransitionStyle: colorTransitionStyle,
+            accentColor: accentColor
+        )
     }
 
     private var weeklyBand: UsageBand {
@@ -147,7 +188,7 @@ struct ProviderRing: View {
 
     @ViewBuilder private var busyWave: some View {
         if busyIndicatorStyle == .breath, let activity, activity.state == .working {
-            BusyWave(color: glyph.brandColor,
+            BusyWave(color: glyph.drawn(for: providerID, codexLogo: codexLogo).brandColor,
                      outerRadius: NotchLayout.activityDiameter / 2 + NotchLayout.activityStroke / 2,
                      animates: !reduceMotion,
                      queued: activity.queued > 0)
@@ -260,7 +301,7 @@ struct ProviderRing: View {
                     }
                 }
 
-                ProviderGlyphView(glyph: glyph, customIconFilename: customIconFilename)
+                ProviderGlyphView(glyph: glyph, providerID: providerID, customIconFilename: customIconFilename)
                     .foregroundStyle(Palette.textPrimary)
                     // A spent limit dims its glyph so the ring reads as "waiting".
                     // Under reduce-transparency, boost opacity so it stays legible without low alpha.
@@ -389,12 +430,39 @@ struct ProviderCell: View {
     /// Whether a spent window shuts the rings: both arcs say shut rather
     /// than their own window's colour. Mirrors the Appearance setting.
     var shutRingsWhenSpent: Bool = true
+    /// Whether the three-pill usage window cadence indicator is shown under
+    /// multi-cadence providers. Mirrors the Settings toggle (off by default).
+    var showsUsageCadence: Bool = false
     var showsUsagePace: Bool? = nil
     var now: Date = Date()
 
     @AppStorage(Preferences.showUsagePaceKey) private var showUsagePace = false
+    @Environment(\.usageWatchLimit) private var watchLimit
+    @Environment(\.usageCriticalLimit) private var criticalLimit
+    @Environment(\.colorTransitionStyle) private var colorTransitionStyle
+    @Environment(\.codenotchAccentColor) private var accentColor
 
     private var effectiveShowsUsagePace: Bool { showsUsagePace ?? showUsagePace }
+
+    var displayedCadence: UsageCadence? {
+        showsUsageCadence ? snapshot.displayedCadence : nil
+    }
+
+    private var cadenceColor: Color {
+        ProviderRing.primaryStrokeColor(
+            usedFraction: snapshot.localModel == nil && snapshot.hasReading ? snapshot.ringFraction : nil,
+            isBlocked: snapshot.block != nil,
+            weeklyExhausted: isWeeklyExhausted,
+            shutRingsWhenSpent: shutRingsWhenSpent,
+            showsRemaining: showsRemaining,
+            tint: snapshot.headlineID == "focus" ? TaskColors.violet : nil,
+            bandOverride: snapshot.bandOverride,
+            watchLimit: watchLimit,
+            criticalLimit: criticalLimit,
+            colorTransitionStyle: colorTransitionStyle,
+            accentColor: accentColor
+        )
+    }
 
     var headlinePaceMarker: Double? {
         guard effectiveShowsUsagePace, snapshot.localModel == nil, snapshot.hasReading else { return nil }
@@ -426,6 +494,7 @@ struct ProviderCell: View {
             ProviderRing(
                 usedFraction: snapshot.localModel == nil && snapshot.hasReading ? snapshot.ringFraction : nil,
                 glyph: snapshot.glyph,
+                providerID: snapshot.id,
                 customIconFilename: snapshot.customIconFilename,
                 showsRemaining: showsRemaining,
                 isStale: snapshot.status.isStale || !snapshot.hasReading,
@@ -444,6 +513,16 @@ struct ProviderCell: View {
                 weeklyPaceMarkerFraction: weeklyPaceMarker
             )
             if showsReading { reading }
+        }
+        .overlay(alignment: .bottom) {
+            if let cadence = displayedCadence {
+                UsageCadencePills(
+                    active: cadence,
+                    color: cadenceColor,
+                    isStale: snapshot.status.isStale || !snapshot.hasReading
+                )
+                .offset(y: NotchLayout.cadencePillGap + NotchLayout.cadencePillHeight)
+            }
         }
         .frame(height: NotchLayout.cellExtent)
         .accessibilityElement(children: .ignore)
@@ -468,6 +547,36 @@ struct ProviderCell: View {
         guard let ledger = snapshot.localLedger else { return "" }
         let context = snapshot.localContextFraction.map { ", Context \(Percent.text(for: $0))% full" } ?? ""
         return "\(context), Tokens today \(ledger.tokensTodayText), \(ledger.requestsTodayText) requests"
+    }
+}
+
+/// Three tiny pill-shaped icons in a row — left = 5-hour window, center = week,
+/// right = month. Only the active cadence is filled; the other two stay as
+/// subtle outlines in the same colour as the ring.
+struct UsageCadencePills: View {
+    let active: UsageCadence
+    let color: Color
+    var isStale: Bool = false
+
+    @Environment(\.codenotchReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        HStack(spacing: NotchLayout.cadencePillSpacing) {
+            ForEach(UsageCadence.allCases, id: \.self) { cadence in
+                if cadence == active {
+                    Capsule()
+                        .fill(color)
+                        .frame(width: NotchLayout.cadencePillWidth, height: NotchLayout.cadencePillHeight)
+                } else {
+                    Capsule()
+                        .strokeBorder(color.opacity(reduceTransparency ? 0.65 : 0.45),
+                                      lineWidth: NotchLayout.cadencePillStroke)
+                        .frame(width: NotchLayout.cadencePillWidth, height: NotchLayout.cadencePillHeight)
+                }
+            }
+        }
+        .opacity(isStale ? (reduceTransparency ? 0.75 : 0.45) : 1)
+        .allowsHitTesting(false)
     }
 }
 

@@ -181,4 +181,8 @@ struct ProviderSummary: Identifiable, Equatable {
     /// place and looking fine. Tying the warning to "is there a reading" would
     /// hide it behind exactly the stale number it is warning about.
     var needsSignInRenewal: Bool = false
+    /// The window ids most recently reported by this provider, used by
+    /// per-provider controls in Settings → Accounts (such as OpenCode's main
+    /// ring period picker).
+    var reportedWindowIDs: [String] = []
 }

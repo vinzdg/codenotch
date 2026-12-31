@@ -16,6 +16,9 @@ actor CursorLocalProvider: UsageProvider {
     nonisolated let glyph = ProviderGlyph.cursor
 
     private let endpoint = URL(string: "https://cursor.com/api/usage-summary")!
+    private let currentPeriodEndpoint = URL(
+        string: "https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage"
+    )!
     private let session: URLSession
 
     init(session: URLSession = .shared) {
@@ -40,7 +43,7 @@ actor CursorLocalProvider: UsageProvider {
         // Re-read every time: the editor rotates this, and holding a stale copy
         // would mean signing ourselves out for no reason. The agent token is
         // cached inside `CursorAgentKeychain` so the keychain is not.
-        let credentials = try CursorCredentials.load()
+        var credentials = try CursorCredentials.load()
         var (data, status) = try await request(with: credentials)
 
         // The editor's stored token can be rejected even when well-formed;
@@ -48,6 +51,7 @@ actor CursorLocalProvider: UsageProvider {
         if status == 401 || status == 403,
            let agent = try? CursorCredentials.loadAgent(),
            agent.accessToken != credentials.accessToken {
+            credentials = agent
             (data, status) = try await request(with: agent)
         }
 
@@ -66,6 +70,29 @@ actor CursorLocalProvider: UsageProvider {
         let body = String(data: data, encoding: .utf8) ?? ""
         Log.usage.debug("cursor usage -> \(body.prefix(900), privacy: .public)")
 
+        let plan = CursorUsage.plan(fromJSON: body) ?? account()?.plan?.nonEmptyPlan
+        if CursorUsage.mayBeWeekly(plan) {
+            let mustBeWeekly = CursorUsage.requiresWeeklyAllowance(plan)
+            var weekly: LimitWindow?
+            do {
+                weekly = try await weeklyWindow(with: credentials)
+            } catch {
+                try Task.checkCancellation()
+                if mustBeWeekly { throw error }
+            }
+            if let weekly {
+                return ProviderSnapshot(
+                    id: id, displayName: displayName, glyph: glyph, fidelity: .official,
+                    status: .ok, windows: [weekly], headlineID: weekly.id, weeklyID: weekly.id,
+                    plan: plan
+                )
+            }
+            // The summary reads 0% on these plans, which would be worse than no reading.
+            if mustBeWeekly {
+                throw UsageProviderError.apiError(L10n.t("Cursor weekly usage is unavailable."))
+            }
+        }
+
         let windows = try CursorUsage.windows(fromJSON: body)
         return ProviderSnapshot(
             id: id,
@@ -75,7 +102,7 @@ actor CursorLocalProvider: UsageProvider {
             status: .ok,
             windows: windows,
             headlineID: CursorUsage.headlineID(in: windows),
-            plan: CursorUsage.plan(fromJSON: body) ?? account()?.plan?.nonEmptyPlan
+            plan: plan
         )
     }
 
@@ -86,5 +113,20 @@ actor CursorLocalProvider: UsageProvider {
         request.timeoutInterval = 15
         let (data, response) = try await session.data(for: request)
         return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+    }
+
+    /// The editor's own reading of the current cycle. Nil when that is not a week.
+    private func weeklyWindow(with credentials: CursorCredentials) async throws -> LimitWindow? {
+        var request = URLRequest(url: currentPeriodEndpoint)
+        request.httpMethod = "POST"
+        request.httpBody = Data("{}".utf8)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("1", forHTTPHeaderField: "Connect-Protocol-Version")
+        request.setValue("Bearer \(credentials.accessToken)", forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = 15
+        let (data, response) = try await session.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else { throw UsageProviderError.badResponse(status: status) }
+        return try CursorUsage.weeklyWindow(from: data)
     }
 }

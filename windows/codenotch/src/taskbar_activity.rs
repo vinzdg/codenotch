@@ -99,6 +99,9 @@ fn refresh_allowed(auth_busy: bool, backoff_until: u64, now: u64) -> bool {
 /// waiting out its own rate limit or minimum interval; clicking never clears these protections.
 #[tauri::command]
 pub fn refresh_taskbar_item(app: AppHandle, id: String) -> Result<bool, String> {
+    if id == "codex" || id.starts_with("codex@") {
+        return crate::codex::request_refresh(&app, &id);
+    }
     if let Some(account_id) = id.strip_prefix("claude@") {
         let st = app.state::<AppState>();
         let cfg = st.cfg.lock().unwrap().clone();

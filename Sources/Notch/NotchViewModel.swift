@@ -95,15 +95,11 @@ final class NotchViewModel: ObservableObject {
 
     /// Whether the notch is open or folded away to its pill.
     @Published var isExpanded = false
-    /// Clicked open, so it stays open until clicked shut again. A gesture,
-    /// not a setting: it lasts as long as this session of looking at it.
+    /// “Always keep open” overrides auto-hide only in hover mode with
+    /// “Keep open when active” enabled. Both choices survive a mode change.
     @Published var isPinned = false
 
-    /// The standing choice from Settings — "Always show".
-    ///
-    /// Separate from `isPinned` because the two are not the same claim, and
-    /// sharing one flag is what let a click on the bar undo a setting. Clicking
-    /// toggles a pin; only Settings moves this.
+    /// “Always show” still honours auto-hide, so it needs its own flag.
     @Published var isAlwaysOn = false
 
     /// Providers with a fetch in flight, driven by the store.
@@ -214,6 +210,7 @@ final class NotchViewModel: ObservableObject {
     @Published var weeklyRing: WeeklyRing = .off
     @Published var weeklyRingDashed: Bool = false
     @Published var weeklyReading: Bool = false
+    @Published var showUsageCadence: Bool = false
     @Published var watchLimit: Double = 0.50
     @Published var criticalLimit: Double = 0.70
     /// Mirrored from Settings like `surfaceStyle`, just below.
@@ -782,7 +779,14 @@ final class NotchViewModel: ObservableObject {
     @Published var revealsTheOtherCopy = false
 
     /// Where the first drawn copy starts along the panel.
-    var notchAlongLead: CGFloat { wings.first?.lead ?? slack }
+    var notchAlongLead: CGFloat { notchAlongLead(in: wings) }
+
+    /// Where the drawn notch begins along the panel — the first wing that
+    /// actually has length, ignoring a zero-length placeholder on the far
+    /// side of the hardware cutout.
+    func notchAlongLead(in wings: [Wing]) -> CGFloat {
+        wings.first { $0.length > 0 }?.lead ?? wings.first?.lead ?? slack
+    }
 
     /// The copy that carries the readings. Rings, hover bands, tooltips and
     /// handles all belong to it; the other is the container and nothing else.

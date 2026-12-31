@@ -22,6 +22,40 @@ standalone CLI must be installed. Switching a row off stops reading that
 account and keeps its sign-in. Authentication, cached readings and retry deadlines stay
 separate, including after rate limiting or reconnection.
 
+## Codex accounts
+
+In **Settings → Accounts → Add a Codex account**, click **Add…**, enter a short
+name and choose **Sign in**. Finish in the browser within five minutes. The Codex
+CLI (`npm i -g @openai/codex`) saves its own `auth.json` in a separate folder.
+For example, `My Team` becomes `~/.codex-my-team`. The new profile turns on
+automatically and the default login in `~/.codex` stays untouched. **Cancel**
+keeps the folder. **Try again** resumes the last unfinished addition while the
+app is running.
+
+Use **Sign in again** on an extra profile to renew its login or switch accounts.
+When the Codex app-server provides a sign-in page, Codenotch opens it with
+`prompt=login` so you can choose the account. If that flow is unavailable,
+Codenotch falls back to `codex login`, which may reuse the browser's current
+ChatGPT session. In both cases Codex writes the profile's `auth.json`.
+
+The profile row shows when the browser opens, offers **Cancel** and reports
+the outcome. If two monitored profiles share the same ChatGPT user and
+workspace, the extra profile shows **Same account as …** and suggests signing
+in again with another account. To switch the default account, use the Codex
+app or CLI.
+
+**Codex profiles → Rescan** lists existing profiles alongside their switches.
+Profiles found at startup or on rescan start paused until enabled. They work
+without a default login. Use 1–64 ASCII letters, digits, underscores or hyphens
+in the suffix, with no leading or trailing hyphen. Names are case-insensitive.
+Linked folders and linked credential files are skipped.
+
+Each enabled profile gets its own ring and hover card. Direct usage checks are
+staggered about every five minutes, with separate caches and rate-limit waits.
+Switching a profile off clears its readings and keeps its login and retry deadline.
+Codex handles sign-in and renewal. Native and session recovery, tray readings,
+activity and reset alerts belong to the default profile only.
+
 ## Hidden background execution and terminal suppression
 
 On Windows 11 with modern default terminal emulators (such as Windows Terminal or OpenConsole), launching console executables (`powershell.exe`, `agy.exe`, `codex.exe`, `node.exe`, `gh.exe`, `claude -p`) from a GUI application without an attached console can cause Windows Terminal to intercept console allocation and flash a terminal window or tab on screen during periodic background polling.
@@ -65,6 +99,17 @@ WebView windows show the details without clipping them to the taskbar. The strip
 is recreated after Explorer restarts. This relies on Explorer's internal layout;
 custom shells, vertical taskbars and secondary taskbars are not supported.
 
+## Spending on the card
+
+Settings → Appearance → Show what the work would cost adds today, 7 days and 30 days to the Claude
+and Codex cards, with a bar for each of the last 14 days. The figures are computed (hence the `~`)
+from the token counts in `<account>/projects/**/*.jsonl` and `~/.codex/sessions`; nothing of what
+was written there is kept or sent. They are what the same tokens cost on the API, not what a
+subscription bills. Prices are OpenRouter's public list, as on the Mac, fetched once a day into
+`%APPDATA%\codenotch\prices.json`; until the first fetch, and for models it lacks, the list in
+`codenotch/prices.json` applies. A model on neither is left out of the sum and the card says so.
+Longer-context surcharges are not counted. Off by default.
+
 ## What it shows
 
 | Cell | Source | How it reads it |
@@ -76,7 +121,7 @@ custom shells, vertical taskbars and secondary taskbars are not supported.
 | **GitHub Copilot** | The GitHub CLI's own session, read only: `GH_TOKEN`/`GITHUB_TOKEN` when set, else `oauth_token` in `%APPDATA%\GitHub CLI\hosts.yml`, else `gh auth token` run hidden (the token may live in Credential Manager) → `api.github.com/copilot_internal/user`, the quota endpoint GitHub's own editors ask | Premium requests on the ring, with chat requests and completions on the hover card; all reset on the first of the month. An `unlimited` quota, or one with no entitlement, draws nothing. The account and plan are named on the card. Sign in with `gh auth login`; Codenotch never starts a sign-in itself. |
 | **OpenCode** | OpenCode's own sign-in, read only. A present `oc_sk_` key under `auth.json` `"opencode"` is what is sent to `opencode.ai/zen/go/v1/usage`, and a leftover `opencode-go` `sk-` key is not used in that case. Otherwise the `opencode-go` key in `~/.local/share/opencode/auth.json` → `opencode.ai/zen/go/v1/usage`, or — since OpenCode 1.18 — the OAuth sign-in in `opencode.db` (`credential` table) → `opencode.ai/inference/go/v1/usage` | The Go plan's 5-hour, weekly and monthly windows. A sign-in without a Go plan shows "No OpenCode Go subscription" instead of a ring; Zen pay-as-you-go credit has no balance or usage API, so it is not shown. Working-state and per-session model/cost come from the local `opencode.db` `session_v2` table (read-only, WAL-aware) — see OpenCode Desktop sessions below. |
 | **Command Code** | The Command Code app's `~/.commandcode/auth.json` key, or `COMMAND_CODE_API_KEY`, read only; its official `/alpha` billing endpoints | GOAT plan monthly spend on the ring, with 5-hour and weekly limits on the hover card. Sign in through the Command Code app. |
-| **Antigravity** | Official `agy usage --json` (falling back to `agy --print /usage`) when installed, with Windows Credential Manager multi-account support (`gemini:antigravity-unified` + per-account `codenotch:antigravity:<id>`); otherwise the existing local `language_server` bridge, Google Cloud Code API, or transcript model count | Official quota rows for `Gemini Models` (5h + weekly) and `Claude, GPT and Carbon models` (`Modelos Claude, GPT y Carbon`, including 5h, weekly, and `Carbon`) without running the full IDE. Empty or epoch-zero (`1970-01-01T00:00:00Z`) reset times reported for unused windows are treated as unset rather than invalid. Total usage percentage is calculated proportionally as 25% Carbon, 25% Claude and GPT (5h), and 50% Gemini Models (5h). Supports multiple Antigravity accounts with individual rings and Settings management. |
+| **Antigravity** | Official `agy usage --json` (falling back to `agy --print /usage`) when installed, with Windows Credential Manager multi-account support (`gemini:antigravity-unified` + per-account `codenotch:antigravity:<id>`); otherwise the existing local `language_server` bridge, Google Cloud Code API, or transcript model count | Official quota rows for `Gemini Models` (5h + weekly) and `Claude, GPT and Carbon models` (`Modelos Claude, GPT y Carbon`, including 5h, weekly, and `Carbon`) without running the full IDE. Empty or epoch-zero (`1970-01-01T00:00:00Z`) reset times reported for unused windows are treated as unset rather than invalid. The ring follows the model family and limit chosen in Settings; `Carbon` counts with Claude and GPT. Supports multiple Antigravity accounts with individual rings and Settings management. |
 | **OpenCode Go** | `GET https://opencode.ai/zen/go/v1/usage` | Reads the `opencode-go` key in OpenCode's `auth.json`, or `OPENCODE_APIKEY` when set. The environment key takes precedence. Shows rolling 5-hour, weekly and monthly usage. This is a separate subscription from the Z.ai GLM Coding Plan; its key must not be sent to Z.ai's monitor endpoint. |
 | **Qoder** | `getUsageInfo()` on the account plane of the official [`@qoder-ai/qoder-agent-sdk`](https://docs.qoder.com/cli/sdk/overview), through the bundled `qoder-usage.cjs` sidecar, reusing the local signed-in `qodercli` session (`qodercliAuth()`) | Plan usage ring (the account's own total where the plan bucket is empty) with the renewal date (`expiresAt`), add-on and organization rows when the account carries them, credits left in the card note. The read is a documented account query: no inference is started and no credits are spent to ask. Qoder Desktop's own DPAPI vault is never opened or decrypted. |
 | **DeepSeek Harness** | `GET https://api.deepseek.com/user/balance` using `DEEPSEEK_API_KEY` from `~/.dsh/.credentials.yaml` (or `DEEPSEEK_API_KEY` env var), combined with cumulative session transcripts in `~/.dsh/sessions` | Prepaid credit usage (`Credits`) scaled against total funded amount (`spent + remaining`), showing 100% used when credits are depleted. Supports three selectable note formats in Settings → Accounts (`remaining`, `spent`, `compact`) with full localization and native SVG icon rendering on the taskbar strip. |
@@ -84,7 +129,7 @@ custom shells, vertical taskbars and secondary taskbars are not supported.
 
 Providers that are not installed simply do not get a cell.
 
-### Codex quota recovery
+### Codex quota recovery for the default profile
 
 The direct usage endpoint remains the first choice. If it fails, Codenotch can
 ask an installed **native** `codex.exe` via the documented
@@ -95,7 +140,7 @@ candidates. No `.cmd`/Node wrapper is launched. The owned process is hidden,
 limited to 20 seconds, and terminated/reaped after the read; no inference or
 login command is sent. Existing HTTP 429 backoff and five-minute polling remain.
 
-The main ring/tray selects only core `primary`, never a weekly, Spark or
+By default the main ring/tray selects only core `primary`, never a weekly, Spark or
 code-review replacement. If `primary` is absent the headline stays blank;
 `secondary` remains available to the separate weekly ring. App-server
 multi-bucket replies prefer `codex`. Rollout fallback ignores explicitly different
@@ -390,7 +435,8 @@ on Windows.
 Tray menu: the readings themselves — a line per provider with its headline figure, and under it
 one line per limit window — then **Refresh all**, **Settings…** and **Quit Codenotch**. Clicking a
 provider's line re-reads that provider. Everything else is in the settings window: which rings the
-notch shows, its size, the weekly ring, which screen edge it sits on and which screen,
+notch shows, its size, whether the ring and its percentage read the 5-hour or the weekly
+limit, the weekly ring, which screen edge it sits on and which screen,
 start with Windows, the language, Claude Code hooks, reset
 position, and the data folder (`%APPDATA%\codenotch` — logs, persisted readings, icon overrides).
 

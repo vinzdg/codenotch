@@ -1206,6 +1206,17 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
+                Toggle(L10n.t("Provider logos in colour"), isOn: $preferences.colouredLogos)
+                Text(L10n.t("Draws each logo in its brand's colour in the notch, the menu bar and Settings. Brands with a black and white logo stay as they are."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Picker(L10n.t("Codex logo"), selection: $preferences.codexLogo) {
+                    ForEach(CodexLogo.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+
                 Toggle(L10n.t("Shut rings when a window is spent"),
                        isOn: $preferences.shutRingsWhenSpent)
                 Text(L10n.t("When the 5-hour or the weekly window is spent, both rings say shut even where the other window still has room — dark grey where the notch reads what is left, red where it reads what is spent."))
@@ -1224,6 +1235,12 @@ struct SettingsView: View {
                     Toggle(L10n.t("Dashed weekly ring"), isOn: $preferences.weeklyRingDashed)
                     Toggle(L10n.t("Weekly ring % in the reading"), isOn: $preferences.weeklyReading)
                 }
+
+                Toggle(L10n.t("Usage window cadence"), isOn: $preferences.showUsageCadence)
+                Text(L10n.t("Three tiny pills under each ring show whether the reading is a 5-hour, weekly, or monthly window. Shown only for providers with more than one window cadence."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 Toggle(L10n.t("Weekly limit as the main ring"), isOn: $preferences.weeklyHeadline)
                 Text(L10n.t("For every provider with a weekly limit beside a shorter one, the main ring shows the week. The shorter window moves to the thin ring and the card. Alerts, the menu bar and providers with no weekly limit are unchanged, and Claude's daily pace ring still leads when it is on."))
@@ -1260,6 +1277,19 @@ struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Toggle(L10n.t("Always keep open"), isOn: $preferences.alwaysKeepOpen)
+                        Text(L10n.t("The notch stays open between sessions and over full-screen apps."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.leading, 20)
+                    .disabled(!preferences.keepOpenWhileSessionActive)
+                    .animation(NotchMotion.respectingReduceMotion(NotchMotion.unfold, reduceMotion)) { content in
+                        content.opacity(preferences.keepOpenWhileSessionActive ? 1 : 0.4)
+                    }
                 }
 
                 Picker(L10n.t("Auto-hide"), selection: $preferences.autoHideMode) {
@@ -1640,7 +1670,7 @@ struct SettingsView: View {
                     // The mark and name as the Accounts rows draw them, so a
                     // provider is recognisably the same one in both places.
                     HStack(spacing: 10) {
-                        ProviderGlyphView(glyph: choice.glyph, size: 16)
+                        ProviderGlyphView(glyph: choice.glyph, providerID: choice.id, size: 16)
                             .accessibilityHidden(true)
                         Text(choice.name)
                     }
@@ -2342,7 +2372,9 @@ private struct AccountRow: View {
                 HStack(spacing: 10) {
                     if isOrderable { handle }
 
-                    ProviderGlyphView(glyph: provider.glyph, customIconFilename: provider.customIconFilename, size: 16)
+                    ProviderGlyphView(glyph: provider.glyph, providerID: provider.id,
+                                      customIconFilename: provider.customIconFilename, size: 16,
+                                      isMuted: !isConnected)
                         .foregroundStyle(isConnected ? .primary : .tertiary)
 
                     Text(displayName)
@@ -2368,7 +2400,8 @@ private struct AccountRow: View {
                     // a lot of translucent furniture to move a ring one place
                     // up.
                     HStack(spacing: 6) {
-                        ProviderGlyphView(glyph: provider.glyph, customIconFilename: provider.customIconFilename, size: 12)
+                        ProviderGlyphView(glyph: provider.glyph, providerID: provider.id,
+                                          customIconFilename: provider.customIconFilename, size: 12)
                         Text(displayName)
                     }
                     .padding(.horizontal, 8)
@@ -2626,6 +2659,28 @@ private struct AccountRow: View {
                     }
             }
 
+            // OpenCode Go main ring period dropdown
+            if isConnected, provider.id == OpenCodeHeadline.providerID {
+                let periods = OpenCodeRingPeriod.available(
+                    for: provider.reportedWindowIDs,
+                    selecting: preferences.openCodeRingPeriod
+                )
+                HStack(spacing: 8) {
+                    Text(L10n.t("Main ring period"))
+                        .foregroundStyle(.secondary)
+                    Picker(L10n.t("Main ring period"), selection: $preferences.openCodeRingPeriod) {
+                        ForEach(periods) { period in
+                            Text(period.title).tag(period)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(width: 140)
+                }
+                .padding(.top, 2)
+                .help(L10n.t("Choose which OpenCode Go window appears on the main ring. Default follows your global ring setting."))
+            }
+
             // Google publishes no limit for a bare API key, so the ring fills
             // against a user-configured ceiling or one inferred from peak usage.
             if isConnected, provider.id == "gemini-api" {
@@ -2736,11 +2791,20 @@ private struct AccountRow: View {
             if provider.id == "venice" {
                 veniceKeyEntry
             }
+            if provider.id == "teamorouter" {
+                teamoRouterKeyEntry
+            }
+            if provider.id == "bf16" {
+                bf16KeyEntry
+            }
             if provider.id == "higgsfield" {
                 higgsfieldKeyEntry
             }
             if provider.id == "krea" {
                 kreaKeyEntry
+            }
+            if provider.id == "mimo" {
+                mimoKeyEntry
             }
             if provider.id == "mistral" {
                 mistralKeyEntry
@@ -2905,6 +2969,76 @@ private struct AccountRow: View {
         .padding(.top, 2)
     }
 
+    /// The API key input for TeamoRouter. Stored in the keychain on Save, then a
+    /// refresh is triggered so the ring picks up the key without a relaunch.
+    @State private var teamoRouterKey = ""
+    @State private var teamoRouterKeySaved = false
+
+    private var teamoRouterKeyEntry: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(L10n.t("TeamoRouter API key"))
+                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                SecureField(L10n.t("Paste your key"), text: $teamoRouterKey)
+                    .textContentType(.password)
+                    .textFieldStyle(.roundedBorder)
+                    .labelsHidden()
+                    .frame(maxWidth: 260)
+                Button(L10n.t("Save")) {
+                    guard !teamoRouterKey.isEmpty else { return }
+                    TeamoRouterCredentials.storeSettingsKey(teamoRouterKey)
+                    teamoRouterKey = ""
+                    teamoRouterKeySaved = true
+                    _ = signIn(provider.id)
+                }
+                .disabled(teamoRouterKey.isEmpty)
+                if teamoRouterKeySaved {
+                    Text(L10n.t("Saved"))
+                        .foregroundStyle(.green)
+                }
+            }
+            Text(L10n.t("Create a key at teamorouter.com › Dashboard › API Keys. Not needed with TEAMOROUTER_API_KEY exported or Claude Code / OpenCode configured for TeamoRouter. Stored in your login keychain."))
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, 2)
+    }
+
+    /// The API key input for bf16.ai. Stored in the keychain on Save, then a
+    /// refresh is triggered so the ring picks up the key without a relaunch.
+    @State private var bf16Key = ""
+    @State private var bf16KeySaved = false
+
+    private var bf16KeyEntry: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(L10n.t("bf16.ai API key"))
+                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                SecureField(L10n.t("Paste your key"), text: $bf16Key)
+                    .textContentType(.password)
+                    .textFieldStyle(.roundedBorder)
+                    .labelsHidden()
+                    .frame(maxWidth: 260)
+                Button(L10n.t("Save")) {
+                    guard !bf16Key.isEmpty else { return }
+                    BF16Credentials.storeAPIKey(bf16Key)
+                    bf16Key = ""
+                    bf16KeySaved = true
+                    _ = signIn(provider.id)
+                }
+                .disabled(bf16Key.isEmpty)
+                if bf16KeySaved {
+                    Text(L10n.t("Saved"))
+                        .foregroundStyle(.green)
+                }
+            }
+            Text(L10n.t("Create a key at bf16.ai › Dashboard › API Keys. Not needed with BF16_API_KEY exported. Stored in your login keychain."))
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, 2)
+    }
+
     /// The API key input for Higgsfield. Stored in the keychain on Save, then a
     /// refresh is triggered so the ring picks up the new credential without a relaunch.
     @State private var higgsfieldKey = ""
@@ -2969,6 +3103,41 @@ private struct AccountRow: View {
                 }
             }
             Text(L10n.t("Paste an API token from Krea › Settings › API Tokens. Not needed after krea auth login, or with KREA_API_KEY exported. Stored in your login keychain."))
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, 2)
+    }
+
+    /// The API key input for MiMo Open Platform. Stored in the keychain on Save,
+    /// then a refresh is triggered so the ring picks up the new credential without a relaunch.
+    @State private var mimoKey = ""
+    @State private var mimoKeySaved = false
+
+    private var mimoKeyEntry: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(L10n.t("MiMo API key"))
+                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                SecureField(L10n.t("Paste your key"), text: $mimoKey)
+                    .textContentType(.password)
+                    .textFieldStyle(.roundedBorder)
+                    .labelsHidden()
+                    .frame(maxWidth: 260)
+                Button(L10n.t("Save")) {
+                    guard !mimoKey.isEmpty else { return }
+                    MiMoCredentials.storeAPIKey(mimoKey)
+                    mimoKey = ""
+                    mimoKeySaved = true
+                    _ = signIn(provider.id)
+                }
+                .disabled(mimoKey.isEmpty)
+                if mimoKeySaved {
+                    Text(L10n.t("Saved"))
+                        .foregroundStyle(.green)
+                }
+            }
+            Text(L10n.t("Paste an API key from Xiaomi MiMo Open Platform. Not needed after mimo auth login, or with MIMO_API_KEY exported. Stored in your login keychain."))
                 .foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }

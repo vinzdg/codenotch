@@ -46,8 +46,13 @@ enum ZCodeCredentialCipher {
     /// A value without the marker passes through untouched, the way ZCode's
     /// own decrypt does: older builds wrote the token in the clear, and those
     /// files are still out there.
+    ///
+    /// Any other `enc:` marker is nil, again as ZCode's own legacy reader has
+    /// it. ZCode 3.18 and later seal as `enc:v2:` with a key kept in the
+    /// Keychain; passing that through would send ciphertext as the token and
+    /// hide a key another tool holds in the clear.
     static func decrypt(_ value: String, secret: String) -> String? {
-        guard isEncrypted(value) else { return value }
+        guard isEncrypted(value) else { return value.hasPrefix("enc:") ? nil : value }
         let parts = value.dropFirst(prefix.count)
             .split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 3,

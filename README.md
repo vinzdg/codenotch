@@ -29,6 +29,19 @@ resolves to the newest one and the link never needs updating. Signed,
 notarized, and updating itself from then on. Take this one unless you have a
 reason not to; the [release page](../../releases/latest) has the notes.
 
+Or install with [Homebrew](https://brew.sh):
+
+```sh
+brew tap vinzdg/codenotch https://github.com/vinzdg/codenotch.git
+brew install --cask vinzdg/codenotch/codenotch
+```
+
+If `/Applications/Codenotch.app` is already installed from the disk image, pass
+`--adopt` to let Homebrew track it without reinstalling. Codenotch still updates
+itself via Sparkle; to update through Homebrew instead, run
+`brew upgrade --cask codenotch` (plain `brew upgrade` skips self-updating casks
+unless you pass `--greedy`).
+
 To try unreleased `main` without an Xcode install, the [preview
 build](../../releases/tag/preview) is rebuilt from every commit, and the
 Package workflow keeps a per-commit disk image on each of its
@@ -88,7 +101,7 @@ wire-level details.
 |---|---|---|
 | **Claude Code** | official | Claude Desktop's own cached usage response, where Desktop is running and signed into the same account. Then Claude Code's own `/usage`, asked of the installed `claude`. Then the OAuth token in the login keychain, against the endpoint that command uses. |
 | **Cursor** | official | The editor's signed-in session in its local SQLite state, or the `cursor-agent` login, from the keychain or from `~/.grok/auth.json` — no separate sign-in. |
-| **Codex** | official | Using the local Codex sign-in. Shows the 5-hour and weekly limits when available, plus extra limit windows when the account has them. |
+| **Codex** | official | Reads the local Codex account’s limits. If the web endpoint returns an HTML 403 page, Codenotch asks the installed Codex CLI for the same profile’s primary and secondary limits via `account/rateLimits/read`. Extra limits and reset credits require the web endpoint. |
 | **DeepSeek Platform** | derived from official Platform responses | Explicit sign-in in Codenotch's own WKWebView, then the Platform account summary and API-key/model usage endpoints. Shows funded/spent balance, 30-day tokens/cost, requests and API-key count. |
 | **DeepSeek Harness** | official API balance + local session transcripts | Queries `GET https://api.deepseek.com/user/balance` with `DEEPSEEK_API_KEY` from `~/.dsh/.credentials.yaml` and sums cumulative transcripts in `~/.dsh/sessions`. Shows prepaid credit usage (`Credits`), scaling funded balance dynamically above `$2.00` USD and reporting 100% used when credits are depleted. Configurable note format (`remaining`, `spent`, `compact`) in Settings. See [DeepSeek Harness details](docs/providers/deepseek-harness.md). |
 | **Antigravity** | official where licensed, otherwise a request count | Antigravity's local language server first, then Google's quota endpoint; a plain count when neither will answer for the account. |
@@ -104,11 +117,13 @@ wire-level details.
 | **OpenCode** | official | The Go plan's official usage endpoint, called with the `oc_sk_` console key OpenCode stores at `auth.json` `"opencode"` when that key is present. A leftover `opencode-go` `sk-` key is not used in that case. |
 | **Command Code** | official | The GOAT plan's `/alpha` billing endpoints, with the key the Command Code app writes to `~/.commandcode/auth.json`. Further accounts are read from `~/.commandcode-<slug>` homes. |
 | **GitHub Copilot** | official | GitHub's Copilot quota endpoint, authenticated with the GitHub CLI session already on the Mac (`gh auth login`). |
-| **Kimi** | official | The Kimi Code CLI session in `~/.kimi-code/credentials/kimi-code.json`, against the same `/usages` endpoint the CLI's `/usage` asks. Shows the 5-hour rate window, weekly or monthly quotas, and Kimi K model quotas. |
+| **Kimi** | official | Reads the managed provider in `~/.kimi-code/config.toml` to select `credentials/kimi-code.json` or `credentials/kimi-code-env-*.json` and the matching `/usages` endpoint on `api.kimi.com` or `api.kimi.ai`. When the session expires, Codenotch runs the CLI’s `bin/kimi provider list` so Kimi can renew its own session. |
 | **Kiro** | official | The kiro-cli session already on this Mac, against the same `/usage` that command prints. Shows monthly credits. Further accounts are read from `~/.kiro-<slug>` homes. |
 | **Amp** | official subscription percentages; derived free-allowance percentage | The Amp CLI login in `~/.local/share/amp/secrets.json`, against Amp's `userDisplayBalanceInfo` endpoint. Shows Agent and Orb usage, or the Free allowance and replenishment rate. See [Amp details](docs/providers/amp.md). |
 | **Apify** | official | The `apify login` session already on this Mac (`~/.apify/auth.json`, or the token the CLI keeps in the keychain), or a token pasted in Settings or exported as `APIFY_TOKEN`, against the `/v2/users/me/limits` endpoint the Console's Billing page draws from. Shows this cycle's platform spend against the account's monthly usage limit. See [Apify details](docs/providers/apify.md). |
 | **Venice** | official | A Venice API key, pasted in Settings or exported as `VENICE_API_KEY`, against the `/api/v1/api_keys/rate_limits` endpoint. Shows the prepaid balance (USD, with DIEM and bundled credits in the detail line); there is no cap to measure against, so the ring fills only when every balance is gone. |
+| **TeamoRouter** | official | A TeamoRouter API key, pasted in Settings, exported as `TEAMOROUTER_API_KEY` (or `TEAMO_API_KEY`), or borrowed from Claude Code / OpenCode configured for `teamorouter.com`, against `/v1/billing/balance` and `/v1/billing/costs`. Shows the prepaid balance (filling the ring only when depleted) and 30-day spend. |
+| **bf16.ai** | official | A bf16.ai API key, pasted in Settings or exported as `BF16_API_KEY`, against the `/v1/me` endpoint. Shows the prepaid USD balance (with any reserved hold in the detail line), active concurrency, and tier; there is no cap to measure against, so the ring fills only when the balance reaches zero. |
 | **Kilo** | official | The Kilo CLI's own sign-in (`~/.local/share/kilo/auth.json`), against the same coding-plan quota and balance endpoints the CLI asks. Shows the plan's quota windows and the credit balance. |
 | **Custom endpoints** | provider-reported or manual | Configure OpenAI-compatible, Anthropic Messages, or Google Gemini model discovery. Usage can be entered manually or read from a configured JSON endpoint; successful readings are kept locally as a daily hover graph. |
 
@@ -318,6 +333,11 @@ Settings → Appearance puts the current edge back in the middle.
 At rest it is a small pill on the screen edge that unfolds when the pointer
 reaches it — configurable in Settings to always show, or to hide entirely.
 Settings live in an orb below the notch: an arc at rest, a gear on hover.
+
+While a full-screen app is in front, the notch folds to that pill by itself.
+**Auto-hide → Hide on full-screen** takes it off the screen instead, with no
+pill on the edge and no peek over the film, and brings it back when you leave
+full screen. The sound when a session ends still plays.
 
 Clicking the notch while it is open keeps it open, so it stays put while you
 read it; clicking it again lets it fold away as usual. That click has to land

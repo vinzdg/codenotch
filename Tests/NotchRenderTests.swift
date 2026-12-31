@@ -867,7 +867,7 @@ final class EdgeArrivalTests: XCTestCase {
 /// "Always show" is a standing choice, and clicking the notch must not quietly
 /// undo it.
 ///
-/// It was held in `isPinned` — the same flag a click on the notch toggles. So
+/// It was held in `isPinned` — the same flag a click on the notch toggled. So
 /// clicking anywhere on the bar that was not a ring or the settings orb turned
 /// the flag off, the notch started folding on the way out, and Settings went on
 /// saying "Always show". Reported as: it sometimes reverts to show-on-hover.
@@ -875,53 +875,42 @@ final class EdgeArrivalTests: XCTestCase {
 final class AlwaysShowTests: XCTestCase {
     func testClickingTheNotchDoesNotUndoAlwaysShow() {
         let controller = NotchWindowController()
+        controller.relocate(on: SyntheticNSScreen(number: 926))
+        defer { controller.stop() }
         controller.apply(.alwaysShow)
 
-        controller.togglePinned()   // a click on the bar
+        controller.handleClick(at: .zero)
         XCTAssertTrue(controller.model.isAlwaysOn,
                       "a click downgraded Always show to hover")
         XCTAssertTrue(controller.model.isExpanded)
-        XCTAssertTrue(controller.model.isPinned)
+        XCTAssertFalse(controller.model.isPinned)
     }
 
     /// However many times. The report said "sometimes", which is what a toggle
     /// looks like from outside.
     func testItSurvivesRepeatedClicks() {
         let controller = NotchWindowController()
+        controller.relocate(on: SyntheticNSScreen(number: 927))
+        defer { controller.stop() }
         controller.apply(.alwaysShow)
 
-        for _ in 0..<5 { controller.togglePinned() }
+        for _ in 0..<5 { controller.handleClick(at: .zero) }
         XCTAssertTrue(controller.model.isAlwaysOn)
         XCTAssertTrue(controller.model.isExpanded)
     }
 
-    /// The transient pin still works where it is the only thing holding the
-    /// notch open — that is what clicking is *for* in hover mode.
-    func testAPinInHoverModeIsStillATogggle() {
+    func testHidingSuspendsThePinUntilHoverReturns() {
         let controller = NotchWindowController()
-        controller.apply(.onHover)
-
-        XCTAssertFalse(controller.model.isPinned)
-
-        controller.togglePinned()
-        XCTAssertTrue(controller.model.isPinned, "clicking no longer pins")
-        controller.togglePinned()
-        XCTAssertFalse(controller.model.isPinned, "clicking no longer unpins")
-    }
-
-    /// And so does hiding — a pinned notch that is ordered out still counts as
-    /// held open, and would refuse to fold if it came back.
-    func testHidingClearsBothHolds() {
-        let controller = NotchWindowController()
-        controller.apply(.alwaysShow)
-
-        // Both holds on at once (an edge case of clicking while always-on)
-        controller.togglePinned()
+        controller.apply(keepOpen: .always, sessionActive: false)
+        XCTAssertTrue(controller.model.isPinned)
 
         controller.apply(.hidden)
-
         XCTAssertFalse(controller.model.isPinned)
         XCTAssertFalse(controller.model.isExpanded)
+
+        controller.apply(.onHover)
+        XCTAssertTrue(controller.model.isPinned)
+        XCTAssertTrue(controller.model.isExpanded)
     }
 
     /// The bug: `tickClock` counted `isExpanded` as "a card is being read", and
@@ -964,40 +953,30 @@ final class AlwaysShowTests: XCTestCase {
             "a hovered card stopped getting the clock")
     }
 
-    /// Switching to hover has to clear a pin left over from before, or the
-    /// notch stays open and the new choice looks ignored.
-    func testSwitchingToHoverClearsAStalePin() {
+    func testSwitchingToHoverWithoutAHoldFolds() {
         let controller = NotchWindowController()
         controller.apply(.alwaysShow)
-        controller.togglePinned()
-
-        // Changing to hover should wipe the pin and close the notch.
         controller.apply(.onHover)
 
         XCTAssertFalse(controller.model.isPinned)
         XCTAssertFalse(controller.model.isExpanded)
     }
 
-    /// Coming back from hover to always-on, with a stale pin in between.
-    ///
-    /// Choosing the setting subsumes the pin, so what is left afterwards is a
-    /// notch held open by Always show and nothing else — a later click is an
-    /// ordinary pin again, and the full-screen fold is not held off in between.
-    func testAlwaysShowOutlastsAPinAndAnUnpin() {
+    func testAlwaysShowStillAutoHidesWithASavedPin() {
         let controller = NotchWindowController()
-        controller.apply(.onHover)
-
-        controller.togglePinned()      // pinned by hand
+        controller.apply(keepOpen: .always, sessionActive: false)
         XCTAssertTrue(controller.model.isPinned)
 
-        controller.apply(.alwaysShow)  // then chosen in Settings
-        XCTAssertFalse(controller.model.isPinned,
-                       "the setting subsumes the pin; a stale one would hold the full-screen fold off")
-        XCTAssertTrue(controller.model.isExpanded)
-
-        controller.togglePinned()      // a click is a fresh pin, not an unpin
+        controller.apply(.alwaysShow)
+        XCTAssertFalse(controller.model.isPinned)
         XCTAssertTrue(controller.model.isAlwaysOn)
-        XCTAssertTrue(controller.model.isExpanded) // still stays open
+        controller.isFullScreenActive = { true }
+        controller.handleActiveSpaceOrAppChange()
+        XCTAssertFalse(controller.model.isExpanded)
+
+        controller.apply(.onHover)
+        XCTAssertTrue(controller.model.isPinned)
+        XCTAssertTrue(controller.model.isExpanded)
     }
 }
 
@@ -1006,12 +985,6 @@ final class AlwaysShowTests: XCTestCase {
 /// The pill's own hot zone is deliberately generous, since it is a small
 /// target on a screen edge, which made it easy to trip by accident: reported
 /// as "hover mode sticks open after a stray click".
-///
-/// Pinning stays exactly what a click on a notch that is *already* open does
-/// — that part is documented and unchanged. What changes is the other guard:
-/// a click that arrives before the notch has opened now just opens it, the
-/// same as the pointer arriving would, so it folds back on its own once the
-/// pointer leaves.
 @MainActor
 final class StrayClickPinTests: XCTestCase {
     func testAClickOnAFoldedNotchOpensWithoutPinning() {
@@ -1038,7 +1011,7 @@ final class StrayClickPinTests: XCTestCase {
     /// screen edge, a click aimed at one lands beside it easily, and a click
     /// that missed used to pin the notch. `isPinned` is drawn nowhere, so the
     /// notch stopped folding with nothing on screen to say why or how to undo
-    /// it. Keep open lives on the right-click menu, which names it.
+    /// it. Always keep open lives on the right-click menu, which names it.
     func testAClickThatMissesTheRingsOnAnOpenNotchDoesNotPin() {
         let controller = NotchWindowController()
         controller.show()
@@ -1050,19 +1023,6 @@ final class StrayClickPinTests: XCTestCase {
         for _ in 0..<3 { controller.handleClick(at: .zero) }
 
         XCTAssertFalse(controller.model.isPinned, "a click that missed the rings locked the notch open")
-    }
-
-    /// The menu still pins, so the gesture's removal took nothing away.
-    func testTheMenuStillPins() {
-        let controller = NotchWindowController()
-        controller.show()
-        defer { controller.stop() }
-        controller.apply(.onHover)
-
-        controller.togglePinned()
-        XCTAssertTrue(controller.model.isPinned)
-        controller.togglePinned()
-        XCTAssertFalse(controller.model.isPinned)
     }
 }
 

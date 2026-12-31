@@ -15,25 +15,38 @@ actor KimiProvider: UsageProvider {
     nonisolated let glyph = ProviderGlyph.kimi
 
     private let session: URLSession
-    private let authURL: URL
+    private nonisolated let home: URL
+    private var lastRenewal: Date?
 
-    init(session: URLSession = .shared, authURL: URL = KimiCredentials.authURL) {
+    init(session: URLSession = .shared, home: URL = KimiCredentials.home) {
         self.session = session
-        self.authURL = authURL
+        self.home = home
     }
 
     nonisolated var signInRoute: SignInRoute {
         .command("kimi", name: "Kimi", install: URL(string: "https://moonshotai.github.io/kimi-cli/en/guides/getting-started.html"))
     }
 
-    nonisolated func account() -> ProviderAccount? { KimiCredentials.account() }
+    nonisolated func account() -> ProviderAccount? {
+        guard let source = try? KimiCredentials.source(in: home) else { return nil }
+        return KimiCredentials.account(from: source.authURL)
+    }
 
     func fetchSnapshot() async throws -> ProviderSnapshot {
-        let credentials = try KimiCredentials.load(from: authURL)
-        if credentials.isExpired { throw UsageProviderError.credentialExpired }
+        let source = try KimiCredentials.source(in: home)
+        var credentials = try KimiCredentials.load(from: source.authURL)
+        if credentials.isExpired {
+            if lastRenewal.map({ Date().timeIntervalSince($0) >= 300 }) ?? true {
+                lastRenewal = Date()
+                await askCLIToRenew()
+            }
+            guard let renewed = try? KimiCredentials.load(from: source.authURL), !renewed.isExpired,
+                  (try? KimiCredentials.source(in: home)) == source
+            else { throw UsageProviderError.credentialExpired }
+            credentials = renewed
+        }
 
-        let body = try await fetch(token: credentials.accessToken)
-        Log.usage.debug("kimi usages -> \(body.prefix(400), privacy: .public)")
+        let body = try await fetch(token: credentials.accessToken, endpoint: source.endpoint)
         let read = try KimiUsage.read(fromJSON: body)
 
         let headlineID = read.windows.first(where: { $0.id == "rolling" })?.id
@@ -56,13 +69,43 @@ actor KimiProvider: UsageProvider {
         )
     }
 
-    private func fetch(token: String) async throws -> String {
-        var request = URLRequest(url: KimiUsage.endpoint)
+    /// Listing providers lets Kimi Code 2.x renew an expired session itself.
+    /// No prompt, model request, or refresh token handling in Codenotch.
+    private func askCLIToRenew() async {
+        let binary = home.appendingPathComponent("bin/kimi")
+        guard FileManager.default.isExecutableFile(atPath: binary.path) else { return }
+        let process = Process()
+        process.executableURL = binary
+        process.arguments = ["provider", "list"]
+        process.currentDirectoryURL = FileManager.default.temporaryDirectory
+        var env = ProcessInfo.processInfo.environment
+        env["KIMI_CODE_HOME"] = home.path
+        process.environment = env
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            process.terminationHandler = { _ in done.resume() }
+            do {
+                try process.run()
+                DispatchQueue.global().asyncAfter(deadline: .now() + 10) {
+                    if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+                }
+            } catch {
+                done.resume()
+            }
+        }
+    }
+
+    private func fetch(token: String, endpoint: URL) async throws -> String {
+        var request = URLRequest(url: endpoint)
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1"
+        request.setValue("Codenotch/\(version)", forHTTPHeaderField: "User-Agent")
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.timeoutInterval = 15
 
-        Log.usage.debug("GET api.kimi.com/coding/v1/usages")
+        Log.usage.debug("GET \(endpoint.absoluteString, privacy: .public)")
         let (data, response) = try await session.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         Log.usage.debug("kimi usages endpoint answered \(status)")

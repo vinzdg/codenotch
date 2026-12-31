@@ -64,6 +64,9 @@ pub struct Config {
     pub claude_profiles: Vec<ClaudeProfileConfig>,
     #[serde(default)]
     pub antigravity_profiles: Vec<AntigravityProfileConfig>,
+    /// Explicit account switches, keyed by item id. Only the original Codex home defaults on.
+    #[serde(default)]
+    pub codex_profiles: BTreeMap<String, bool>,
     /// off | left | right; an owned child window on the primary Windows taskbar.
     #[serde(default = "default_taskbar_mode")]
     pub taskbar_mode: String,
@@ -103,6 +106,9 @@ pub struct Config {
     /// window grows and its WebView zooms, so the rings, text and hover card keep their proportions.
     #[serde(default = "default_scale")]
     pub scale: f64,
+    /// Which limit the main ring and its figure read where a provider has both: "5h" or "weekly".
+    #[serde(default = "default_headline_limit")]
+    pub headline_limit: String,
     /// Where the weekly limit gets a ring of its own: "off", "inside" or "outside".
     #[serde(default = "default_weekly_ring")]
     pub weekly_ring: String,
@@ -111,6 +117,14 @@ pub struct Config {
     /// `weekly_ring` is not "off". Off by default: an extra visual change nobody asked for.
     #[serde(default)]
     pub weekly_ring_dashed: bool,
+    /// false = no arc inside the rings while an agent works or waits (#639). The card still lists
+    /// what is running.
+    #[serde(default = "yes")]
+    pub show_activity: bool,
+    /// true = the Claude and Codex cards add what the last 30 days would have cost at API prices
+    /// (`costs.rs`). Off by default: it reads every session log and fetches a price list once a day.
+    #[serde(default)]
+    pub show_costs: bool,
     /// How a usage ring changes colour: "hard_step" or "ramp".
     #[serde(default = "default_color_transition")]
     pub color_transition: String,
@@ -290,6 +304,9 @@ impl Config {
 fn default_scale() -> f64 {
     1.0
 }
+fn default_headline_limit() -> String {
+    "5h".into()
+}
 fn default_weekly_ring() -> String {
     "off".into()
 }
@@ -335,6 +352,14 @@ where
         .flatten()
         .and_then(|value| value.as_str().map(theme_or_system))
         .unwrap_or_else(default_theme))
+}
+
+/// The shorter limit leads unless the week was asked for by name.
+pub fn headline_limit_or_5h(value: &str) -> String {
+    match value {
+        "weekly" => value.to_string(),
+        _ => default_headline_limit(),
+    }
 }
 
 /// A second arc changes how every reading looks, so an unreadable value means off rather than a
@@ -449,6 +474,7 @@ impl Default for Config {
         Self {
             claude_profiles: Vec::new(),
             antigravity_profiles: Vec::new(),
+            codex_profiles: BTreeMap::new(),
             taskbar_mode: default_taskbar_mode(),
             port: default_port(),
             lang: default_lang(),
@@ -461,8 +487,11 @@ impl Default for Config {
             notch_edge: default_notch_edge(),
             notch_monitor: None,
             scale: default_scale(),
+            headline_limit: default_headline_limit(),
             weekly_ring: default_weekly_ring(),
             weekly_ring_dashed: false,
+            show_activity: true,
+            show_costs: false,
             color_transition: default_color_transition(),
             watch_limit: default_watch_limit(),
             critical_limit: default_critical_limit(),
@@ -577,6 +606,7 @@ pub fn load() -> Config {
 
     // The old slider's 40–100 %, or a hand-edited file, lands on one of the three sizes
     cfg.scale = snap_scale(cfg.scale);
+    cfg.headline_limit = headline_limit_or_5h(&cfg.headline_limit);
     cfg.weekly_ring = weekly_ring_or_off(&cfg.weekly_ring);
     cfg.color_transition = color_transition_or_step(&cfg.color_transition);
     cfg.theme = theme_or_system(&cfg.theme);
@@ -730,7 +760,7 @@ pub fn save_checked(cfg: &Config) -> Result<(), String> {
 }
 
 /// Hooks read this file during startup and settings changes. Never expose a truncated JSON file.
-fn write_atomic(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_atomic(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -753,7 +783,7 @@ mod tests {
     use super::{
         antialias_border_or_default, antialias_internal_or_default, carry_shared_position, clamp_critical_limit,
         clamp_watch_limit, color_transition_or_step, keep_open_on_upgrade, snap_scale, theme_or_system,
-        weekly_ring_or_off, without_bom, Config, shown_providers, TraySlot,
+        headline_limit_or_5h, weekly_ring_or_off, without_bom, Config, shown_providers, TraySlot,
     };
 
     #[test]
@@ -893,6 +923,15 @@ mod tests {
         assert_eq!(snap_scale(1.0), 1.0);
         assert_eq!(snap_scale(1.2), 1.25);
         assert_eq!(snap_scale(3.0), 1.25);
+    }
+
+    #[test]
+    fn the_main_ring_reads_the_short_limit_unless_the_week_is_chosen() {
+        assert_eq!(Config::default().headline_limit, "5h");
+        assert_eq!(serde_json::from_str::<Config>("{}").unwrap().headline_limit, "5h");
+        assert_eq!(headline_limit_or_5h("weekly"), "weekly");
+        assert_eq!(headline_limit_or_5h("Weekly"), "5h");
+        assert_eq!(headline_limit_or_5h(""), "5h");
     }
 
     #[test]

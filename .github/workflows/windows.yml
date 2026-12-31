@@ -60,6 +60,9 @@ jobs:
       - name: Test notch percentage text
         run: node scripts/test-notch-pct.cjs
 
+      - name: Test which limit the ring and its percentage read
+        run: node --test test-ring-limit.cjs
+
       - name: Test usage pace deficit
         run: node --test test-deficit.cjs
 
@@ -68,6 +71,18 @@ jobs:
 
       - name: Test Linux notch hover and contour
         run: node --test scripts/test-linux-notch.cjs
+
+      - name: Test the working arc
+        run: node --test scripts/test-activity-arc.cjs
+
+      - name: Test that every ring fits
+        run: node --test scripts/test-notch-fit.cjs
+
+      - name: Test the pinned card
+        run: node --test scripts/test-card-pin.cjs
+
+      - name: Test the spending figures on the card
+        run: node --test scripts/test-costs-card.cjs
 
       - uses: actions/setup-node@v6
         with:
@@ -96,8 +111,8 @@ jobs:
       - name: Test
         run: cargo test --locked
 
-      - name: Test Codex headline selection
-        run: node --test test-codex-headline.cjs
+      - name: Test Codex headline selection and account controls
+        run: node --test test-codex-headline.cjs test-codex-notch.cjs test-codex-settings.cjs
 
       # Reported rather than enforced: the crate already carries warnings, and
       # failing on them would hold every change hostage to that cleanup.

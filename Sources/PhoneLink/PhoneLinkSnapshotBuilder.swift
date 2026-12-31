@@ -8,7 +8,8 @@ struct PhoneLinkSnapshotBuilder {
         let drawn = AppDelegate.drawn(store.snapshots,
                                       weekly: preferences.weeklyHeadline,
                                       paced: preferences.claudeDailyPaceRing,
-                                      fullest: preferences.fullestLimitHeadline)
+                                      fullest: preferences.fullestLimitHeadline,
+                                      openCodeRingPeriod: preferences.openCodeRingPeriod)
         return build(
             snapshots: drawn.map { Costs.decorate($0) },
             sessions: fleet.sessions,

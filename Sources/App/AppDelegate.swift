@@ -42,9 +42,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var resetWatcher: UsageResetWatcher?
     private var limitWatcher: UsageLimitWatcher?
     private var statusItem: StatusItemController?
-    /// Keeps the Claude keychain token from ageing out on a Mac where the CLI
+    /// Keeps each Claude keychain token from ageing out on a Mac where the CLI
     /// is never run by hand. See `ClaudeTokenRefresher`.
-    private var tokenRefresher: ClaudeTokenRefresher?
+    private var tokenRefreshers: [ClaudeTokenRefresher] = []
+    /// Keeps each Codex profile's `auth.json` from ageing out. See `CodexTokenRefresher`.
+    private var codexTokenRefresher: CodexTokenRefresher?
+    private var refresherCancellables = Set<AnyCancellable>()
     private var cancellables = Set<AnyCancellable>()
     /// Turns the monitors' running commentary into the one event worth
     /// interrupting for: an agent that has just stopped working.
@@ -90,16 +93,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The snapshots as the rings draw them: the vendor's own, with the weekly
     /// window leading where that is switched on, the fullest limit over that
-    /// where it is, and the daily pace laid over both where it is. One place, so the notch and the phone agree on what a
-    /// ring means. The menu bar and the alert watchers are deliberately fed the
-    /// vendor's own order instead — see their sink.
+    /// where it is, OpenCode's per-provider period over both when explicitly
+    /// chosen, and the daily pace laid over Claude where it is. One place, so
+    /// the notch and the phone agree on what a ring means. The menu bar and the
+    /// alert watchers are deliberately fed the vendor's own order instead — see
+    /// their sink.
     static func drawn(_ snapshots: [ProviderSnapshot], weekly: Bool, paced: Bool,
-                      fullest: Bool)
+                      fullest: Bool,
+                      openCodeRingPeriod: OpenCodeRingPeriod = .default)
     -> [ProviderSnapshot] {
         DailyPace.apply(
-            to: FullestHeadline.apply(
-                to: WeeklyHeadline.apply(to: snapshots, enabled: weekly),
-                enabled: fullest),
+            to: OpenCodeHeadline.apply(
+                to: FullestHeadline.apply(
+                    to: WeeklyHeadline.apply(to: snapshots, enabled: weekly),
+                    enabled: fullest),
+                period: openCodeRingPeriod),
             enabled: paced)
     }
 
@@ -186,7 +194,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // gateway answers a `tp-` key only for inference, so the quota is
             // read off the platform console with the browser session, exactly
             // as QianwenAI's is — no usage API, a signed-in WebView.
-            let mimo = WebSessionProvider(site: Sites.mimo)
+            // The account balance, read with an API key, joins it on the same ring.
+            let mimoWeb = WebSessionProvider(site: Sites.mimo)
+            let mimo = MiMoProvider(web: mimoWeb)
             // Qwen.ai's Plus/Pro credits live on the chat console's entitlement
             // service, readable only with the web session — the same kind of
             // signed-in WebView as QianwenAI and MiMo, never the CLI's token.
@@ -202,7 +212,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.miniMaxWeb = miniMaxWeb
             // DeepSeek's ring is DeepSeekProvider, which reads either this
             // sign-in or an API key, so the WebView is not a ring of its own.
-            let webProviders: [WebSessionProvider] = [qianwen, mimo, qwenAI, qoder]
+            let webProviders: [WebSessionProvider] = [qianwen, mimoWeb, qwenAI, qoder]
 
             // Cursor reads the editor's session, or cursor-agent's if the
             // editor is missing — never a browser one: signing into
@@ -248,7 +258,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 + commandCodeProfiles.map { CommandCodeProvider(profile: $0) }
                 + [GitHubCopilotProvider(), KimiProvider()]
                 + kiroProfiles.map { KiroProvider(profile: $0) }
-                + [AmpProvider(), ApifyProvider(), VeniceProvider(), KiloProvider(), HiggsfieldProvider(), KreaProvider(),
+                + [AmpProvider(), ApifyProvider(), VeniceProvider(), TeamoRouterProvider(), BF16Provider(), KiloProvider(), HiggsfieldProvider(), KreaProvider(),
                    MistralProvider(), MuseLocalProvider(),
                    OllamaLocalProvider(endpoint: URL(string: preferences.ollamaEndpoint)!),
                    LMStudioLocalProvider(endpoint: URL(string: preferences.lmstudioEndpoint)!),
@@ -269,7 +279,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     return [manual as UsageProvider]
                 }()
                 + [DeepSeekProvider(web: deepSeek)]
-                + webProviders
+                + webProviders.map { $0 === mimoWeb ? mimo as UsageProvider : $0 }
                 + customProviders
                 + remoteProviders
                 + [TasksProvider()]
@@ -334,7 +344,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             qianwen.onAuthenticated = { [weak store] in
                 store?.providerAuthenticationChanged(providerID: "qianwenai")
             }
-            mimo.onAuthenticated = { [weak store] in
+            mimoWeb.onAuthenticated = { [weak store] in
                 store?.providerAuthenticationChanged(providerID: "mimo")
             }
             qoder.onAuthenticated = { [weak store] in
@@ -622,6 +632,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             statusItem.autoOrders = preferences.ringOrder == .remaining
             statusItem.reading = preferences.menuBarReading
             statusItem.visualMode = preferences.menuBarVisualMode
+            statusItem.colouredLogos = preferences.colouredLogos
+            statusItem.codexLogo = preferences.codexLogo
             statusItem.watchLimit = preferences.watchLimit
             statusItem.criticalLimit = preferences.criticalLimit
             statusItem.activityStyle = preferences.menuBarActivityStyle
@@ -699,6 +711,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 .sink { [weak statusItem] in statusItem?.reading = $0 }
                 .store(in: &cancellables)
 
+            preferences.$colouredLogos
+                .removeDuplicates()
+                .receive(on: DispatchQueue.main)
+                .sink { [weak statusItem] in statusItem?.colouredLogos = $0 }
+                .store(in: &cancellables)
+
+            preferences.$codexLogo
+                .removeDuplicates()
+                .receive(on: DispatchQueue.main)
+                .sink { [weak statusItem] in statusItem?.codexLogo = $0 }
+                .store(in: &cancellables)
+
             preferences.$menuBarVisualMode
                 .removeDuplicates()
                 .receive(on: DispatchQueue.main)
@@ -709,16 +733,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 .removeDuplicates()
                 .receive(on: DispatchQueue.main)
                 .sink { [weak statusItem] in statusItem?.activityStyle = $0 }
-                .store(in: &cancellables)
-
-            preferences.$notchVisibility
-                .receive(on: RunLoop.main)
-                .sink { [weak fleet] in fleet?.apply($0) }
-                .store(in: &cancellables)
-
-            preferences.$keepOpenWhileSessionActive
-                .receive(on: RunLoop.main)
-                .sink { [weak fleet] in fleet?.apply(keepOpenWhileSessionActive: $0) }
                 .store(in: &cancellables)
 
             preferences.$autoHideMode
@@ -907,6 +921,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 .sink { [weak fleet] in fleet?.apply(weeklyRingDashed: $0) }
                 .store(in: &cancellables)
 
+            preferences.$showUsageCadence
+                .receive(on: RunLoop.main)
+                .sink { [weak fleet] in fleet?.apply(showUsageCadence: $0) }
+                .store(in: &cancellables)
+
             preferences.$weeklyReading
                 .receive(on: RunLoop.main)
                 .sink { [weak fleet] in fleet?.apply(weeklyReading: $0) }
@@ -1040,23 +1059,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Auto-order rides along after the derivations, so "most left"
             // means the window actually leading each ring.
             // The preferences ride as one publisher: `combineLatest` takes four
-            // publishers at most, and the snapshots plus the five display
-            // choices are six, so the two ring-lead choices are nested.
+            // publishers at most, so the ring-lead choices are nested.
+            let headlineOptions = preferences.$weeklyHeadline.combineLatest(
+                preferences.$fullestLimitHeadline,
+                preferences.$openCodeRingPeriod)
             let displayOptions = preferences.$claudeDailyPaceRing.combineLatest(
-                preferences.$weeklyHeadline.combineLatest(preferences.$fullestLimitHeadline),
+                headlineOptions,
                 preferences.$ringOrder, preferences.$hideDepletedAccounts)
             store.$notchSnapshots
                 .combineLatest(displayOptions)
                 .receive(on: RunLoop.main)
                 .sink { [weak fleet] snapshots, options in
-                    let (paced, (weekly, fullest), order, hideDepleted) = options
+                    let (paced, (weekly, fullest, openCodePeriod), order, hideDepleted) = options
                     // Before the derivations: the daily pace ring is advisory,
                     // not a spending gate, and judging off it would hide an
                     // account that overspent today's share while the session
                     // still has room.
                     let usable = hideDepleted ? snapshots.filter { !$0.isDepleted } : snapshots
                     var drawn = Self.drawn(usable, weekly: weekly, paced: paced,
-                                           fullest: fullest)
+                                           fullest: fullest,
+                                           openCodeRingPeriod: openCodePeriod)
                     switch order.canonical {
                     case .deficit:   drawn = ProviderOrder.byBurnDeficit(drawn, now: Date())
                     case .expiring:  drawn = ProviderOrder.byExpiringFirst(drawn, now: Date())
@@ -1135,30 +1157,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // step over that pid, so it never reaches the notch and never counts as
         // work in progress.
         //
-        // Only the default profile is renewed. The command writes whichever
-        // directory `CLAUDE_CONFIG_DIR` names, so a second profile would need
-        // that passed through — behaviour nobody has been able to try on a Mac
-        // with two of them, and an unverified guess is worse here than a ring
-        // that ages the way it already does.
-        if let defaultProvider = claudeProviders.first(where: { $0.profile.slug == nil }) {
-            let refresher = ClaudeTokenRefresher(
-                expiry: { await defaultProvider.tokenExpiry },
-                reload: { await defaultProvider.reloadTokenExpiry() }
-            )
-            // The one place the failure becomes visible. The store carries the
-            // fact; nothing here retries, and the warning clears itself the
-            // moment a reading comes back.
-            refresher.$outcome
-                .receive(on: RunLoop.main)
-                .sink { [weak self] outcome in
-                    guard case .failed = outcome else { return }
-                    self?.store?.reportRenewalFailed(providerID: defaultProvider.id)
-                }
-                .store(in: &cancellables)
-
-            refresher.start()
-            tokenRefresher = refresher
-        }
+        // Every profile is renewed. The command writes whichever directory
+        // `CLAUDE_CONFIG_DIR` names, so each profile's refresher passes its own;
+        // the default profile passes none. Without this a second login that sat
+        // unused for a few hours aged out and its ring stopped moving.
+        rebuildTokenRefreshers()
         let monitors = buildMonitors(preferences: preferences)
         applyCodedock()
         let activity = ActivityCoordinator(monitors: monitors) { [weak self, weak fleet] id, sessions in
@@ -1290,12 +1293,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fleet.apply(typographyScale: preferences.fontSizeOption.scale)
         fleet.apply(weeklyRing: preferences.weeklyRing)
         fleet.apply(weeklyRingDashed: preferences.weeklyRingDashed)
+        fleet.apply(showUsageCadence: preferences.showUsageCadence)
         fleet.apply(showsNotchReadings: preferences.showsNotchReadings)
         fleet.apply(weeklyReading: preferences.weeklyReading)
         fleet.apply(showsRemainingInNotch: preferences.showsRemainingInNotch)
         fleet.apply(shutRingsWhenSpent: preferences.shutRingsWhenSpent)
         fleet.apply(autoHideMode: preferences.autoHideMode)
-        fleet.apply(keepOpenWhileSessionActive: preferences.keepOpenWhileSessionActive)
+        fleet.bindVisibility(to: preferences)
         fleet.apply(surfaceStyle:preferences.notchSurfaceStyle)
         fleet.apply(deepSeekPricingEnabled: preferences.deepSeekPricingEnabled)
         fleet.apply(deepSeekPricingSchedule: preferences.deepSeekPricingSchedule)
@@ -1374,16 +1378,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // and by its scratch directory, whether or not a token refresher runs
         // below. Without this the probe showed as a `busy` session, vanished,
         // and was announced as a turn that finished.
-        let refresher = tokenRefresher
         for monitor in claudeMonitors {
-            monitor.ignoredPIDs = { [weak refresher] in
+            monitor.ignoredPIDs = { [weak self] in
                 var pids = ClaudeUsageCLI.runningPIDs
-                if let pid = refresher?.launchedPID { pids.insert(pid) }
+                for refresher in self?.tokenRefreshers ?? [] {
+                    if let pid = refresher.launchedPID { pids.insert(pid) }
+                }
                 return pids
             }
             monitor.ignoredWorkingDirectories = [ClaudeUsageCLI.scratchLocation().path]
         }
         return monitors
+    }
+
+    @MainActor
+    private func rebuildTokenRefreshers() {
+        tokenRefreshers.forEach { $0.stop() }
+        codexTokenRefresher?.stop()
+        refresherCancellables.removeAll()
+
+        let refreshers = claudeProviders.map { provider in
+            ClaudeTokenRefresher(
+                expiry: { await provider.tokenExpiry },
+                reload: { await provider.reloadTokenExpiry() },
+                configDirectory: provider.profile.slug == nil ? nil : provider.profile.configDirectory
+            )
+        }
+        for (provider, refresher) in zip(claudeProviders, refreshers) {
+            // The one place the failure becomes visible. The store carries the
+            // fact; nothing here retries, and the warning clears itself the
+            // moment a reading comes back.
+            refresher.$outcome
+                .receive(on: RunLoop.main)
+                .sink { [weak self] outcome in
+                    guard case .failed = outcome else { return }
+                    self?.store?.reportRenewalFailed(providerID: provider.id)
+                }
+                .store(in: &refresherCancellables)
+
+            refresher.start()
+        }
+        tokenRefreshers = refreshers
+
+        let codexRefresher = CodexTokenRefresher(profiles: codexProfiles)
+        codexRefresher.start()
+        codexTokenRefresher = codexRefresher
     }
 
     /// Re-discover local profile directories and configured profiles without
@@ -1432,6 +1471,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.disconnected = preferences.disconnectedIDs(among: allIDs)
         store.syncProfileProviders(incoming)
 
+        rebuildTokenRefreshers()
         let monitors = buildMonitors(preferences: preferences)
         applyCodedock()
         activityCoordinator?.syncMonitors(monitors)
@@ -1666,7 +1706,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ollamaRelay?.configure(enabled: false, endpoint: OllamaEndpoint.defaultAddress)
         lmstudioMetrics?.stop()
         omlxMetrics?.stop()
-        tokenRefresher?.stop()
+        tokenRefreshers.forEach { $0.stop() }
+        codexTokenRefresher?.stop()
         piResponseMonitor?.stop()
         store?.stop()
         openCodeActivityBridge?.stop()

@@ -16,7 +16,7 @@ function pointerPage(isLinux=true){
   const context=vm.createContext({
     window:{},isLinux,pointerIn:false,dragging:false,hideTimer:17,
     clearTimeout:id=>calls.push(['cancel',id]),unfold:()=>calls.push(['open']),
-    setHovered:value=>calls.push(['handle',value]),hideCard:()=>calls.push(['close']),
+    setHovered:value=>calls.push(['handle',value]),restCard:()=>calls.push(['close']),
     scheduleFold:()=>calls.push(['fold']),
   });
   vm.runInContext(pointer,context);

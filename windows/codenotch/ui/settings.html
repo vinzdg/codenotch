@@ -95,6 +95,7 @@
   .acct{padding:9px 12px}
   .acct-line{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:24px}
   .acct-name{display:flex;align-items:center;gap:10px;min-width:0}
+  .acct-name>span:last-child{overflow-wrap:anywhere}
   .acct.off .acct-name{color:var(--text2)}
   /* A row changing group, while it slides: a card of its own above the rows and headings it crosses */
   .acc-moving{position:relative;z-index:2;background:var(--pane);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border-radius:10px;box-shadow:0 6px 18px rgba(0,0,0,.28)}
@@ -115,6 +116,22 @@
   .acct-sub{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:8px 0 0 26px;font-size:13px}
   .acct-end{display:flex;align-items:center;gap:10px;flex:none}
   .acct-end .btn{padding:3px 10px;font-size:12px}
+  #codex-dialog{width:360px;max-width:90vw;padding:18px;background:#292929;color:var(--text);border:1px solid var(--line);border-radius:12px}
+  :root[data-theme="light"] #codex-dialog{background:#fafafa}
+  #codex-dialog::backdrop{background:rgba(0,0,0,.36)}
+  #codex-dialog .sec{margin:0 0 12px}
+  #codex-name{display:block;width:100%;margin:6px 0 12px;padding:6px 8px;border-radius:6px;border:1px solid var(--text2);background:var(--group);color:inherit;font:inherit;user-select:text}
+  #codex-dialog .acct-end{justify-content:flex-end;flex-wrap:wrap}
+  #codex-error,.codex-message{font-size:12px;overflow-wrap:anywhere;user-select:text}
+  #codex-error{color:var(--danger);margin-bottom:10px}
+  .codex-message{margin-top:6px;color:var(--text2)}
+  .acct-detail.codex-same,.acct-detail.codex-outcome{overflow-wrap:anywhere}
+  .acct-detail.codex-outcome.failed{color:var(--danger)}
+  .codex-progress{display:flex;align-items:flex-start;gap:6px}
+  /* Level with the first line when the text wraps. */
+  .codex-progress .spin{flex:none;width:8px;height:8px;margin-top:calc(.5lh - 5px);border:2px solid var(--text3);border-top-color:var(--accent);border-radius:50%;animation:codex-spin .8s linear infinite}
+  @keyframes codex-spin{to{transform:rotate(360deg)}}
+  @media (prefers-reduced-motion:reduce){.codex-progress .spin{animation:none}}
   .glyph{width:16px;height:16px;display:inline-grid;place-items:center;flex:none;color:var(--text)}
   .glyph svg{width:16px;height:16px;fill:currentColor}
   .glyph img{width:16px;height:16px;border-radius:4px;display:block}
@@ -182,6 +199,18 @@
           <div class="sec" data-key="sec:off">Not connected</div>
           <div class="group" id="acc-off" data-dynamic></div>
         </div>
+        <dialog id="codex-dialog" aria-labelledby="codex-title">
+          <form id="codex-form">
+            <div class="sec" id="codex-title">Add a Codex account</div>
+            <label for="codex-name">Profile name</label>
+            <input id="codex-name" type="text" autocomplete="off" spellcheck="false" aria-describedby="codex-error" autofocus>
+            <div id="codex-error" role="alert" data-dynamic></div>
+            <div class="acct-end">
+              <button class="btn" type="button" id="codex-dismiss">Cancel</button>
+              <button class="btn" type="submit" id="codex-submit">Sign in</button>
+            </div>
+          </form>
+        </dialog>
       </section>
 
       <section class="pane" id="pane-appearance" role="tabpanel" aria-labelledby="tab-appearance" hidden>
@@ -206,13 +235,19 @@
           <div class="item cap" id="cap-size" data-dynamic></div>
           <div class="item"><span>Theme</span><span class="seg" id="seg-theme"><button data-v="system">System</button><button data-v="light">Light</button><button data-v="dark">Dark</button></span></div>
           <div class="item cap" id="cap-theme" data-dynamic></div>
+          <div class="item"><span>Ring and percentage</span><span class="seg" id="seg-headline"><button data-v="5h">5-Hour Limit</button><button data-v="weekly">Weekly Limit</button></span></div>
+          <div class="item cap" id="cap-headline" data-dynamic></div>
           <div class="item"><span>Weekly ring</span><span class="seg" id="seg-weekly"><button data-v="off">Off</button><button data-v="inside">Inside</button><button data-v="outside">Outside</button></span></div>
           <div class="item cap" id="cap-weekly" data-dynamic></div>
           <div class="item" id="row-weekly-dashed" hidden><span>Dashed weekly ring</span><button class="switch" id="sw-weekly-dashed" role="switch" aria-checked="false" aria-label="Dashed weekly ring"></button></div>
+          <div class="item"><span>Show activity on the rings</span><button class="switch" id="sw-activity" role="switch" aria-checked="false" aria-label="Show activity on the rings"></button></div>
+          <div class="item cap">An arc turns inside a ring while its agent is working, and pulses amber when it is waiting for you.</div>
           <div class="item"><span>Show remaining instead of used</span><button class="switch" id="sw-remaining" role="switch" aria-checked="false" aria-label="Show remaining instead of used"></button></div>
           <div class="item cap">The figure under each ring reads what is left — 87% instead of 13% used, the same number the card prints beside it. The rings themselves still fill by what is spent.</div>
           <div class="item"><span>Show usage pace</span><button class="switch" id="sw-pace" role="switch" aria-checked="false" aria-label="Show usage pace"></button></div>
           <div class="item cap">The card adds how far a timed window is ahead of its clock — 12% deficit means 12 points more spent than the time gone would allow.</div>
+          <div class="item"><span>Show what the work would cost</span><button class="switch" id="sw-costs" role="switch" aria-checked="false" aria-label="Show what the work would cost"></button></div>
+          <div class="item cap">The Claude and Codex cards add today, 7 days and 30 days at API prices, worked out from the logs on this computer. A subscription is not billed this way. Fetches a public price list once a day.</div>
           <div class="item aa-row">
             <div class="aa-col">
               <label for="select-antialias-border">Borders anti-aliasing</label>
@@ -412,8 +447,15 @@ const PT_BR_STATIC = {
   'Takes the least room on the edge. Readable, but not from across the desk.':'Ocupa o mínimo de espaço na borda. Legível, mas não do outro lado da mesa.',
   'The size the notch was drawn at.':'O tamanho com que o notch foi desenhado.',
   'Easier to read at a glance, and harder to ignore.':'Mais fácil de ler de relance, e mais difícil de ignorar.',
+  'Ring and percentage':'Anel e porcentagem',
+  'The ring and the figure under it read each provider\'s shorter limit, such as 5 hours. A Claude plan with only weekly limits shows the week.':'O anel e o número abaixo dele mostram o limite mais curto de cada provedor, como o de 5 horas. Um plano do Claude que só tem limites semanais mostra o semanal.',
+  'The ring and the figure under it read the weekly limit where a provider has one beside a shorter limit. The shorter one moves to the thin ring, if that is on, and stays in the hover card.':'O anel e o número abaixo dele mostram o limite semanal quando o provedor também tem um mais curto. O mais curto passa para o anel fino, se ele estiver ativado, e continua no cartão ao passar o cursor.',
   'Weekly ring':'Anel semanal',
   'Dashed weekly ring':'Anel semanal tracejado',
+  'Show activity on the rings':'Mostrar atividade nos anéis',
+  'An arc turns inside a ring while its agent is working, and pulses amber when it is waiting for you.':'Um arco gira dentro do anel enquanto o agente trabalha e pulsa em âmbar quando ele espera por você.',
+  'Show what the work would cost':'Mostrar quanto o trabalho custaria',
+  'The Claude and Codex cards add today, 7 days and 30 days at API prices, worked out from the logs on this computer. A subscription is not billed this way. Fetches a public price list once a day.':'Os cartões do Claude e do Codex mostram hoje, 7 e 30 dias a preços de API, calculados a partir dos registros deste computador. Uma assinatura não é cobrada assim. Baixa uma lista pública de preços uma vez por dia.',
   'Off':'Desativado',
   'Inside':'Dentro',
   'Outside':'Fora',
@@ -555,8 +597,15 @@ const RU_STATIC = {
   'Takes the least room on the edge. Readable, but not from across the desk.':'Занимает минимум места у края. Читается вблизи, но не издалека.',
   'The size the notch was drawn at.':'Размер, для которого была отрисована панель.',
   'Easier to read at a glance, and harder to ignore.':'Легче читать одним взглядом, но сложнее не заметить.',
+  'Ring and percentage':'Кольцо и процент',
+  'The ring and the figure under it read each provider\'s shorter limit, such as 5 hours. A Claude plan with only weekly limits shows the week.':'Кольцо и число под ним показывают более короткий лимит провайдера, например 5 часов. Если в тарифе Claude есть только недельные лимиты, показывается недельный.',
+  'The ring and the figure under it read the weekly limit where a provider has one beside a shorter limit. The shorter one moves to the thin ring, if that is on, and stays in the hover card.':'Кольцо и число под ним показывают недельный лимит, если у провайдера есть и более короткий. Короткий переходит на тонкое кольцо, если оно включено, и остаётся в карточке.',
   'Weekly ring':'Недельное кольцо', 'Off':'Выкл.', 'Inside':'Внутри', 'Outside':'Снаружи',
   'Dashed weekly ring':'Пунктирное недельное кольцо',
+  'Show activity on the rings':'Показывать активность на кольцах',
+  'An arc turns inside a ring while its agent is working, and pulses amber when it is waiting for you.':'Дуга вращается внутри кольца, пока агент работает, и мигает янтарным, когда он ждёт вас.',
+  'Show what the work would cost':'Показывать, сколько стоила бы работа',
+  'The Claude and Codex cards add today, 7 days and 30 days at API prices, worked out from the logs on this computer. A subscription is not billed this way. Fetches a public price list once a day.':'Карточки Claude и Codex показывают сегодня, 7 и 30 дней по ценам API, посчитанные по журналам на этом компьютере. Подписка так не оплачивается. Раз в день загружается открытый список цен.',
   'One ring per provider, showing the headline limit. The weekly allowance stays in the hover card.':'Одно кольцо на провайдера с основным лимитом. Недельная квота остаётся в карточке при наведении.',
   'A thinner ring for the weekly limit, drawn inside the main one. It shares the gap with the working indicator.':'Тонкое кольцо недельного лимита внутри основного. Оно делит зазор с индикатором работы.',
   'A thinner ring for the weekly limit, drawn around the main one, in the margin between the ring and the notch edge.':'Тонкое кольцо недельного лимита вокруг основного, в промежутке между кольцом и краем панели.',
@@ -650,8 +699,15 @@ const ZH_STATIC = {
   'Takes the least room on the edge. Readable, but not from across the desk.':'边缘上占得最少。能读，但隔着桌子就不行。',
   'The size the notch was drawn at.':'刘海绘制时的尺寸。',
   'Easier to read at a glance, and harder to ignore.':'一眼更好读，也更难忽视。',
+  'Ring and percentage':'圆环和百分比',
+  'The ring and the figure under it read each provider\'s shorter limit, such as 5 hours. A Claude plan with only weekly limits shows the week.':'圆环和下方的数字显示各服务较短的额度，例如 5 小时。只有每周额度的 Claude 套餐会显示每周额度。',
+  'The ring and the figure under it read the weekly limit where a provider has one beside a shorter limit. The shorter one moves to the thin ring, if that is on, and stays in the hover card.':'如果服务同时有较短的额度和每周额度，圆环和下方的数字显示每周额度。较短的额度移到细圆环（如已开启），并仍保留在提示卡里。',
   'Weekly ring':'每周圆环',
   'Dashed weekly ring':'虚线每周圆环',
+  'Show activity on the rings':'在圆环上显示活动状态',
+  'An arc turns inside a ring while its agent is working, and pulses amber when it is waiting for you.':'代理工作时圆环内有一段弧线旋转，等待你时变为琥珀色闪烁。',
+  'Show what the work would cost':'显示这些工作的费用',
+  'The Claude and Codex cards add today, 7 days and 30 days at API prices, worked out from the logs on this computer. A subscription is not billed this way. Fetches a public price list once a day.':'Claude 和 Codex 的卡片会显示今天、7 天和 30 天按 API 价格计算的费用，依据本机日志得出。订阅并不这样计费。每天获取一次公开价格表。',
   'Off':'关闭',
   'Inside':'内侧',
   'Outside':'外侧',
@@ -762,8 +818,15 @@ const ZH_HANT_STATIC = {
   'Takes the least room on the edge. Readable, but not from across the desk.':'邊緣上佔得最少。能讀，但隔著桌子就不行。',
   'The size the notch was drawn at.':'瀏海繪製時的尺寸。',
   'Easier to read at a glance, and harder to ignore.':'一眼更好讀，也更難忽視。',
+  'Ring and percentage':'圓環和百分比',
+  'The ring and the figure under it read each provider\'s shorter limit, such as 5 hours. A Claude plan with only weekly limits shows the week.':'圓環和下方的數字顯示各服務較短的額度，例如 5 小時。只有每週額度的 Claude 方案會顯示每週額度。',
+  'The ring and the figure under it read the weekly limit where a provider has one beside a shorter limit. The shorter one moves to the thin ring, if that is on, and stays in the hover card.':'如果服務同時有較短的額度和每週額度，圓環和下方的數字顯示每週額度。較短的額度移到細圓環（如已開啟），並仍保留在提示卡裡。',
   'Weekly ring':'每週圓環',
   'Dashed weekly ring':'虛線每週圓環',
+  'Show activity on the rings':'在圓環上顯示活動狀態',
+  'An arc turns inside a ring while its agent is working, and pulses amber when it is waiting for you.':'代理工作時圓環內有一段弧線旋轉，等待你時變為琥珀色閃爍。',
+  'Show what the work would cost':'顯示這些工作的費用',
+  'The Claude and Codex cards add today, 7 days and 30 days at API prices, worked out from the logs on this computer. A subscription is not billed this way. Fetches a public price list once a day.':'Claude 和 Codex 的卡片會顯示今天、7 天和 30 天依 API 價格計算的費用，依據本機記錄得出。訂閱並不這樣計費。每天取得一次公開價格表。',
   'Off':'關閉',
   'Inside':'內側',
   'Outside':'外側',
@@ -874,8 +937,15 @@ const JA_STATIC = {
   'Takes the least room on the edge. Readable, but not from across the desk.':'辺で占める場所が最小。読めますが、机の向こうからは無理です。',
   'The size the notch was drawn at.':'ノッチが本来描かれるサイズ。',
   'Easier to read at a glance, and harder to ignore.':'ひと目で読みやすく、無視しにくいサイズ。',
+  'Ring and percentage':'リングとパーセント表示',
+  'The ring and the figure under it read each provider\'s shorter limit, such as 5 hours. A Claude plan with only weekly limits shows the week.':'リングとその下の数字は、5 時間など各サービスの短いほうの上限を示します。週間の上限しかない Claude プランでは週間の上限を示します。',
+  'The ring and the figure under it read the weekly limit where a provider has one beside a shorter limit. The shorter one moves to the thin ring, if that is on, and stays in the hover card.':'短い上限と週間の上限の両方があるサービスでは、リングとその下の数字が週間の上限を示します。短いほうは細いリング（オンの場合）に移り、ホバーカードにも残ります。',
   'Weekly ring':'週間のリング',
   'Dashed weekly ring':'週間のリングを破線にする',
+  'Show activity on the rings':'リングに作業状態を表示',
+  'An arc turns inside a ring while its agent is working, and pulses amber when it is waiting for you.':'エージェントの作業中はリングの内側で弧が回り、あなたの返答待ちのときは琥珀色で点滅します。',
+  'Show what the work would cost':'作業にかかる費用の目安を表示',
+  'The Claude and Codex cards add today, 7 days and 30 days at API prices, worked out from the logs on this computer. A subscription is not billed this way. Fetches a public price list once a day.':'Claude と Codex のカードに、今日・7日・30日の費用を API 料金で表示します。このコンピューターのログから計算したもので、サブスクリプションの請求額ではありません。公開の料金表を1日1回取得します。',
   'Off':'オフ',
   'Inside':'内側',
   'Outside':'外側',
@@ -973,8 +1043,15 @@ const KO_STATIC = {
   'Takes the least room on the edge. Readable, but not from across the desk.':'가장자리에서 차지하는 공간이 가장 작아요. 가까이에서는 읽기 쉽지만 멀리서는 잘 보이지 않아요.',
   'The size the notch was drawn at.':'노치의 원래 디자인 크기예요.',
   'Easier to read at a glance, and harder to ignore.':'한눈에 읽기 쉽고 눈에 잘 띄어요.',
+  'Ring and percentage':'링과 퍼센트',
+  'The ring and the figure under it read each provider\'s shorter limit, such as 5 hours. A Claude plan with only weekly limits shows the week.':'링과 그 아래 숫자가 5시간처럼 제공자별로 더 짧은 한도를 표시해요. 주간 한도만 있는 Claude 요금제는 주간 한도를 표시해요.',
+  'The ring and the figure under it read the weekly limit where a provider has one beside a shorter limit. The shorter one moves to the thin ring, if that is on, and stays in the hover card.':'더 짧은 한도와 주간 한도가 모두 있는 제공자는 링과 그 아래 숫자가 주간 한도를 표시해요. 짧은 한도는 얇은 링이 켜져 있으면 그곳으로 옮겨지고, 호버 카드에도 그대로 남아요.',
   'Weekly ring':'주간 링',
   'Dashed weekly ring':'주간 링을 점선으로 표시',
+  'Show activity on the rings':'링에 작업 상태 표시',
+  'An arc turns inside a ring while its agent is working, and pulses amber when it is waiting for you.':'에이전트가 작업 중이면 링 안쪽에서 호가 돌고, 응답을 기다리면 호박색으로 깜박여요.',
+  'Show what the work would cost':'작업 비용 추정치 표시',
+  'The Claude and Codex cards add today, 7 days and 30 days at API prices, worked out from the logs on this computer. A subscription is not billed this way. Fetches a public price list once a day.':'Claude와 Codex 카드에 오늘, 7일, 30일 비용을 API 가격으로 보여줘요. 이 컴퓨터의 로그로 계산하며, 구독 요금은 이렇게 청구되지 않아요. 공개 가격표를 하루에 한 번 가져와요.',
   'Off':'끄기',
   'Inside':'안쪽',
   'Outside':'바깥쪽',
@@ -1093,8 +1170,15 @@ const UK_STATIC = {
   'Takes the least room on the edge. Readable, but not from across the desk.':'Займає найменше місця на краю. Читається зблизька, але не через увесь стіл.',
   'The size the notch was drawn at.':'Розмір, для якого виріз і малювався.',
   'Easier to read at a glance, and harder to ignore.':'Легше прочитати одним поглядом і важче не помітити.',
+  'Ring and percentage':'Кільце та відсоток',
+  'The ring and the figure under it read each provider\'s shorter limit, such as 5 hours. A Claude plan with only weekly limits shows the week.':'Кільце й число під ним показують коротший ліміт провайдера, наприклад 5 годин. Якщо план Claude має лише тижневі ліміти, показується тижневий.',
+  'The ring and the figure under it read the weekly limit where a provider has one beside a shorter limit. The shorter one moves to the thin ring, if that is on, and stays in the hover card.':'Кільце й число під ним показують тижневий ліміт, якщо провайдер має ще й коротший. Коротший переходить на тонке кільце, якщо його ввімкнено, і лишається в картці.',
   'Weekly ring':'Тижневе кільце',
   'Dashed weekly ring':'Пунктирне тижневе кільце',
+  'Show activity on the rings':'Показувати активність на кільцях',
+  'An arc turns inside a ring while its agent is working, and pulses amber when it is waiting for you.':'Дуга обертається всередині кільця, поки агент працює, і блимає бурштиновим, коли він чекає на вас.',
+  'Show what the work would cost':'Показувати, скільки коштувала б робота',
+  'The Claude and Codex cards add today, 7 days and 30 days at API prices, worked out from the logs on this computer. A subscription is not billed this way. Fetches a public price list once a day.':'Картки Claude і Codex показують сьогодні, 7 і 30 днів за цінами API, пораховані з журналів на цьому комп\u2019ютері. Підписка так не оплачується. Раз на день завантажується відкритий перелік цін.',
   'Off':'Вимк.',
   'Inside':'Усередині',
   'Outside':'Ззовні',
@@ -1209,8 +1293,15 @@ const ES_STATIC = {
   'Takes the least room on the edge. Readable, but not from across the desk.':'Ocupa lo mínimo en el borde. Se lee bien, pero no desde el otro lado de la mesa.',
   'The size the notch was drawn at.':'El tamaño con el que se diseñó el notch.',
   'Easier to read at a glance, and harder to ignore.':'Más fácil de leer de un vistazo, y más difícil de ignorar.',
+  'Ring and percentage':'Anillo y porcentaje',
+  'The ring and the figure under it read each provider\'s shorter limit, such as 5 hours. A Claude plan with only weekly limits shows the week.':'El anillo y el número de debajo muestran el límite más corto de cada proveedor, como el de 5 horas. Un plan de Claude que solo tiene límites semanales muestra el semanal.',
+  'The ring and the figure under it read the weekly limit where a provider has one beside a shorter limit. The shorter one moves to the thin ring, if that is on, and stays in the hover card.':'El anillo y el número de debajo muestran el límite semanal cuando el proveedor también tiene uno más corto. El más corto pasa al anillo fino, si está activado, y sigue en la tarjeta.',
   'Weekly ring':'Anillo semanal',
   'Dashed weekly ring':'Anillo semanal discontinuo',
+  'Show activity on the rings':'Mostrar la actividad en los anillos',
+  'An arc turns inside a ring while its agent is working, and pulses amber when it is waiting for you.':'Un arco gira dentro del anillo mientras su agente trabaja y parpadea en ámbar cuando te espera.',
+  'Show what the work would cost':'Mostrar cuánto costaría el trabajo',
+  'The Claude and Codex cards add today, 7 days and 30 days at API prices, worked out from the logs on this computer. A subscription is not billed this way. Fetches a public price list once a day.':'Las tarjetas de Claude y Codex añaden hoy, 7 y 30 días a precios de API, calculados con los registros de este equipo. Una suscripción no se cobra así. Descarga una lista pública de precios una vez al día.',
   'Off':'Desactivado',
   'Inside':'Dentro',
   'Outside':'Fuera',
@@ -1285,6 +1376,137 @@ const CLAUDE_ROW_COPY = {
 const CLAUDE_ROW_KEYS = ['Sign in', 'Add…', 'Add a Claude account', 'Each account signs in with Claude Code in a folder of its own and gets its own ring. Switching one off stops reading it and keeps its sign-in.', 'Finish signing in in the browser or terminal window.', 'Install the standalone Claude Code CLI to add or sign in to an account.', 'Sign-in was cancelled, did not finish or timed out. Try again.', 'The account was not added: its sign-in did not finish.'];
 for(const [lang, values] of Object.entries(CLAUDE_ROW_COPY)){
   CLAUDE_ROW_KEYS.forEach((key, index) => { STATIC_TEXT[lang][key] = values[index]; });
+}
+const CODEX_ROW_COPY = {
+  'pt-BR':[
+    'Perfis do Codex','Buscar novamente','Monitoramento pausado','Busca concluída',
+    'Adicionar uma conta Codex','Nome do perfil','Cada conta entra pelo Codex em uma pasta própria e ganha seu próprio anel.',
+    'Entrar novamente','Cancelar','Tentar novamente',
+    'Continue no navegador e entre com a conta deste perfil.','Login concluído.','Login cancelado.','O tempo para fazer login expirou. Tente novamente.',
+    'Não foi possível entrar no Codex. Tente novamente.','Codex CLI não encontrado. Instale com',
+    'Use de 1 a 64 letras (a–z), dígitos, sublinhados ou hífens. Espaços viram hífens. Não use hífen no início nem no fim.',
+    'Já existe um perfil com esse nome. Escolha outro nome ou clique em Buscar novamente.',
+    'Perfil do Codex indisponível. Busque os perfis e tente novamente.',
+    'Login concluído, mas não foi possível ativar o monitoramento. Clique em Buscar novamente e ative o perfil.',
+    '1 perfil novo encontrado','{count} perfis novos encontrados',
+    'Mesma conta que {names}. Entre novamente com outra conta.',
+    'Abrindo o navegador…'
+  ],
+  ru:[
+    'Профили Codex','Повторить поиск','Мониторинг приостановлен','Поиск завершён',
+    'Добавить аккаунт Codex','Имя профиля','Каждый аккаунт входит через Codex в собственной папке и получает своё кольцо.',
+    'Войти снова','Отмена','Повторить',
+    'Продолжите в браузере и войдите в аккаунт для этого профиля.','Вход выполнен.','Вход отменён.','Время ожидания входа истекло. Повторите попытку.',
+    'Не удалось войти в Codex. Повторите попытку.','Codex CLI не найден. Для установки выполните команду',
+    'Допустимо от 1 до 64 символов из набора a–z, цифр, подчёркиваний и дефисов. Пробелы заменяются дефисами. Дефис в начале и конце недопустим.',
+    'Это имя профиля уже занято. Выберите другое имя или повторите поиск.',
+    'Профиль Codex недоступен. Повторите поиск и попробуйте снова.',
+    'Вход выполнен, но включить мониторинг не удалось. Повторите поиск и включите профиль.',
+    'Найден 1 новый профиль','Найдено новых профилей — {count}',
+    'Тот же аккаунт, что и {names}. Войдите снова под другим аккаунтом.',
+    'Открытие браузера…'
+  ],
+  zh:[
+    'Codex 配置文件','重新扫描','监控已暂停','扫描完成',
+    '添加 Codex 账号','配置文件名称','每个账号都在自己的文件夹中通过 Codex 登录，并拥有自己的圆环。',
+    '重新登录','取消','重试',
+    '请在浏览器中继续，并登录此配置文件要使用的账号。','登录成功。','登录已取消。','登录超时。请重试。',
+    'Codex 登录失败。请重试。','未找到 Codex CLI。请运行以下安装命令',
+    '请输入 1–64 个字符，可使用字母 (a–z)、数字、下划线或连字符。空格会转为连字符。开头和结尾不能使用连字符。',
+    '此配置文件名称已被使用。请换个名称或重新扫描。',
+    'Codex 配置文件不可用。请重新扫描后再试。',
+    '登录成功，但无法启用监控。请重新扫描并启用该配置文件。',
+    '发现 1 个新配置文件','发现 {count} 个新配置文件',
+    '与 {names} 是同一个账号。请使用其他账号重新登录。',
+    '正在打开浏览器…'
+  ],
+  'zh-Hant':[
+    'Codex 設定檔','重新掃描','監控已暫停','掃描完成',
+    '新增 Codex 帳號','設定檔名稱','每個帳號都在自己的資料夾中透過 Codex 登入，並有自己的圓環。',
+    '重新登入','取消','重試',
+    '請在瀏覽器中繼續，並登入此設定檔要使用的帳號。','登入成功。','已取消登入。','登入逾時。請再試一次。',
+    'Codex 登入失敗。請再試一次。','找不到 Codex CLI。請執行下列安裝指令',
+    '請輸入 1–64 個字元，可使用字母 (a–z)、數字、底線或連字號。空格會轉為連字號。開頭和結尾不能使用連字號。',
+    '此設定檔名稱已有人使用。請換個名稱或重新掃描。',
+    'Codex 設定檔無法使用。請重新掃描後再試一次。',
+    '登入成功，但無法啟用監控。請重新掃描並啟用該設定檔。',
+    '找到 1 個新設定檔','找到 {count} 個新設定檔',
+    '與 {names} 是同一個帳號。請使用其他帳號重新登入。',
+    '正在開啟瀏覽器…'
+  ],
+  ja:[
+    'Codex プロファイル','再スキャン','監視を一時停止中','スキャン完了',
+    'Codex アカウントを追加','プロファイル名','各アカウントは専用のフォルダで Codex にサインインし、それぞれのリングを持ちます。',
+    '再サインイン','キャンセル','再試行',
+    'ブラウザーで続行し、このプロファイルで使うアカウントでサインインしてください。','サインインしました。','サインインをキャンセルしました。','サインインがタイムアウトしました。もう一度お試しください。',
+    'Codex にサインインできませんでした。もう一度お試しください。','Codex CLI が見つかりません。次のコマンドでインストールしてください。',
+    '英字 (a–z)、数字、アンダースコア、ハイフンを使い、1～64 文字で入力してください。空白はハイフンに変わります。先頭と末尾にハイフンは使えません。',
+    'このプロファイル名は使用中です。別の名前を選ぶか、再スキャンしてください。',
+    'Codex プロファイルを利用できません。再スキャンしてからもう一度お試しください。',
+    'サインインしましたが、監視を有効にできませんでした。再スキャンしてプロファイルをオンにしてください。',
+    '新しいプロファイルが 1 件見つかりました','新しいプロファイルが {count} 件見つかりました',
+    '{names} と同じアカウントです。別のアカウントで再サインインしてください。',
+    'ブラウザーを開いています…'
+  ],
+  ko:[
+    'Codex 프로필','다시 검색','모니터링 일시 중지','검색 완료',
+    'Codex 계정 추가','프로필 이름','각 계정은 별도 폴더에서 Codex로 로그인하며 링도 따로 표시돼요.',
+    '다시 로그인','취소','다시 시도',
+    '브라우저에서 계속 진행하고 이 프로필에 사용할 계정으로 로그인하세요.','로그인했어요.','로그인을 취소했어요.','로그인 시간이 초과됐어요. 다시 시도하세요.',
+    'Codex 로그인에 실패했어요. 다시 시도하세요.','Codex CLI를 찾을 수 없어요. 다음 명령으로 설치하세요.',
+    '영문자(a–z), 숫자, 밑줄 또는 하이픈으로 1~64자를 입력하세요. 공백은 하이픈으로 바뀌어요. 처음과 끝에는 하이픈을 쓸 수 없어요.',
+    '이미 사용 중인 프로필 이름이에요. 다른 이름을 선택하거나 다시 검색하세요.',
+    'Codex 프로필을 사용할 수 없어요. 다시 검색한 후 시도하세요.',
+    '로그인했지만 모니터링을 켤 수 없어요. 다시 검색한 후 프로필을 켜세요.',
+    '새 프로필 1개를 찾았어요','새 프로필 {count}개를 찾았어요',
+    '같은 계정 사용 중: {names}. 다른 계정으로 다시 로그인하세요.',
+    '브라우저를 여는 중…'
+  ],
+  uk:[
+    'Профілі Codex','Повторити пошук','Моніторинг призупинено','Пошук завершено',
+    'Додати акаунт Codex','Назва профілю','Кожен акаунт входить через Codex у власній теці й отримує своє кільце.',
+    'Увійти знову','Скасувати','Спробувати ще раз',
+    'Продовжте в браузері та ввійдіть в акаунт для цього профілю.','Вхід виконано.','Вхід скасовано.','Час очікування входу минув. Спробуйте ще раз.',
+    'Не вдалося ввійти в Codex. Спробуйте ще раз.','Codex CLI не знайдено. Для встановлення виконайте команду',
+    'Введіть від 1 до 64 символів із набору a–z, цифр, підкреслень і дефісів. Пробіли замінюються дефісами. Дефіс на початку й у кінці не допускається.',
+    'Цю назву профілю вже зайнято. Виберіть іншу назву або повторіть пошук.',
+    'Профіль Codex недоступний. Повторіть пошук і спробуйте ще раз.',
+    'Вхід виконано, але не вдалося ввімкнути моніторинг. Повторіть пошук і ввімкніть профіль.',
+    'Знайдено 1 новий профіль','Знайдено нових профілів — {count}',
+    'Той самий акаунт, що й {names}. Увійдіть знову під іншим акаунтом.',
+    'Відкриття браузера…'
+  ],
+  es:[
+    'Perfiles de Codex','Volver a buscar','Supervisión en pausa','Búsqueda completada',
+    'Añadir una cuenta de Codex','Nombre del perfil','Cada cuenta inicia sesión con Codex en su propia carpeta y tiene su propio anillo.',
+    'Volver a iniciar sesión','Cancelar','Reintentar',
+    'Continúa en el navegador e inicia sesión con la cuenta de este perfil.','Sesión iniciada.','Inicio de sesión cancelado.','Se agotó el tiempo para iniciar sesión. Vuelve a intentarlo.',
+    'No se pudo iniciar sesión en Codex. Vuelve a intentarlo.','No se encontró la CLI de Codex. Instálala con',
+    'Usa entre 1 y 64 letras (a–z), dígitos, guiones bajos o guiones. Los espacios se convierten en guiones. No uses guiones al principio ni al final.',
+    'Ya hay un perfil con ese nombre. Elige otro nombre o vuelve a buscar.',
+    'El perfil de Codex no está disponible. Vuelve a buscar e inténtalo de nuevo.',
+    'Se inició sesión, pero no se pudo activar la supervisión. Vuelve a buscar y activa el perfil.',
+    'Se encontró 1 perfil nuevo','Se encontraron {count} perfiles nuevos',
+    'Misma cuenta que {names}. Vuelve a iniciar sesión con otra cuenta.',
+    'Abriendo el navegador…'
+  ]
+};
+const CODEX_ROW_KEYS = [
+  'Codex profiles','Rescan','Monitoring paused','Scan complete',
+  'Add a Codex account','Profile name','Each account signs in through Codex in its own folder and gets its own ring.',
+  'Sign in again','Cancel','Try again',
+  'Continue in your browser and sign in with the account for this profile.','Sign-in complete.','Sign-in cancelled.','Sign-in timed out. Try again.',
+  'Codex sign-in failed. Try again.','Codex CLI not found. Install it with',
+  'Use 1–64 letters (a–z), digits, underscores or hyphens. Spaces become hyphens. No leading or trailing hyphen.',
+  'This profile name is already in use. Choose another name or rescan.',
+  'Codex profile unavailable. Rescan and try again.',
+  'Signed in, but monitoring could not be enabled. Rescan and turn it on.',
+  '1 new profile found','{count} new profiles found',
+  'Same account as {names}. Sign in again with another account.',
+  'Opening your browser…'
+];
+for(const [lang, values] of Object.entries(CODEX_ROW_COPY)){
+  CODEX_ROW_KEYS.forEach((key, index) => { STATIC_TEXT[lang][key] = values[index]; });
 }
 const RESET_COPY = {
   'pt-BR':['Notificações de reset','Mostrar um cartão quando o Claude, Codex, Cursor ou outro provedor ativo renovar uma janela após pelo menos 10% de uso. O cartão também aparece com a notch oculta.','Som de notificação','Prévia do cartão de reset','Ver prévia','Notificações'],
@@ -1670,6 +1892,10 @@ const showPace = remote('get_show_usage_pace', 'set_show_usage_pace', 'Show usag
 document.getElementById('sw-pace').addEventListener('click', () => showPace.toggle());
 const weeklyDashed = remote('get_weekly_ring_dashed', 'set_weekly_ring_dashed', 'Dashed weekly ring', () => drawSwitch(document.getElementById('sw-weekly-dashed'), weeklyDashed));
 document.getElementById('sw-weekly-dashed').addEventListener('click', () => weeklyDashed.toggle());
+const activityArc = remote('get_show_activity', 'set_show_activity', 'Show activity on the rings', () => drawSwitch(document.getElementById('sw-activity'), activityArc));
+document.getElementById('sw-activity').addEventListener('click', () => activityArc.toggle());
+const showCosts = remote('get_show_costs', 'set_show_costs', 'Show what the work would cost', () => drawSwitch(document.getElementById('sw-costs'), showCosts));
+document.getElementById('sw-costs').addEventListener('click', () => showCosts.toggle());
 
 /* ---- Accounts: which providers get a ring --------------------------------
    Stored as {provider} slots, and an EMPTY list means every provider, so a provider added in a
@@ -1957,6 +2183,197 @@ function toggleAntigravity(id){
   }
 }
 
+/* Codex profiles share a provider slot but have independent monitoring switches. */
+let codexAccounts = [], codexBusy = false, codexRevision = 0;
+let codexAuth = {}, codexWatch = 0;
+const codexDialog = document.getElementById('codex-dialog');
+const codexName = document.getElementById('codex-name');
+const codexError = document.getElementById('codex-error');
+const CODEX_LOGIN_TEXT = {
+  opening:'Opening your browser…',
+  waiting:'Continue in your browser and sign in with the account for this profile.',
+  complete:'Sign-in complete.',
+  cancelled:'Sign-in cancelled.',
+  timedOut:'Sign-in timed out. Try again.',
+  failed:'Codex sign-in failed. Try again.',
+  missingCli:'Codex CLI not found. Install it with',
+  invalid:'Use 1–64 letters (a–z), digits, underscores or hyphens. Spaces become hyphens. No leading or trailing hyphen.',
+  duplicate:'This profile name is already in use. Choose another name or rescan.',
+  unavailable:'Codex profile unavailable. Rescan and try again.',
+  saveFailed:'Signed in, but monitoring could not be enabled. Rescan and turn it on.'
+};
+// Shown on an extra that reads the same ChatGPT user and workspace as another profile.
+const SAME_ACCOUNT = 'Same account as {names}. Sign in again with another account.';
+function codexMessage(code){
+  const key = CODEX_LOGIN_TEXT[code] || CODEX_LOGIN_TEXT.failed;
+  return ui(key, key) + (code === 'missingCli' ? ' npm i -g @openai/codex' : '');
+}
+function codexWaiting(){ return codexAuth.status === 'waiting'; }
+// Starting Codex can take seconds before the page shows, so say which step it is on.
+// Rows are drawn again on every reading: start the spinner where the clock has it.
+function codexProgress(cls, label = ''){
+  return '<div class="' + cls + ' codex-progress" role="status"><span class="spin" aria-hidden="true"'
+    + ' style="animation-delay:-' + (Date.now() % 800) + 'ms"></span><span>'
+    + esc(label + codexMessage(codexAuth.opened ? 'waiting' : 'opening')) + '</span></div>';
+}
+function receiveCodex(accounts){
+  if(!Array.isArray(accounts)) return;
+  codexRevision++;
+  codexAccounts = accounts.filter(a => a && typeof a.id === 'string' && a.snapshot && a.snapshot.status !== 'absent');
+  renderAccounts();
+}
+async function refreshCodex(rescan = false){
+  // The command also broadcasts the result, which can arrive before its reply.
+  const known = rescan && new Set(codexAccounts.map(a => a.id));
+  const revision = ++codexRevision;
+  const accounts = await call(rescan ? 'rescan_codex_accounts' : 'get_codex_accounts', undefined, null);
+  // A newer event may already have removed a profile or cleared its reading.
+  if(revision === codexRevision) receiveCodex(accounts);
+  if(rescan && Array.isArray(accounts)){
+    const count = accounts.filter(a => a.id.startsWith('codex@') && !a.enabled && !known.has(a.id)).length;
+    const key = count === 0 ? 'Scan complete' : count === 1 ? '1 new profile found' : '{count} new profiles found';
+    toast(ui(key, key).replace('{count}', count));
+  }
+}
+async function refreshNotchSlots(){
+  const slots = await call('get_notch_slots', undefined, null);
+  if(Array.isArray(slots)) notchSlots = slots.filter(x => x && typeof x.provider === 'string').map(x => ({ provider:x.provider }));
+  renderAccounts();
+}
+// The CLI outlives Settings. Resume watching on open and stop polling at the
+// first terminal state. Rust has already saved the switches by then.
+async function watchCodexLogin(){
+  clearTimeout(codexWatch);
+  const state = await call('get_codex_auth', undefined, null);
+  if(state && state.status !== 'idle'){
+    const finished = codexWaiting() && state.status !== 'waiting';
+    const changed = ['status', 'profile_id', 'opened'].some(key => codexAuth[key] !== state[key]);
+    // An outcome is news to the Settings that saw the sign-in end, not to one opened later.
+    codexAuth = { ...state, seen:finished || (!changed && !!codexAuth.seen) };
+    if(finished && state.status === 'complete') await Promise.all([refreshCodex(), refreshNotchSlots()]);
+    if(finished && state.status === 'saveFailed') await refreshCodex();
+    if(changed || finished) renderAccounts();
+  }
+  if(codexWaiting()) codexWatch = setTimeout(watchCodexLogin, 1000);
+}
+async function startCodexLogin(id){
+  if(codexBusy || codexWaiting()) return;
+  codexBusy = true;
+  codexError.textContent = '';
+  const submit = document.getElementById('codex-submit');
+  submit.disabled = true;
+  // The profile's own row answers the click at once; Rust confirms it in a moment.
+  const before = codexAuth;
+  if(id){
+    codexAuth = { status:'waiting', profile_id:id, opened:false };
+    renderAccounts();
+  }
+  try {
+    if(id) await invoke('connect_codex_account', { id });
+    else await invoke('add_codex_account', { name:codexName.value });
+    if(!id){
+      codexDialog.close();
+      codexAuth = { status:'waiting' };
+    }
+    await watchCodexLogin();
+  } catch(e) {
+    const code = errText(e);
+    codexAuth = before;
+    // A new profile's failure shows under Add, with its retry; a listed row has no such line.
+    const listed = id && codexAccounts.some(a => a.id === id);
+    if(code === 'busy' || (code === 'failed' && !listed)){
+      if(!id) codexDialog.close();
+      await watchCodexLogin();
+    } else if(!id && codexDialog.open){
+      codexError.textContent = codexMessage(code);
+      codexName.focus();
+    } else strip(codexMessage(code));
+  } finally {
+    submit.disabled = false;
+    codexBusy = false;
+    renderAccounts();
+  }
+}
+document.getElementById('codex-form').addEventListener('submit', e => {
+  e.preventDefault();
+  startCodexLogin();
+});
+document.getElementById('codex-dismiss').addEventListener('click', () => codexDialog.close());
+function codexBlock(a, isOn){
+  const status = a.snapshot.backoff_until > Date.now() ? 'backoff' : a.snapshot.status;
+  const detail = !a.enabled ? ui('Monitoring paused', 'Monitoring paused')
+    : status === 'ok' ? ui('Connected', 'Connected') : statusText({ status:status || 'none' });
+  // Any extra can take another login: after an expiry, or to replace a copy of another
+  // profile's account. The default's login belongs to the Codex app and CLI.
+  const signIn = a.id.startsWith('codex@');
+  const disabled = codexBusy || codexWaiting() ? ' disabled' : '';
+  const mine = codexAuth.profile_id === a.id;
+  const action = mine && codexWaiting()
+    ? '<button class="btn" data-codex-cancel' + (codexBusy ? ' disabled' : '') + '>' + esc(ui('Cancel', 'Cancel')) + '</button>'
+    : signIn ? '<button class="btn" data-codex-sign-in="' + esc(a.id) + '"' + disabled + '>' + esc(ui('Sign in again', 'Sign in again')) + '</button>' : '';
+  let notes;
+  if(mine && codexWaiting()) notes = codexProgress('acct-detail');
+  else {
+    notes = '<div class="acct-detail">' + esc(detail) + '</div>';
+    const outcome = mine && codexAuth.seen ? codexAuth.status : '';
+    if(outcome) notes += '<div class="acct-detail codex-outcome' + (['complete', 'cancelled'].includes(outcome) ? '' : ' failed')
+      + '" role="status">' + esc(codexMessage(outcome)) + '</div>';
+    // Said only where it can be fixed, as a step to take rather than an error.
+    const same = signIn && Array.isArray(a.same_as) ? a.same_as.filter(id => typeof id === 'string') : [];
+    const names = same.map(id => (codexAccounts.find(x => x.id === id) || { name:id }).name).join(', ');
+    if(names) notes += '<div class="acct-detail codex-same">' + esc(ui(SAME_ACCOUNT, SAME_ACCOUNT).replace('{names}', names)) + '</div>';
+  }
+  return '<div class="acct' + (isOn ? '' : ' off') + '">'
+    + '<div class="acct-line"><span class="acct-name">' + glyphHtml({ id:'codex', label:a.name }) + '<span>' + esc(a.name) + '</span></span>'
+    + '<span class="acct-end">' + action
+    + '<button class="switch' + (isOn ? ' on' : '') + '" role="switch" aria-checked="' + isOn + '"'
+    + ' data-codex="' + esc(a.id) + '" aria-label="' + esc(a.name) + '"' + disabled + '></button></span></div>'
+    + notes + '</div>';
+}
+function codexControls(){
+  const why = 'Each account signs in through Codex in its own folder and gets its own ring.';
+  const disabled = codexBusy || codexWaiting() ? ' disabled' : '';
+  const { status, profile_id:id } = codexAuth;
+  // A listed profile reports in its own row. Only a profile still being created shows here.
+  const creating = status && status !== 'idle' && !(id && codexAccounts.some(a => a.id === id));
+  const retry = creating && ['cancelled','timedOut','failed'].includes(status) && id;
+  let h = '<div class="item"><span>' + esc(ui('Codex profiles', 'Codex profiles')) + '</span>'
+    + '<button class="btn" data-codex-rescan' + disabled + '>' + esc(ui('Rescan', 'Rescan')) + '</button></div>'
+    + '<div class="acct" data-key="add:codex"><div class="acct-line"><span class="acct-name"><span class="glyph letter">+</span><span>'
+    + esc(ui('Add a Codex account', 'Add a Codex account')) + '</span></span><span class="acct-end">'
+    + (creating && codexWaiting() ? '<button class="btn" data-codex-cancel' + (codexBusy ? ' disabled' : '') + '>' + esc(ui('Cancel', 'Cancel')) + '</button>'
+      : '<button class="btn" data-codex-add' + disabled + '>' + esc(ui('Add…', 'Add…')) + '</button>')
+    + '</span></div><div class="acct-detail">' + esc(ui(why, why)) + '</div>';
+  if(creating){
+    const label = id ? 'Codex (' + id.slice(6) + ') · ' : '';
+    h += codexWaiting() ? codexProgress('codex-message', label)
+      : '<div class="codex-message" role="status">' + esc(label + codexMessage(status))
+        + (retry ? ' <button class="link" data-codex-sign-in="' + esc(id) + '">' + esc(ui('Try again', 'Try again')) + '</button>' : '') + '</div>';
+  }
+  return h + '</div>';
+}
+async function toggleCodex(id){
+  const account = codexAccounts.find(a => a.id === id);
+  if(!account || codexBusy || codexWaiting()) return;
+  const shown = notchOn().some(sl => sl.provider === 'codex');
+  const enabled = !(shown && account.enabled);
+  codexBusy = true;
+  renderAccounts();
+  try {
+    if(account.enabled !== enabled) await invoke('set_codex_account_enabled', { id, enabled });
+    await refreshCodex();
+    // If this was the only slot, keep it selected. A user can always stop monitoring.
+    if(enabled && !shown) toggleNotch('codex');
+    else if(!enabled && !codexAccounts.some(a => a.enabled) && notchOn().length > 1) toggleNotch('codex');
+    else toast();
+  } catch(e) {
+    strip(errText(e));
+    await refreshCodex();
+  } finally {
+    codexBusy = false;
+    renderAccounts();
+  }
+}
 function renderAccounts(){
   const list = providerList();
   const onIds = notchOn().map(sl => sl.provider);
@@ -1974,6 +2391,15 @@ function renderAccounts(){
         const isOn = agOn && a.enabled;
         rows.push({ key:'ag:' + a.id, on:isOn, avail:!!a.connected, ag:true, html:locked => agBlock(a, isOn, locked) });
       }
+    } else if(p.id === 'codex'){
+      const shown = onIds.includes('codex');
+      // Keep the whole block together, including paused profiles and installations
+      // with no default account. Only active switches count towards the lock.
+      rows.push({ key:'codex', on:true, action:true, html:codexControls });
+      for(const a of codexAccounts){
+        const isOn = shown && a.enabled;
+        rows.push({ key:'codex:' + a.id, on:true, action:!isOn, html:() => codexBlock(a, isOn) });
+      }
     } else {
       const isOn = onIds.indexOf(p.id) >= 0;
       rows.push({ key:'p:' + p.id, on:isOn, avail:!!p.status && p.status !== 'absent', html:locked => accountBlock(p, isOn, locked) });
@@ -1990,7 +2416,7 @@ function renderAccounts(){
   }
   nestFamilies(connected);
   nestFamilies(off);
-  const locked = connected.filter(r => r.on).length === 1;
+  const locked = connected.filter(r => r.on && !r.action).length === 1;
   const before = measureAccounts();
   document.getElementById('acc-on').innerHTML = connected.map(r => keyed(nested(r, r.html(!!r.on && locked)), r.key)).join('')
     + '<div class="item cap" data-key="cap:on">' + esc(ui(ONE_STAYS, ONE_STAYS)) + '</div>';
@@ -2108,6 +2534,24 @@ accountsPane.addEventListener('click', e => {
   if(account){ toggleClaude(account.dataset.claude); return; }
   const claudeRem = e.target.closest('[data-claude-remove]');
   if(claudeRem){ removeClaude(claudeRem.dataset.claudeRemove); return; }
+  const codex = e.target.closest('[data-codex]');
+  if(codex){ toggleCodex(codex.dataset.codex); return; }
+  if(e.target.closest('[data-codex-add]')){
+    codexError.textContent = '';
+    codexName.value = '';
+    codexDialog.showModal();
+    return;
+  }
+  const connect = e.target.closest('[data-codex-sign-in]');
+  if(connect){ startCodexLogin(connect.dataset.codexSignIn); return; }
+  const cancel = e.target.closest('[data-codex-cancel]');
+  if(cancel){
+    cancel.disabled = true;
+    invoke('cancel_codex_login').catch(() => { cancel.disabled = false; strip(codexMessage('failed')); });
+    return;
+  }
+  const scan = e.target.closest('[data-codex-rescan]');
+  if(scan){ scan.disabled = true; refreshCodex(true).finally(() => { scan.disabled = false; }); return; }
   const signIn = e.target.closest('[data-claude-sign-in]');
   if(signIn){ signIn.disabled = true; claudeSignIn(signIn.dataset.claudeSignIn); return; }
   const add = e.target.closest('[data-claude-add]');
@@ -2360,6 +2804,38 @@ document.getElementById('seg-theme').addEventListener('click', e => {
       return call('get_theme', undefined, null).then(v => { if(typeof v === 'string') theme = v; });
     })
     .then(() => { themeBusy = false; renderTheme(); });
+});
+
+/* ---- Appearance: which limit the main ring and its figure read -------------- */
+const HEADLINE_WHY = {
+  '5h': 'The ring and the figure under it read each provider\'s shorter limit, such as 5 hours. A Claude plan with only weekly limits shows the week.',
+  weekly: 'The ring and the figure under it read the weekly limit where a provider has one beside a shorter limit. The shorter one moves to the thin ring, if that is on, and stays in the hover card.'
+};
+let headlineLimit = '5h', headlineBusy = false;
+function renderHeadline(){
+  for(const b of document.querySelectorAll('#seg-headline button')){
+    const on = b.dataset.v === headlineLimit;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.disabled = headlineBusy;
+  }
+  const why = HEADLINE_WHY[headlineLimit] || '';
+  document.getElementById('cap-headline').textContent = ui(why, why);
+}
+document.getElementById('seg-headline').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if(!b || b.disabled || b.dataset.v === headlineLimit) return;
+  const want = b.dataset.v;
+  headlineBusy = true;
+  headlineLimit = want;
+  renderHeadline();
+  invoke('set_headline_limit', { limit: want })
+    .then(v => { headlineLimit = typeof v === 'string' ? v : want; toast(); })
+    .catch(err => {
+      strip('set_headline_limit failed: ' + errText(err));
+      return call('get_headline_limit', undefined, null).then(v => { if(typeof v === 'string') headlineLimit = v; });
+    })
+    .then(() => { headlineBusy = false; renderHeadline(); });
 });
 
 /* ---- Appearance: the weekly ring ------------------------------------------- */
@@ -2684,6 +3160,7 @@ function renderAll(){
   renderSize();
   renderEdge();
   renderScreens();
+  renderHeadline();
   renderWeekly();
   renderTheme();
   renderTransition();
@@ -2707,16 +3184,16 @@ function boot(){
     refreshOptions(),
     refreshClaude(),
     refreshAntigravity(),
-    call('get_notch_slots', undefined, []).then(v => {
-      notchSlots = Array.isArray(v) ? v.filter(x => x && typeof x.provider === 'string').map(x => ({ provider:x.provider })) : [];
-      renderAccounts();
-    }),
+    refreshCodex(),
+    watchCodexLogin(),
+    refreshNotchSlots(),
     call('get_antigravity_prefs', undefined, null).then(v => { if(v && typeof v === 'object'){ agPrefs = v; renderAccounts(); } }),
     call('get_deepseek_display', undefined, 'remaining').then(v => { if(typeof v === 'string'){ deepseekDisplay = v; renderAccounts(); } }),
     call('get_glyphs', undefined, null).then(g => { if(g && typeof g === 'object'){ glyphs = g; renderAccounts(); } }),
     call('get_scale', undefined, null).then(v => { if(typeof v === 'number') notchSize = v; renderSize(); }),
     call('get_notch_edge', undefined, null).then(v => { if(typeof v === 'string') notchEdge = v; renderEdge(); }),
     refreshScreens(),
+    call('get_headline_limit', undefined, null).then(v => { if(typeof v === 'string') headlineLimit = v; renderHeadline(); }),
     call('get_weekly_ring', undefined, null).then(v => { if(typeof v === 'string') weeklyRing = v; renderWeekly(); }),
     call('get_color_transition', undefined, null).then(v => { if(typeof v === 'string') colorTransition = v; renderTransition(); }),
     call('get_watch_limit', undefined, null).then(v => { if(typeof v === 'number') watchLimit = v; renderLimits(); }),
@@ -2744,12 +3221,15 @@ function boot(){
     installedDot.refresh(),
     adaptivePill.refresh(),
     weeklyDashed.refresh(),
+    activityArc.refresh(),
+    showCosts.refresh(),
     showRemaining.refresh(),
     hooks.refresh()
   ];
   try { window.__TAURI__.event.listen('glyphs', e => { if(e.payload){ glyphs = e.payload; renderAccounts(); } }); } catch(e) { /* the letters stay */ }
   try { window.__TAURI__.event.listen('claude_accounts_changed', () => refreshClaude()); } catch(e) { /* read again on focus */ }
   try { window.__TAURI__.event.listen('antigravity_accounts_changed', () => refreshAntigravity()); } catch(e) { /* read again on focus */ }
+  try { window.__TAURI__.event.listen('codex_accounts', e => receiveCodex(e.payload)); } catch(e) { /* read again on focus */ }
   try { window.__TAURI__.event.listen('mistral', () => refreshOptions()); } catch(e) { /* read again on focus */ }
   try { window.__TAURI__.event.listen('workbuddy', () => refreshOptions()); } catch(e) { /* read again on focus */ }
   // The window stays hidden until this first state is drawn (settings_window.rs), so it opens already
@@ -2766,6 +3246,7 @@ window.addEventListener('focus', () => {
   refreshOptions();
   refreshClaude();
   refreshAntigravity();
+  refreshCodex();
   // A screen can be plugged in, and the notch carried to another edge, while this window sits behind
   call('get_notch_edge', undefined, null).then(v => { if(typeof v === 'string') notchEdge = v; renderEdge(); });
   refreshScreens();

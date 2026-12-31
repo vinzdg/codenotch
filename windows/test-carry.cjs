@@ -75,11 +75,12 @@ test('it knows when it reaches round a corner', () => {
   assert.ok(Math.abs(wrapped.before + wrapped.after - 200) < .001 && Math.abs(wrapped.after - 130) < .001);
 });
 
-test('it comes to rest where its window can be put down', () => {
+test('it comes to rest only as near an end as half the pill itself', () => {
   const run = page();
-  // The window is 650 long and kept in the work area, so the notch's middle stays 325 from an end
-  assert.deepEqual(JSON.parse(run(`JSON.stringify(placeAt(resting(positionOn('right', 40))))`)), ['right', 325]);
-  assert.deepEqual(JSON.parse(run(`JSON.stringify(placeAt(resting(positionOn('top', 1790))))`)), ['top', 1800 - 325]);
+  // The window keeps its fixed 650 length, but the pill slides inside it, so the middle can go a
+  // pill's half-length from an end (right/upright 300 -> 150, top/flat 200 -> 100)
+  assert.deepEqual(JSON.parse(run(`JSON.stringify(placeAt(resting(positionOn('right', 40))))`)), ['right', 150]);
+  assert.deepEqual(JSON.parse(run(`JSON.stringify(placeAt(resting(positionOn('top', 1790))))`)), ['top', 1800 - 100]);
   assert.deepEqual(JSON.parse(run(`JSON.stringify(placeAt(resting(positionOn('left', 600))))`)), ['left', 600], 'clear of the ends it stays put');
 });
 
@@ -121,9 +122,9 @@ test('the rings go round a corner on a curve, never a step', () => {
 test('let go round a corner, it flows off onto the edge more of it was on, and rests there', () => {
   const run = page();
   run(`passing = { corner: 'topRight', before: 150, after: 50 }; target = 1800; letGo();`);
-  assert.deepEqual(JSON.parse(run('JSON.stringify(placeAt(target))')), ['top', 1800 - 325]);
+  assert.deepEqual(JSON.parse(run('JSON.stringify(placeAt(target))')), ['top', 1800 - 101]);
   run(`passing = { corner: 'topRight', before: 40, after: 160 }; target = 1800; letGo();`);
-  assert.deepEqual(JSON.parse(run('JSON.stringify(placeAt(target))')), ['right', 325]);
+  assert.deepEqual(JSON.parse(run('JSON.stringify(placeAt(target))')), ['right', 150 + 1]);
   assert.equal(run('settling'), true);
 });
 

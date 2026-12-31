@@ -1,6 +1,6 @@
 //! What each taskbar cell shows and where it sits, shared by native drawing and mouse input.
-//! A cell is the notch's own: the window `ring_window` gives the ring, the weekly ring `weeklyOf`
-//! gives the notch, the figure the notch prints, all drawn in the notch's 56-unit box.
+//! A cell is the notch's own: the two windows `ring_windows` gives its rings, the figure the notch
+//! prints, all drawn in the notch's 56-unit box.
 //! No authentication, network access, window creation, or application state changes.
 
 use crate::{config::{self, Config}, taskbar::Item, usage::{LimitWindow, UsageSnapshot}};
@@ -68,7 +68,7 @@ pub struct Indicator {
     pub provider: String,
     /// Used fraction of the ring's own window; None leaves the track empty.
     pub headline: Option<f32>,
-    /// Used fraction of the weekly window, when the weekly ring has one to draw.
+    /// Used fraction of the thin ring's window: the week, or the shorter limit where the week leads.
     pub weekly: Option<f32>,
     pub text: String,
     pub work_state: String,
@@ -106,7 +106,7 @@ fn by_id<'a>(windows: &'a [LimitWindow], id: &str) -> Option<&'a LimitWindow> {
     windows.iter().find(|window| window.id == id)
 }
 
-fn weekly_window<'a>(provider: &str, windows: &'a [LimitWindow], model: &str) -> Option<&'a LimitWindow> {
+pub(crate) fn weekly_window<'a>(provider: &str, windows: &'a [LimitWindow], model: &str) -> Option<&'a LimitWindow> {
     let metered: Vec<&LimitWindow> = windows.iter().filter(|w| w.metered()).collect();
     let by_id = |id: &str| metered.iter().copied().find(|w| w.id == id);
     match provider {
@@ -176,38 +176,23 @@ fn indicator(item: &Item, cfg: &Config, appearance: &Appearance, now: u64) -> In
     let snap = &item.snapshot;
     let current = |window: &&LimitWindow| item.provider != "claude" || claude_current(snap, window, now);
     let head = item.headline_id.as_deref().and_then(|id| by_id(&snap.windows, id)).filter(current);
-    let composite = if item.provider == "gemini" {
-        crate::antigravity_composite_fraction(&snap.windows).map(|used| LimitWindow {
-            id: "antigravity-total".into(),
-            label: "Total".into(),
-            used,
-            ..Default::default()
-        })
-    } else {
-        None
+    let effective_head = head;
+    let work_state = match item.work_state.as_str() {
+        "busy" if cfg.show_activity => "busy",
+        "waiting" if cfg.show_activity => "waiting",
+        _ => "idle",
     };
-    let effective_head = composite.as_ref().or(head);
-    let work_state = match item.work_state.as_str() { "busy" => "busy", "waiting" => "waiting", _ => "idle" };
     // Inside, the weekly ring shares its gap with the activity arc, so it stands down while that shows.
     let ring_on = match appearance.weekly_ring.as_str() { "outside" => true, "inside" => work_state == "idle", _ => false };
-    let weekly = ring_on.then(|| weekly_window(&item.provider, &snap.windows, &cfg.antigravity_model)).flatten()
+    let weekly = ring_on.then(|| crate::ring_windows(&item.provider, &snap.windows, cfg).1).flatten()
         .filter(current)
         .filter(|week| effective_head.is_none_or(|head| head.id != week.id))
         .and_then(used);
-    // A Claude plan with no session and no spend window answers with its weeks
-    // alone. The ring is already drawn from the week, so the figure beside it
-    // prints the week too, as 1.24.0 did, rather than a dash (#533).
-    let weeks_only = item.provider == "claude"
-        && !snap.windows.iter().any(|w| w.id == "session" || w.id == "spend");
-    let shown = effective_head.or_else(|| weeks_only
-        .then(|| weekly_window(&item.provider, &snap.windows, &cfg.antigravity_model))
-        .flatten()
-        .filter(current));
     Indicator {
         id: item.id.clone(), provider: item.provider.clone(),
         headline: effective_head.and_then(used),
         weekly,
-        text: figure(snap, shown, appearance.shows_remaining),
+        text: figure(snap, effective_head, appearance.shows_remaining),
         work_state: work_state.into(),
         stale: stale(snap, now),
         spent: effective_head.is_some_and(|window| window.used >= 1.0),
@@ -346,12 +331,24 @@ mod tests {
     }
     #[test]
     fn a_weeks_only_claude_plan_prints_the_week_beside_its_ring() {
-        let shown = indicator(item("claude", None, vec![window("weekly_all", 0.02), window("weekly_scoped", 0.0)]));
-        assert_eq!((shown.headline, shown.weekly, shown.text.as_str()), (None, Some(0.02), "2%"));
+        let windows = vec![window("weekly_all", 0.02), window("weekly_scoped", 0.0)];
+        let head = crate::ring_windows("claude", &windows, &config()).0.map(|w| w.id.clone());
+        let shown = indicator(item("claude", head.as_deref(), windows));
+        assert_eq!((shown.headline, shown.weekly, shown.text.as_str()), (Some(0.02), None, "2%"));
         // A plan that has a session still prints the session, and a missing one stays a dash.
         assert_eq!(indicator(claude()).text, "71%");
         let shown = indicator(item("claude", Some("session"), vec![window("spend", 0.4), window("seven_day", 0.1)]));
         assert_eq!(shown.text, "—");
+    }
+    #[test]
+    fn a_leading_week_hands_the_thin_ring_to_the_session() {
+        let mut windows = claude().snapshot.windows;
+        windows[0].duration_ms = Some(crate::usage::FIVE_HOURS_MS);
+        windows[1].duration_ms = Some(crate::usage::SEVEN_DAYS_MS);
+        let cfg = Config { headline_limit:"weekly".into(), ..config() };
+        let head = crate::ring_windows("claude", &windows, &cfg).0.map(|w| w.id.clone());
+        let shown = from_items(&[item("claude", head.as_deref(), windows)], true, &cfg).items.remove(0);
+        assert_eq!((shown.headline, shown.weekly, shown.text.as_str()), (Some(0.23), Some(0.71), "23%"));
     }
     #[test]
     fn a_count_window_keeps_its_track_and_prints_the_count() {
@@ -394,6 +391,11 @@ mod tests {
         };
         assert_eq!((at("off", "idle"), at("outside", "busy"), at("inside", "idle"), at("inside", "waiting")),
             (None, Some(0.23), Some(0.23), None));
+        // Switched off, nothing is drawn in that gap, so the weekly ring has no reason to leave it
+        let mut busy = claude();
+        busy.work_state = "busy".into();
+        let quiet = from_items(&[busy], true, &Config { weekly_ring:"inside".into(), show_activity:false, ..config() }).items.remove(0);
+        assert_eq!((quiet.work_state.as_str(), quiet.weekly), ("idle", Some(0.23)));
         let weekly_is_headline = item("glm", Some("weekly"), vec![window("weekly", 0.4)]);
         assert_eq!(indicator(weekly_is_headline).weekly, None);
         assert_eq!(indicator(item("commandcode", Some("monthly"), vec![window("monthly", 0.1), window("weekly", 0.5)])).weekly, Some(0.5));

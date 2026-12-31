@@ -1,16 +1,18 @@
+import CryptoKit
 import Foundation
 
 /// The weekly reading Grok Bot keeps for itself.
 ///
 /// Grok Bot (Anysphere's `com.anysphere.sand`, the desktop bot built with
 /// Cursor) fetches `GetCurrentPeriodUsage` from its own backend and caches the
-/// mapped result as plain JSON in `sand-client-persistence`, one blob per
-/// account. The blob's filename is the lower-case base32 of its key with no
-/// padding, so the weekly cache for an account slot looks like
-/// `sand.client.slice.account.grok|user_….weekly-usage.cache` spelled in
-/// base32. Codenotch only reads it — no credential is involved, and nothing
-/// here can sign in or refresh: while Grok Bot runs it keeps the cache fresh
-/// itself, and when it does not the reading ages in place.
+/// mapped result in `sand-client-persistence`, one file per account. Older
+/// builds wrote plain JSON under a `.blob` name: the lower-case base32 of the
+/// key, with no padding. Current builds write a `.kblob` instead: the first
+/// line is the quoted key, the rest is the same JSON, and the filename is the
+/// lower-case base32 of the key's SHA-256. Codenotch reads both — no
+/// credential is involved, and nothing here can sign in or refresh: while
+/// Grok Bot runs it keeps the cache fresh itself, and when it does not the
+/// reading ages in place.
 struct GrokBotReading {
     /// 0–100+, where 100 means the weekly allowance is spent. Over 100 is a
     /// real state — the app's own copy for it is "Weekly usage limit reached."
@@ -79,7 +81,7 @@ enum GrokBotCache {
         ) else { throw UsageProviderError.needsAuth }
 
         let caches = files.compactMap { url -> (slot: String, url: URL)? in
-            guard let key = decodeBlobName(url.lastPathComponent),
+            guard let key = cacheKey(for: url),
                   key.hasSuffix(weeklyUsageSuffix),
                   key.hasPrefix("sand.client.slice.account.")
             else { return nil }
@@ -102,7 +104,7 @@ enum GrokBotCache {
 
         var sawUnreadable = false
         for candidate in ordered {
-            guard let data = try? Data(contentsOf: candidate.url) else { continue }
+            guard let data = cacheJSON(at: candidate.url) else { continue }
             do {
                 return try reading(from: data, fallbackDate: modifiedAt(candidate.url))
             } catch UsageProviderError.nothingMetered {
@@ -182,14 +184,62 @@ enum GrokBotCache {
     }
 
     private static func activeAccountSlot(in dir: URL) -> String? {
-        let url = dir.appendingPathComponent(blobFilename(forKey: accountSlotKey))
-        guard let data = try? Data(contentsOf: url),
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        let blob = dir.appendingPathComponent(blobFilename(forKey: accountSlotKey))
+        if let slot = slotValue(in: cacheJSON(at: blob) ?? Data()) { return slot }
+        // A later Grok Bot may move the slot into a kblob the same way it
+        // moved the weekly cache. Read that too, so the selected account
+        // still wins when both formats are on disk.
+        let kblob = dir.appendingPathComponent(kblobFilename(forKey: accountSlotKey))
+        return slotValue(in: cacheJSON(at: kblob) ?? Data())
+    }
+
+    private static func slotValue(in data: Data) -> String? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let value = root["value"]
         else { return nil }
         // The slot blob's value is the bare string; anything else is a shape
         // from another version, not the account.
         return value as? String
+    }
+
+    /// The persistence key for a weekly cache file, or nil when the file is
+    /// some other slice. A `.blob` name *is* the key; a `.kblob` name is only
+    /// the hash, so the key is read from the first line and checked against
+    /// that hash before the rest of the file is trusted.
+    private static func cacheKey(for url: URL) -> String? {
+        let name = url.lastPathComponent
+        if name.hasSuffix(".blob") { return decodeBlobName(name) }
+        guard name.hasSuffix(".kblob"),
+              let key = kblobKey(at: url),
+              kblobFilename(forKey: key) == name
+        else { return nil }
+        return key
+    }
+
+    /// JSON body of a cache file. `.blob` files are the JSON itself; `.kblob`
+    /// files put the quoted key on the first line and the JSON after it.
+    private static func cacheJSON(at url: URL) -> Data? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        guard url.lastPathComponent.hasSuffix(".kblob") else { return data }
+        guard let newline = data.firstIndex(of: UInt8(ascii: "\n")) else { return nil }
+        return data.suffix(from: data.index(after: newline))
+    }
+
+    /// First line of a `.kblob`, which is the persistence key as a JSON string.
+    /// Only the header is read: neighbouring kblobs can be transcripts, and
+    /// those bodies are not this provider's to open.
+    private static func kblobKey(at url: URL) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        let prefix = handle.readData(ofLength: 1024)
+        guard let newline = prefix.firstIndex(of: UInt8(ascii: "\n")) else { return nil }
+        let line = prefix.prefix(upTo: newline)
+        // A JSON string is a fragment, which JSONSerialization rejects unless
+        // asked. The keys Grok Bot writes have no escapes, so the quotes are
+        // the whole of the encoding.
+        guard line.count >= 2, line.first == UInt8(ascii: "\""), line.last == UInt8(ascii: "\"")
+        else { return nil }
+        return String(data: line.dropFirst().dropLast(), encoding: .utf8)
     }
 
     private static func modifiedAt(_ url: URL) -> Date {
@@ -203,6 +253,13 @@ enum GrokBotCache {
     /// `onqw4zbomnwgszlooqxhg3djmnss4y3mnfsw45bnnvsxiyjomfrwg33vnz2c243mn52a.blob`.
     static func blobFilename(forKey key: String) -> String {
         base32Encode(Data(key.utf8)).lowercased() + ".blob"
+    }
+
+    /// Current Grok Bot names a kblob by the SHA-256 of its key, not the key
+    /// itself, so a long account key still fits in a filename.
+    static func kblobFilename(forKey key: String) -> String {
+        let digest = SHA256.hash(data: Data(key.utf8))
+        return base32Encode(Data(digest)).lowercased() + ".kblob"
     }
 
     static func decodeBlobName(_ filename: String) -> String? {

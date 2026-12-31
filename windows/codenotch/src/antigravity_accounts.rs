@@ -369,10 +369,11 @@ pub fn get_antigravity_accounts(app: AppHandle) -> Vec<AccountView> {
     views
 }
 
-fn next_id(cfg: &Config) -> String {
+/// `taken` says whether a sign-in is already stored under an id the config no longer lists.
+fn next_id(cfg: &Config, taken: impl Fn(&str) -> bool) -> String {
     (2u32..)
         .map(|n| n.to_string())
-        .find(|id| !cfg.antigravity_profiles.iter().any(|p| &p.id == id) && !has_credential(id))
+        .find(|id| !cfg.antigravity_profiles.iter().any(|p| &p.id == id) && !taken(id))
         .unwrap_or_default()
 }
 
@@ -512,7 +513,7 @@ pub fn add_antigravity_account(app: AppHandle) -> Result<String, String> {
     let id = {
         let st = app.state::<AppState>();
         let cfg = st.cfg.lock().unwrap();
-        next_id(&cfg)
+        next_id(&cfg, has_credential)
     };
     if id.is_empty() {
         return Err("Unable to allocate Antigravity account id".into());
@@ -617,13 +618,14 @@ mod tests {
     #[test]
     fn antigravity_next_id_skips_configured() {
         let mut cfg = Config::default();
-        assert_eq!(next_id(&cfg), "2");
+        assert_eq!(next_id(&cfg, |_| false), "2");
+        assert_eq!(next_id(&cfg, |id| id == "2"), "3", "a stored sign-in is never overwritten");
         cfg.antigravity_profiles.push(AntigravityProfileConfig {
             id: "2".into(),
             name: String::new(),
             address: None,
             enabled: true,
         });
-        assert_eq!(next_id(&cfg), "3");
+        assert_eq!(next_id(&cfg, |_| false), "3");
     }
 }

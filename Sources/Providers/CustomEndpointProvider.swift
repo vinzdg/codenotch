@@ -718,7 +718,7 @@ actor CustomEndpointProvider: UsageProvider {
            let recordsPath = current.usageRecordsPath,
            let modelField = current.usageModelField,
            let tokenField = current.usageTokenField {
-            usageTokens = try await CustomEndpointNetwork.shared.fetchJSONUsage(
+            usageTokens = try await network.fetchJSONUsage(
                 usageURL: usageURL,
                 apiKey: apiKey,
                 headerKey: current.headerKey,
@@ -731,7 +731,7 @@ actor CustomEndpointProvider: UsageProvider {
         }
 
         // Live network probe to verify reachability and authentication
-        let probe = await CustomEndpointNetwork.shared.testEndpoint(
+        let probe = await network.testEndpoint(
             baseURL: current.baseURL,
             apiKey: apiKey,
             headerKey: current.headerKey,
@@ -767,7 +767,6 @@ actor CustomEndpointProvider: UsageProvider {
             if let budget = budget, budget > 0 {
                 let remaining = max(0.0, budget - spend)
                 let isRemaining = current.displayRemaining
-                let displayFraction = isRemaining ? current.remainingFraction : current.usedFraction
                 let usedFormatted = String(format: "$%.2f", isRemaining ? remaining : spend)
                 let budgetFormatted = String(format: "$%.2f", budget)
                 let detailText = isRemaining
@@ -775,23 +774,23 @@ actor CustomEndpointProvider: UsageProvider {
                     : "\(usedFormatted) / \(budgetFormatted)"
                 let label = isRemaining ? L10n.t("Remaining Budget") : L10n.t("Monthly Budget")
 
-                // Exhaustion band is based on spend fraction so 100% remaining is ample
+                // Keep usedFraction as the spent share so rings, bars, pace, alerts,
+                // and the global "Show remaining" toggle never double-invert it.
                 let spendFraction = min(max(spend / budget, 0.0), 1.0)
-                let bandOverride = isRemaining ? UsageBand.band(for: spendFraction) : nil
 
                 windows.append(
                     LimitWindow(
                         id: "monthly-budget",
                         group: nil,
                         label: label,
-                        usedFraction: displayFraction,
+                        usedFraction: spendFraction,
                         remaining: nil,
                         used: nil,
                         usedText: usedFormatted,
                         detail: detailText,
                         resetsAt: Self.nextMonthlyResetDate(),
                         duration: 30 * 86400,
-                        bandOverride: bandOverride,
+                        bandOverride: nil,
                         prefersUsedText: current.showCurrency
                     )
                 )
@@ -821,7 +820,6 @@ actor CustomEndpointProvider: UsageProvider {
             if let budget = budget, budget > 0 {
                 let remaining = max(0.0, budget - tokensUsed)
                 let isRemaining = current.displayRemaining
-                let displayFraction = isRemaining ? current.remainingFraction : current.usedFraction
                 let usedFormatted = CustomEndpoint.formatTokenMillions(isRemaining ? remaining : tokensUsed)
                 let budgetFormatted = CustomEndpoint.formatTokenMillions(budget)
                 let detailText = isRemaining
@@ -829,22 +827,23 @@ actor CustomEndpointProvider: UsageProvider {
                     : String(format: L10n.t("%@ / %@ tokens"), usedFormatted, budgetFormatted)
                 let label = isRemaining ? L10n.t("Remaining Tokens") : L10n.t("Monthly Tokens")
 
+                // Keep usedFraction as the spent share so rings, bars, pace, alerts,
+                // and the global "Show remaining" toggle never double-invert it.
                 let tokensFraction = min(max(tokensUsed / budget, 0.0), 1.0)
-                let bandOverride = isRemaining ? UsageBand.band(for: tokensFraction) : nil
 
                 windows.append(
                     LimitWindow(
                         id: "token-budget",
                         group: nil,
                         label: label,
-                        usedFraction: displayFraction,
+                        usedFraction: tokensFraction,
                         remaining: nil,
                         used: nil,
                         usedText: usedFormatted,
                         detail: detailText,
                         resetsAt: Self.nextMonthlyResetDate(),
                         duration: 30 * 86400,
-                        bandOverride: bandOverride,
+                        bandOverride: nil,
                         prefersUsedText: current.showCurrency
                     )
                 )

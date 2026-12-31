@@ -3,6 +3,7 @@
 mod autostart;
 mod backdrop;
 mod config;
+mod costs;
 mod doctor;
 mod focus;
 mod hooks_install;
@@ -73,8 +74,7 @@ pub struct AppState {
     pub store: Mutex<state::Store>,
     pub cfg: Mutex<config::Config>,
     pub usage: Mutex<usage::UsageSnapshot>,
-    /// Codex snapshot (same UsageSnapshot shape; status may also be none/absent)
-    pub codex: Mutex<usage::UsageSnapshot>,
+    pub codex: Mutex<codex::Profiles>,
     pub reset_alerts: reset_alert::AlertQueue,
     pub cursor: Mutex<usage::UsageSnapshot>,
     /// Grok Build credits, read from the Grok CLI's own session
@@ -344,6 +344,10 @@ fn work_insets(s: &Screen, x: i32, y: i32, ww: i32, wh: i32) -> [i32; 4] {
 
 /// The last insets pushed to the page, in its CSS px, for a page that asks before it was listening.
 static NOTCH_INSETS: Mutex<[f64; 4]> = Mutex::new([0.0; 4]);
+/// Where the pill's centre sits along the window, in CSS px from the window's start (0..NOTCH_LONG).
+/// The window keeps its fixed length and stops at the work area's ends; away from the middle the pill
+/// slides inside it so it can still reach a corner, and the handles flip to the side with room.
+static NOTCH_SLIDE: Mutex<Option<f64>> = Mutex::new(None);
 
 /// Pins the notch to the configured edge of the configured monitor.
 /// The notch window's logical size for an edge.
@@ -359,6 +363,53 @@ pub fn notch_window_size(edge: &str) -> (f64, f64) {
         (NOTCH_W, NOTCH_LONG)
     } else {
         (NOTCH_LONG, NOTCH_LONG)
+    }
+}
+
+/// The length the page last asked for its upright pill, both ends' curves and handles included (#613).
+static NOTCH_NEED: Mutex<f64> = Mutex::new(0.0);
+
+/// `notch_window_size`, longer when an upright pill has more rings than that holds. A flat one stays
+/// as wide as its design width, which `fitZoom` measures the page against; its rings shrink instead.
+fn notch_window_for(edge: &str, need: f64) -> (f64, f64) {
+    let (width, height) = notch_window_size(edge);
+    if config::edge_is_vertical(edge) {
+        (width, height.max(need))
+    } else {
+        (width, height)
+    }
+}
+
+/// How long an upright notch window is now, in the page's px.
+pub(crate) fn notch_length() -> f64 {
+    NOTCH_LONG.max(*NOTCH_NEED.lock().unwrap())
+}
+
+/// The page measured its pill: makes the window long enough and answers with the length along the
+/// edge it really has, which a small screen can keep below what was asked.
+#[tauri::command]
+fn set_notch_need(app: AppHandle, length: f64) -> f64 {
+    let edge = {
+        let st = app.state::<AppState>();
+        let c = st.cfg.lock().unwrap();
+        config::edge_or_right(&c.notch_edge)
+    };
+    let need = if length.is_finite() { length.clamp(0.0, 4000.0).ceil() } else { 0.0 };
+    let before = notch_window_for(&edge, notch_length());
+    *NOTCH_NEED.lock().unwrap() = need;
+    let after = notch_window_for(&edge, need);
+    // Not in the hand: the landing places it, at the size asked for by then
+    if before != after && !DRAGGING.load(std::sync::atomic::Ordering::SeqCst) {
+        place_notch(&app);
+    }
+    let vertical = config::edge_is_vertical(&edge);
+    let long = if vertical { after.1 } else { after.0 };
+    match target_screen(&app) {
+        Some(mon) => {
+            let css = (mon.scale * ui_scale(&app)).max(0.01);
+            long.min(if vertical { mon.h } else { mon.w } as f64 / css)
+        }
+        None => long,
     }
 }
 
@@ -382,7 +433,7 @@ pub fn place_notch(app: &AppHandle) {
             let c = st.cfg.lock().unwrap();
             config::edge_or_right(&c.notch_edge)
         };
-        let (width, height) = notch_window_size(&edge);
+        let (width, height) = notch_window_for(&edge, notch_length());
         // Never taller or wider than the screen: Large on a small, highly scaled display can ask for more
         let target = tauri::PhysicalSize::new(
             ((width * ms * size).round() as u32).min(mon.w.max(1) as u32),
@@ -418,6 +469,16 @@ pub fn place_notch(app: &AppHandle) {
         let insets = work_insets(&mon, placed.0, placed.1, placed.2, placed.3).map(|v| v as f64 / css);
         *NOTCH_INSETS.lock().unwrap() = insets;
         let _ = w.emit("notch_insets", insets);
+        // Where the pill's centre falls inside the fixed-length window: the page keeps the pill
+        // within its own half-length of the window's ends, so at ratio 0/1 it lands flush in a corner.
+        let (ax, ay, aw, ah) = mon.area();
+        let slide = if config::edge_is_vertical(&edge) {
+            (ah as f64 * ratio - (placed.1 - ay) as f64) / css
+        } else {
+            (aw as f64 * ratio - (placed.0 - ax) as f64) / css
+        };
+        *NOTCH_SLIDE.lock().unwrap() = Some(slide);
+        let _ = w.emit("notch_slide", slide);
         // Placement log line: the first thing to check when the notch is not visible. Appended, not
         // overwritten (#240) — place_notch runs after every drag as well as at startup, and a
         // truncating write wiped the rest of the session's diagnostic trail on every drag.
@@ -638,14 +699,14 @@ fn get_claude_auth() -> claude_auth::AuthState { claude_auth::state() }
 
 /// Asks one provider to read again, and says whether a reading is on its way. Claude's rate-limit
 /// wait stands, as on the Mac: asking early spends a request and can double the wait.
-pub(crate) fn refresh_provider(_app: &AppHandle, provider: &str) -> bool {
+pub(crate) fn refresh_provider(app: &AppHandle, provider: &str) -> bool {
     match provider {
         "claude" => {
             // Each profile enforces its own retry deadline. One throttled account
             // must not block a manual refresh of every other account.
             usage::request_refresh();
         }
-        "codex" => codex::request_refresh(),
+        "codex" => return codex::request_refresh(app, provider).unwrap_or(false),
         "cursor" => cursor::request_refresh(),
         "grok" => grok::request_refresh(),
         "copilot" => copilot::request_refresh(),
@@ -672,8 +733,14 @@ pub(crate) fn refresh_all(app: &AppHandle) {
 
 /// A click on a ring refetches that provider, as on the Mac.
 #[tauri::command]
-fn refresh_ring(app: AppHandle, provider: String) -> bool {
-    refresh_provider(&app, &provider)
+fn refresh_ring(app: AppHandle, provider: String) -> Result<bool, String> {
+    if provider == "codex" || provider.starts_with("codex@") {
+        return codex::request_refresh(&app, &provider);
+    }
+    if !TRAY_PROVIDER_IDS.contains(&provider.as_str()) {
+        return Err("Unknown ring".into());
+    }
+    Ok(refresh_provider(&app, &provider))
 }
 
 #[tauri::command]
@@ -768,7 +835,9 @@ fn get_cursor(state: tauri::State<AppState>) -> usage::UsageSnapshot {
 
 #[tauri::command]
 fn get_codex(state: tauri::State<AppState>) -> usage::UsageSnapshot {
-    state.codex.lock().unwrap().clone()
+    lock_or_recover(&state.codex).snapshot("codex")
+        .filter(|s| s.status != "disabled")
+        .unwrap_or_else(|| usage::UsageSnapshot { status: "absent".into(), ..Default::default() })
 }
 
 /// A provider's usage page, and the host the notch menu names it by.
@@ -828,23 +897,23 @@ static HOT: Mutex<Vec<[f64; 4]>> = Mutex::new(Vec::new());
 /// clickable whether or not the card is up.
 static EXPANDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Whether Show on hover has the notch folded down to its resting pill, as the page last said.
-static NOTCH_FOLDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-pub fn notch_folded() -> bool { NOTCH_FOLDED.load(std::sync::atomic::Ordering::Relaxed) }
+/// Folded, the hot rectangle is the resting pill, and it answers to `WakeGate` instead of the slack
+/// an open notch gets. A reset card beside the notch follows it too.
+static FOLDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn notch_folded() -> bool { FOLDED.load(std::sync::atomic::Ordering::Relaxed) }
 
 #[tauri::command]
-fn set_hot(app: AppHandle, rects: Vec<[f64; 4]>, expanded: bool, probe: Option<[f64; 4]>, folded: Option<bool>) {
+fn set_hot(app: AppHandle, rects: Vec<[f64; 4]>, expanded: bool, folded: Option<bool>, probe: Option<[f64; 4]>) {
     #[cfg(target_os = "linux")]
     linux_pointer::set_hot(&app, rects.clone());
-    // A reset card beside the notch follows the pill between its open and folded depths
-    if let Some(folded) = folded {
-        if NOTCH_FOLDED.swap(folded, std::sync::atomic::Ordering::Relaxed) != folded {
-            reset_alert::follow_notch(&app);
-        }
-    }
     *HOT.lock().unwrap() = rects;
     backdrop::set_probe(probe);
     EXPANDED.store(expanded, std::sync::atomic::Ordering::Relaxed);
+    let folded = folded.unwrap_or(false);
+    // A reset card beside the notch follows the pill between its open and folded depths
+    if FOLDED.swap(folded, std::sync::atomic::Ordering::Relaxed) != folded {
+        reset_alert::follow_notch(&app);
+    }
 }
 
 /// Setting `WS_EX_TRANSPARENT` by hand instead looks like it should work, and does not: it applies
@@ -985,6 +1054,44 @@ fn cursor_in_hot(rects: &[[f64; 4]], lx: f64, ly: f64, window: Option<(f64, f64)
     false
 }
 
+/// How long the cursor has to stay on the resting pill before it opens. The pill lies over whatever
+/// a maximised window keeps at that edge, usually its scroll bar, so a cursor only crossing it on the
+/// way there is not a request to open.
+#[cfg(any(test, not(target_os = "linux")))]
+const WAKE_DWELL_MS: u64 = 120;
+
+/// Decides when a cursor on the folded notch opens it. Until it does the window stays click-through,
+/// so a press lands on what is behind the pill.
+#[cfg(any(test, not(target_os = "linux")))]
+#[derive(Default)]
+struct WakeGate {
+    rested_ms: u64,
+    claimed: bool,
+}
+
+#[cfg(any(test, not(target_os = "linux")))]
+impl WakeGate {
+    /// One sample, `dt_ms` after the last. A button held on the pill belongs to the window behind,
+    /// a click there or a drag passing over, so the pill waits for the cursor to leave and come back,
+    /// as the Mac does (`bandClaimedByClick`).
+    fn sample(&mut self, on_pill: bool, button_held: bool, dt_ms: u64) -> bool {
+        if !on_pill {
+            *self = Self::default();
+            return false;
+        }
+        self.claimed |= button_held;
+        self.rested_ms = self.rested_ms.saturating_add(dt_ms);
+        !self.claimed && self.rested_ms >= WAKE_DWELL_MS
+    }
+}
+
+/// The resting pill without `HOT_PAD`: nothing on it is clicked while folded, so there is no early
+/// click to save, and slack here only opens the notch over its neighbours.
+#[cfg(any(test, not(target_os = "linux")))]
+fn cursor_on_resting(rects: &[[f64; 4]], lx: f64, ly: f64) -> bool {
+    rects.iter().any(|r| lx >= r[0] && ly >= r[1] && lx < r[0] + r[2] && ly < r[1] + r[3])
+}
+
 /// Was 150 ms, when this only decided whether the card stayed up. It now also gates whether a click
 /// reaches the notch, and at 150 ms a click arriving in the wrong sample went to the window behind.
 #[cfg(not(target_os = "linux"))]
@@ -1012,6 +1119,7 @@ fn start_pointer_watchdog(app: AppHandle) {
         let mut miss = 0u8;
         // Last value pushed: this changes only when the cursor crosses an edge
         let mut click_through: Option<bool> = None;
+        let mut wake = WakeGate::default();
         loop {
             std::thread::sleep(std::time::Duration::from_millis(WATCHDOG_MS));
             let Some(w) = app.get_webview_window("notch") else { continue };
@@ -1021,7 +1129,12 @@ fn start_pointer_watchdog(app: AppHandle) {
             let lx = cur.x - pos.x as f64;
             let ly = cur.y - pos.y as f64;
             let size = w.outer_size().ok().map(|s| (s.width as f64, s.height as f64));
-            let inside = cursor_in_hot(&rects, lx, ly, size);
+            let inside = if FOLDED.load(std::sync::atomic::Ordering::Relaxed) {
+                wake.sample(cursor_on_resting(&rects, lx, ly), left_button_down(), WATCHDOG_MS)
+            } else {
+                wake = WakeGate::default();
+                cursor_in_hot(&rects, lx, ly, size)
+            };
 
             if click_through != Some(!inside) {
                 set_click_through(&app, !inside);
@@ -1200,6 +1313,29 @@ fn set_theme(app: AppHandle, theme: String) -> String {
     value
 }
 
+/// Which limit the main ring and its figure read: "5h" or "weekly".
+#[tauri::command]
+fn get_headline_limit(app: AppHandle) -> String {
+    let st = app.state::<AppState>();
+    let c = st.cfg.lock().unwrap();
+    c.headline_limit.clone()
+}
+
+#[tauri::command]
+fn set_headline_limit(app: AppHandle, limit: String) -> String {
+    let value = {
+        let st = app.state::<AppState>();
+        let mut c = st.cfg.lock().unwrap();
+        if ["5h", "weekly"].contains(&limit.as_str()) {
+            c.headline_limit = limit;
+            config::save(&c);
+        }
+        c.headline_limit.clone()
+    };
+    let _ = app.emit("headline_limit", &value);
+    value
+}
+
 /// Where the weekly limit's ring sits, if it is drawn at all.
 #[tauri::command]
 fn get_weekly_ring(app: AppHandle) -> String {
@@ -1242,6 +1378,26 @@ fn set_weekly_ring_dashed(app: AppHandle, on: bool) -> bool {
         config::save(&c);
     }
     let _ = app.emit("weekly_ring_dashed", on);
+    on
+}
+
+/// Whether an arc inside each ring shows that its agent is working or waiting.
+#[tauri::command]
+fn get_show_activity(app: AppHandle) -> bool {
+    let st = app.state::<AppState>();
+    let c = st.cfg.lock().unwrap();
+    c.show_activity
+}
+
+#[tauri::command]
+fn set_show_activity(app: AppHandle, on: bool) -> bool {
+    {
+        let st = app.state::<AppState>();
+        let mut c = st.cfg.lock().unwrap();
+        c.show_activity = on;
+        config::save(&c);
+    }
+    let _ = app.emit("show_activity", on);
     on
 }
 
@@ -1344,6 +1500,7 @@ fn tightest<'a>(
 /// The window a provider's ring shows, declared per provider as the macOS providers declare
 /// `headlineID`: a window dropping out of a reply shows a dash instead of promoting another one
 /// into its place. `headlineOf` in ui/notch.html is the same rule, so the ring and the tray agree.
+/// A Claude plan with weekly limits alone is not missing a session, it has none, so the week leads.
 fn ring_window<'a>(
     provider: &str,
     windows: &'a [usage::LimitWindow],
@@ -1353,7 +1510,9 @@ fn ring_window<'a>(
     let by_id = |id: &str| windows.iter().find(|w| w.id == id);
     match provider {
         // An Enterprise seat has no session, only its spend limit (upstream #359 headlineID)
-        "claude" => by_id("session").or_else(|| by_id("spend")),
+        "claude" => by_id("session")
+            .or_else(|| by_id("spend"))
+            .or_else(|| taskbar_model::weekly_window(provider, windows, antigravity_model)),
         "codex" => by_id("primary"),
         "cursor" => by_id("included").or_else(|| by_id("api")),
         "grok" => by_id("credits").or_else(|| windows.first()),
@@ -1374,8 +1533,32 @@ fn ring_window<'a>(
         // WorkBuddy's ring is the context window its session is filling; the credit row has no
         // denominator, so it must not fall through to Antigravity's lane picker and be ringed
         "workbuddy" => by_id("context").or_else(|| windows.iter().find(|w| w.metered())),
-        _ => antigravity_lane(windows, antigravity_limit, antigravity_model),
+        "gemini" => antigravity_lane(windows, antigravity_limit, antigravity_model),
+        _ => None,
     }
+}
+
+/// What the main ring and the thin one read, in that order, with the "Ring and percentage" setting
+/// applied. `ringPair` in ui/notch.html is the same rule.
+///
+/// Swapped by how long the windows run, as the Mac's `WeeklyHeadline` does, not by what they are
+/// called: Codex can report the week as its primary window, and Command Code leads with a month.
+/// Antigravity is left alone, since it has a "Notch reads" choice of its own.
+pub(crate) fn ring_windows<'a>(
+    provider: &str,
+    windows: &'a [usage::LimitWindow],
+    cfg: &config::Config,
+) -> (Option<&'a usage::LimitWindow>, Option<&'a usage::LimitWindow>) {
+    const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+    let head = ring_window(provider, windows, &cfg.antigravity_limit, &cfg.antigravity_model);
+    let week = taskbar_model::weekly_window(provider, windows, &cfg.antigravity_model);
+    let week_leads = cfg.headline_limit == "weekly"
+        && provider != "gemini"
+        && week.and_then(|w| w.duration_ms).is_some_and(|length| {
+            (6 * DAY_MS..=8 * DAY_MS).contains(&length)
+                && head.and_then(|w| w.duration_ms).is_none_or(|short| short < length)
+        });
+    if week_leads { (week, head) } else { (head, week) }
 }
 
 /// Antigravity's lane, chosen as the Mac app's "Notch reads" and "Model data" choose it: within the
@@ -1422,10 +1605,13 @@ fn lane_is(w: &usage::LimitWindow, limit: &str) -> bool {
 }
 
 /// Ids match the ones the page uses, so the tray, the settings window and the notch all agree.
-pub(crate) fn snapshot_of(app: &AppHandle, id: &str) -> usage::UsageSnapshot {
+pub(crate) fn snapshot_of(app: &AppHandle, id: &str) -> Option<usage::UsageSnapshot> {
     let st = app.state::<AppState>();
-    match id {
-        "codex" => lock_or_recover(&st.codex).clone(),
+    if id == "codex" || id.starts_with("codex@") {
+        return lock_or_recover(&st.codex).snapshot(id);
+    }
+    Some(match id {
+        "claude" => lock_or_recover(&st.usage).clone(),
         "cursor" => lock_or_recover(&st.cursor).clone(),
         "grok" => lock_or_recover(&st.grok).clone(),
         "copilot" => lock_or_recover(&st.copilot).clone(),
@@ -1437,83 +1623,19 @@ pub(crate) fn snapshot_of(app: &AppHandle, id: &str) -> usage::UsageSnapshot {
         "qoder" => lock_or_recover(&st.qoder).clone(),
         "mistral" => lock_or_recover(&st.mistral).clone(),
         "workbuddy" => lock_or_recover(&st.workbuddy).clone(),
-        _ => lock_or_recover(&st.usage).clone(),
-    }
-}
-
-/// A provider's ring as a whole percentage, for the tray icon and the settings picker. A count
-/// window has no percentage to draw, so it is a dash.
-pub(crate) fn antigravity_composite_fraction(windows: &[usage::LimitWindow]) -> Option<f64> {
-    let is_carbon = |w: &usage::LimitWindow| {
-        w.id.to_lowercase().contains("carbon") || w.label.to_lowercase().contains("carbon")
-    };
-    let is_claude_5h = |w: &usage::LimitWindow| {
-        !is_carbon(w)
-            && (w.id.to_lowercase().contains("claude")
-                || w.id.to_lowercase().contains("gpt")
-                || w.id.to_lowercase().contains("3p")
-                || w.group.as_deref().unwrap_or("").to_lowercase().contains("claude"))
-            && (lane_is(w, "5h")
-                || w.id.to_lowercase().contains("five hour")
-                || w.id.to_lowercase().contains("5h"))
-    };
-    let is_gemini_5h = |w: &usage::LimitWindow| {
-        (w.id.to_lowercase().contains("gemini")
-            || w.group.as_deref().unwrap_or("").to_lowercase().contains("gemini"))
-            && (lane_is(w, "5h")
-                || w.id.to_lowercase().contains("five hour")
-                || w.id.to_lowercase().contains("5h"))
-    };
-
-    let w_carbon = windows.iter().find(|w| is_carbon(w));
-    let w_claude = windows.iter().find(|w| is_claude_5h(w));
-    let w_gemini = windows.iter().find(|w| is_gemini_5h(w));
-
-    let mut sum = 0.0f64;
-    let mut total_weight = 0.0f64;
-
-    if let Some(w) = w_carbon {
-        if w.used.is_finite() {
-            sum += 0.25 * w.used.clamp(0.0, 1.0);
-            total_weight += 0.25;
-        }
-    }
-    if let Some(w) = w_claude {
-        if w.used.is_finite() {
-            sum += 0.25 * w.used.clamp(0.0, 1.0);
-            total_weight += 0.25;
-        }
-    }
-    if let Some(w) = w_gemini {
-        if w.used.is_finite() {
-            sum += 0.50 * w.used.clamp(0.0, 1.0);
-            total_weight += 0.50;
-        }
-    }
-
-    if total_weight > 0.0 {
-        Some((sum / total_weight).clamp(0.0, 1.0))
-    } else {
-        None
-    }
+        _ => return None,
+    })
 }
 
 pub(crate) fn ring_fraction(app: &AppHandle, provider: &str) -> Option<f64> {
-    let snap = snapshot_of(app, provider);
+    let snap = snapshot_of(app, provider)?;
     if snap.status == "absent" {
         return None;
     }
-    if provider == "gemini" {
-        if let Some(f) = antigravity_composite_fraction(&snap.windows) {
-            return Some(f);
-        }
-    }
-    let (limit, model) = {
-        let st = app.state::<AppState>();
-        let c = st.cfg.lock().unwrap();
-        (c.antigravity_limit.clone(), c.antigravity_model.clone())
-    };
-    ring_window(provider, &snap.windows, &limit, &model)
+    let cfg = app.state::<AppState>().cfg.lock().unwrap().clone();
+    let base = if provider.starts_with("codex@") { "codex" } else { provider };
+    ring_windows(base, &snap.windows, &cfg)
+        .0
         .filter(|w| w.metered())
         .map(|w| w.used.clamp(0.0, 1.0))
 }
@@ -1536,15 +1658,15 @@ struct TrayOption {
 fn get_tray_options(app: AppHandle) -> Vec<TrayOption> {
     TRAY_PROVIDER_IDS
         .iter()
-        .map(|id| {
-            let snap = snapshot_of(&app, id);
-            TrayOption {
+        .filter_map(|id| {
+            let snap = snapshot_of(&app, id)?;
+            Some(TrayOption {
                 id: (*id).to_string(),
                 label: provider_label(id).to_string(),
                 status: snap.status,
                 used: ring_pct(&app, id),
                 note: snap.note,
-            }
+            })
         })
         .collect()
 }
@@ -1971,6 +2093,11 @@ fn get_notch_insets() -> [f64; 4] {
     *NOTCH_INSETS.lock().unwrap()
 }
 
+#[tauri::command]
+fn get_notch_slide() -> Option<f64> {
+    *NOTCH_SLIDE.lock().unwrap()
+}
+
 /// Which screen edge the notch is pinned to.
 #[tauri::command]
 fn get_notch_edge(app: AppHandle) -> String {
@@ -2137,6 +2264,7 @@ pub fn now_ms() -> u64 {
 
 pub fn provider_label(id: &str) -> &'static str {
     match id {
+        "claude" => "Claude",
         "codex" => "Codex",
         "cursor" => "Cursor",
         "grok" => "Grok",
@@ -2149,7 +2277,7 @@ pub fn provider_label(id: &str) -> &'static str {
         "qoder" => "Qoder",
         "mistral" => "Mistral",
         "workbuddy" => "WorkBuddy",
-        _ => "Claude",
+        _ => "Unknown",
     }
 }
 
@@ -2363,9 +2491,9 @@ fn main() {
         }))
         .manage(AppState {
             store: Mutex::new(Default::default()),
+            codex: Mutex::new(codex::Profiles::load(&cfg)),
             cfg: Mutex::new(cfg),
             usage: Mutex::new(usage::load_persisted()),
-            codex: Mutex::new(codex::load_persisted()),
             reset_alerts: reset_alert::AlertQueue::default(),
             cursor: Mutex::new(cursor::load_persisted()),
             grok: Mutex::new(grok::load_persisted()),
@@ -2412,6 +2540,13 @@ fn main() {
             updater::install_update,
             updater::open_update_installer,
             get_codex,
+            codex::profiles::get_codex_accounts,
+            codex::profiles::rescan_codex_accounts,
+            codex::profiles::set_codex_account_enabled,
+            codex::login::add_codex_account,
+            codex::login::connect_codex_account,
+            codex::login::get_codex_auth,
+            codex::login::cancel_codex_login,
             get_reset_notifications,
             set_reset_notifications,
             get_reset_notification_sound,
@@ -2446,6 +2581,7 @@ fn main() {
             refresh_ring,
             notchmenu::show_notch_menu,
             set_hot,
+            set_notch_need,
             report_dpr,
             notch_hidden,
             log_js,
@@ -2454,10 +2590,17 @@ fn main() {
             set_lang,
             get_scale,
             set_scale,
+            get_headline_limit,
+            set_headline_limit,
             get_weekly_ring,
             set_weekly_ring,
             get_weekly_ring_dashed,
             set_weekly_ring_dashed,
+            get_show_activity,
+            set_show_activity,
+            costs::get_costs,
+            costs::get_show_costs,
+            costs::set_show_costs,
             get_color_transition,
             set_color_transition,
             get_watch_limit,
@@ -2499,6 +2642,7 @@ fn main() {
             reset_notch_position,
             get_notch_edge,
             get_notch_insets,
+            get_notch_slide,
             set_notch_edge,
             get_monitors,
             set_notch_monitor,
@@ -2552,6 +2696,7 @@ fn main() {
             qoder::start(handle.clone());
             mistral::start(handle.clone());
             workbuddy::start(handle.clone());
+            costs::start(handle.clone());
             activity::start(handle.clone());
             reset_watch::start(handle.clone());
             // Collecting glyphs may read icon resources out of a few executables; do it off the main thread and push when done
@@ -2603,8 +2748,8 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        antigravity_composite_fraction, cursor_in_hot, glide_curve, notch_window_size, provider_page, ring_window,
-        work_insets, Screen, HOT_PAD, NOTCH_W, TRAY_PROVIDER_IDS,
+        cursor_in_hot, cursor_on_resting, glide_curve, notch_window_size, provider_page, ring_window, ring_windows,
+        work_insets, Screen, WakeGate, HOT_PAD, NOTCH_W, TRAY_PROVIDER_IDS,
     };
     use crate::usage::LimitWindow;
 
@@ -2796,6 +2941,19 @@ mod tests {
         }
     }
 
+    #[test]
+    fn an_upright_window_grows_with_its_pill_and_a_flat_one_does_not() {
+        // The eight rings of #613: a 698 px pill, and the curves and handles past both its ends
+        let need = 698.0 + 2.0 * 94.0;
+        for edge in ["left", "right"] {
+            assert_eq!(super::notch_window_for(edge, need), (NOTCH_W, need));
+            assert_eq!(super::notch_window_for(edge, 300.0), notch_window_size(edge), "the card still needs its room");
+        }
+        for edge in ["top", "bottom"] {
+            assert_eq!(super::notch_window_for(edge, need), notch_window_size(edge));
+        }
+    }
+
     /// Real values from the run.log in #106: a 2560×1600 display at 150 %.
     const PILL: [f64; 4] = [405.0, 183.5, 105.0, 323.0];
     const CARD: [f64; 4] = [21.0, 142.5, 369.0, 262.0];
@@ -2862,6 +3020,41 @@ mod tests {
     }
 
     #[test]
+    fn the_resting_pill_has_no_slack() {
+        const RESTING: [f64; 4] = [350.0, 260.0, 10.0, 79.0];
+        assert!(cursor_on_resting(&[RESTING], 350.0, 300.0));
+        assert!(cursor_on_resting(&[RESTING], 359.0, 300.0), "the last pixel at the screen's edge");
+        assert!(!cursor_on_resting(&[RESTING], 349.0, 300.0));
+        assert!(!cursor_on_resting(&[RESTING], 355.0, 259.0));
+    }
+
+    #[test]
+    fn a_cursor_crossing_the_resting_pill_does_not_open_it() {
+        let mut gate = WakeGate::default();
+        assert!(!gate.sample(true, false, 50));
+        assert!(!gate.sample(true, false, 50));
+        assert!(!gate.sample(false, false, 50));
+        assert!(!gate.sample(true, false, 50), "the wait starts over");
+        assert!(!gate.sample(true, false, 50));
+        assert!(gate.sample(true, false, 50));
+        assert!(gate.sample(true, false, 50), "and stays open to it");
+    }
+
+    #[test]
+    fn a_press_on_the_resting_pill_belongs_to_the_window_behind() {
+        let mut gate = WakeGate::default();
+        assert!(!gate.sample(true, true, 50));
+        for _ in 0..10 {
+            assert!(!gate.sample(true, false, 50), "still claimed after the release");
+        }
+        gate.sample(false, false, 50);
+        for _ in 0..2 {
+            gate.sample(true, false, 50);
+        }
+        assert!(gate.sample(true, false, 50), "coming back opens it");
+    }
+
+    #[test]
     fn a_cursor_off_the_window_is_never_hot() {
         assert!(!cursor_in_hot(&[PILL], 515.0, 300.0, WINDOW));
         assert!(!cursor_in_hot(&[PILL], 450.0, -5.0, WINDOW));
@@ -2895,6 +3088,58 @@ mod tests {
         assert_eq!(pick("claude", &[win("session", 0.10), win("weekly_all", 0.60)]), Some("session"));
     }
 
+    #[test]
+    fn a_claude_plan_with_only_weekly_limits_leads_with_the_week() {
+        let weeks = [win("weekly_all", 0.20), win("weekly_scoped", 0.06)];
+        assert_eq!(pick("claude", &weeks), Some("weekly_all"));
+        // A credit seat still leads with its spend limit, and a model's own week is never promoted.
+        assert_eq!(pick("claude", &[win("spend", 0.4), win("weekly_all", 0.2)]), Some("spend"));
+        assert_eq!(pick("claude", &[win("weekly_scoped", 0.06)]), None);
+    }
+
+    /// `limits` drops the session as it resets, but `five_hour` still carries it. That is what tells a
+    /// session starting over from a plan that has none, so the ring never changes subject on a reset.
+    #[test]
+    fn a_session_starting_over_keeps_the_ring_and_only_a_plan_without_one_gives_it_up() {
+        let week = serde_json::json!([{ "kind": "weekly_all", "percent": 60, "resets_at": "2099-01-07T00:00:00Z" }]);
+        let reset = serde_json::json!({ "limits": week.clone(), "five_hour": { "utilization": 0, "resets_at": null } });
+        assert_eq!(pick("claude", &crate::usage::parse_response(&reset)), Some("session"));
+        let without = serde_json::json!({ "limits": week, "five_hour": null });
+        assert_eq!(pick("claude", &crate::usage::parse_response(&without)), Some("weekly_all"));
+    }
+
+    #[test]
+    fn the_setting_swaps_the_week_with_a_shorter_window_and_nothing_else() {
+        const HOUR: u64 = 60 * 60 * 1000;
+        let timed = |id: &str, hours: u64| LimitWindow { duration_ms: Some(hours * HOUR), ..win(id, 0.1) };
+        let pair = |provider: &str, windows: &[LimitWindow], limit: &str| {
+            let cfg = crate::config::Config { headline_limit: limit.into(), ..Default::default() };
+            let (head, thin) = ring_windows(provider, windows, &cfg);
+            (head.map(|w| w.id.clone()), thin.map(|w| w.id.clone()))
+        };
+        let ids = |head: &str, thin: &str| (Some(head.to_string()), Some(thin.to_string()));
+        for (provider, short, week) in [
+            ("claude", "session", "weekly_all"),
+            ("codex", "primary", "secondary"),
+            ("glm", "session", "weekly"),
+            ("opencode", "rolling", "weekly"),
+        ] {
+            let windows = [timed(short, 5), timed(week, 168)];
+            assert_eq!(pair(provider, &windows, "5h"), ids(short, week), "{provider}");
+            assert_eq!(pair(provider, &windows, "weekly"), ids(week, short), "{provider}");
+        }
+        // Codex reporting the week as its primary already leads with it.
+        let reversed = [timed("primary", 168), timed("secondary", 5)];
+        assert_eq!(pair("codex", &reversed, "weekly"), ids("primary", "secondary"));
+        // Nothing weekly to lead with, or a length nobody reported, leaves the declared window.
+        assert_eq!(pair("claude", &[timed("session", 5)], "weekly"), (Some("session".into()), None));
+        assert_eq!(pair("commandcode", &[win("monthly", 0.1), win("weekly", 0.5)], "weekly"), ids("monthly", "weekly"));
+        assert_eq!(pair("claude", &[timed("weekly_all", 168)], "weekly"), ids("weekly_all", "weekly_all"));
+        // Antigravity has its own "Notch reads".
+        let lanes = [timed("gemini-5h", 5), LimitWindow { label: "Weekly".into(), ..timed("gemini-weekly", 168) }];
+        assert_eq!(pair("gemini", &lanes, "weekly"), pair("gemini", &lanes, "5h"));
+    }
+
     /// getUsageInfo's plan bucket is the headline; an add-on row never replaces a missing quota
     #[test]
     fn qoder_means_the_plan_window() {
@@ -2917,7 +3162,9 @@ mod tests {
 
     #[test]
     fn a_missing_declared_window_is_a_dash_not_a_stand_in() {
-        assert_eq!(pick("claude", &[win("weekly_all", 0.60)]), None);
+        assert_eq!(pick("glm", &[win("weekly", 0.60)]), None);
+        assert_eq!(pick("opencode", &[win("weekly", 0.60)]), None);
+        assert_eq!(pick("codex", &[win("secondary", 0.60)]), None);
     }
 
     #[test]
@@ -2970,37 +3217,5 @@ mod tests {
     fn a_request_count_still_leads_when_it_is_all_there_is() {
         let requests = LimitWindow { id: "requests".into(), count: Some(79), ..Default::default() };
         assert_eq!(pick("gemini", std::slice::from_ref(&requests)), Some("requests"));
-    }
-
-    #[test]
-    fn antigravity_composite_fraction_uses_25_carbon_25_claude_50_gemini_5h() {
-        let windows = [
-            LimitWindow {
-                id: "Claude and GPT models Carbon Weekly Limit".into(),
-                label: "Carbon".into(),
-                used: 0.40,
-                ..Default::default()
-            },
-            LimitWindow {
-                id: "Claude and GPT models Five Hour Limit".into(),
-                label: "Claude/GPT · 5h".into(),
-                used: 0.20,
-                ..Default::default()
-            },
-            LimitWindow {
-                id: "Gemini Models Five Hour Limit".into(),
-                label: "Gemini Models · 5h".into(),
-                used: 0.10,
-                ..Default::default()
-            },
-            LimitWindow {
-                id: "Gemini Models Weekly Limit".into(),
-                label: "Gemini Models · Weekly".into(),
-                used: 0.90,
-                ..Default::default()
-            },
-        ];
-        let frac = antigravity_composite_fraction(&windows).expect("composite fraction");
-        assert!((frac - 0.20).abs() < 1e-5);
     }
 }

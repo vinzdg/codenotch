@@ -317,6 +317,12 @@ final class Preferences: ObservableObject {
         didSet { defaults.set(fullestLimitHeadline, forKey: Keys.fullestLimitHeadline) }
     }
 
+    /// Which OpenCode Go window leads the main ring. `default` follows the
+    /// provider default and global ring-lead preferences. See `OpenCodeHeadline`.
+    @Published var openCodeRingPeriod: OpenCodeRingPeriod {
+        didSet { defaults.set(openCodeRingPeriod.rawValue, forKey: Keys.openCodeRingPeriod) }
+    }
+
     /// Whether Spark and code-review Codex windows appear in the hover card.
     /// On by default so a first launch shows them; the ring still follows
     /// the main Codex window either way.
@@ -418,8 +424,39 @@ final class Preferences: ObservableObject {
         didSet { defaults.set(keepOpenWhileSessionActive, forKey: Keys.keepOpenWhileSessionActive) }
     }
 
+    /// Whether provider logos are drawn in their brand's colour, in the notch,
+    /// the menu bar and Settings alike.
+    ///
+    /// Off by default: the rings already spend colour on how much is used, and
+    /// in the menu bar it costs the template tint macOS gives every other item.
+    @Published var colouredLogos: Bool {
+        didSet { defaults.set(colouredLogos, forKey: Self.colouredLogosKey) }
+    }
+
+    /// Read by `ProviderGlyphView` itself, which is drawn in windows that share
+    /// no environment.
+    nonisolated static let colouredLogosKey = "colouredLogos"
+
+    /// The mark Codex is drawn with. OpenAI's by default, as it always was.
+    @Published var codexLogo: CodexLogo {
+        didSet { defaults.set(codexLogo.rawValue, forKey: Self.codexLogoKey) }
+    }
+
+    nonisolated static let codexLogoKey = "codexLogo"
+
+    /// Remember this choice even while its parent is off, so enabling it again restores the pin.
+    @Published var alwaysKeepOpen: Bool {
+        didSet { defaults.set(alwaysKeepOpen, forKey: Keys.alwaysKeepOpen) }
+    }
+
     @Published var weeklyRingDashed: Bool {
         didSet { defaults.set(weeklyRingDashed, forKey: Keys.weeklyRingDashed) }
+    }
+
+    /// Whether multi-cadence providers show three tiny pills under each ring
+    /// indicating 5-hour, weekly, or monthly cadence. Off by default.
+    @Published var showUsageCadence: Bool {
+        didSet { defaults.set(showUsageCadence, forKey: Keys.showUsageCadence) }
     }
 
     /// Whether the reading under each ring adds the weekly ring's percentage,
@@ -852,6 +889,7 @@ final class Preferences: ObservableObject {
         // A new key, so there is nothing under the old app name to migrate.
         static let weeklyRing = "weeklyRing"
         static let weeklyRingDashed = "weeklyRingDashed"
+        static let showUsageCadence = "showUsageCadence"
         static let showsNotchReadings = "showsNotchReadings"
         static let weeklyReading = "weeklyReading"
         static let shutRingsWhenSpent = "shutRingsWhenSpent"
@@ -860,6 +898,7 @@ final class Preferences: ObservableObject {
         static let ringOrder = "ringOrder"
         static let hideDepletedAccounts = "hideDepletedAccounts"
         static let keepOpenWhileSessionActive = "keepOpenWhileSessionActive"
+        static let alwaysKeepOpen = "alwaysKeepOpen"
         static let claudeDailyPaceRing = "claudeDailyPaceRing"
         static let weeklyHeadline = "weeklyHeadline"
         static let notchSurfaceStyle = "notchSurfaceStyle"
@@ -895,6 +934,7 @@ final class Preferences: ObservableObject {
         static let minimaxRegion = "minimaxRegion"
         static let qoderRegion = "qoderRegion"
         static let fullestLimitHeadline = "fullestLimitHeadline"
+        static let openCodeRingPeriod = "openCodeRingPeriod"
         static let antigravityHeadlineLimit = "antigravityHeadlineLimit"
         static let antigravityHeadlineModel = "antigravityHeadlineModel"
         static let showAntigravityOtherModels = "showAntigravityOtherModels"
@@ -1338,6 +1378,8 @@ final class Preferences: ObservableObject {
         // Off by default for the same reason: it changes what every ring means.
         self.weeklyHeadline = defaults.bool(forKey: Keys.weeklyHeadline)
         self.fullestLimitHeadline = defaults.bool(forKey: Keys.fullestLimitHeadline)
+        self.openCodeRingPeriod = defaults.string(forKey: Keys.openCodeRingPeriod)
+            .flatMap(OpenCodeRingPeriod.init(rawValue:)) ?? .default
         self.showCodexExtraLimits = Self.storedShowCodexExtraLimits(defaults: defaults)
         self.deepSeekPricingEnabled = defaults.object(forKey: Keys.deepSeekPricingEnabled) as? Bool ?? true
         if let data = defaults.data(forKey: Keys.deepSeekPricingSchedule),
@@ -1360,7 +1402,10 @@ final class Preferences: ObservableObject {
         // Follow the Mac unless the user explicitly chooses a Codenotch colour.
         // Off by default: an extra arc in a 44pt circle is a change to how
         // every reading looks, and nobody asked for it on their behalf.
+        self.colouredLogos = defaults.bool(forKey: Self.colouredLogosKey)
+        self.codexLogo = defaults.string(forKey: Self.codexLogoKey).flatMap(CodexLogo.init(rawValue:)) ?? .openai
         self.weeklyRingDashed = defaults.object(forKey: Keys.weeklyRingDashed) as? Bool ?? false
+        self.showUsageCadence = defaults.object(forKey: Keys.showUsageCadence) as? Bool ?? false
         self.showsNotchReadings = defaults.object(forKey: Keys.showsNotchReadings) as? Bool ?? true
         self.weeklyReading = defaults.object(forKey: Keys.weeklyReading) as? Bool ?? false
         // Off by default: it swaps what every meter means, and that is a
@@ -1374,6 +1419,7 @@ final class Preferences: ObservableObject {
                 : defaults.bool(forKey: Keys.autoOrderByRemaining) ? .remaining : .manual)
         self.hideDepletedAccounts = defaults.bool(forKey: Keys.hideDepletedAccounts)
         self.keepOpenWhileSessionActive = defaults.bool(forKey: Keys.keepOpenWhileSessionActive)
+        self.alwaysKeepOpen = defaults.bool(forKey: Keys.alwaysKeepOpen)
 
         self.weeklyRing = defaults.string(forKey: Keys.weeklyRing)
             .flatMap(WeeklyRing.init(rawValue:)) ?? .off

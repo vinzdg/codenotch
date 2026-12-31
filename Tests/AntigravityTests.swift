@@ -48,6 +48,61 @@ final class AntigravityCredentialsTests: XCTestCase {
         XCTAssertNotNil(AntigravityCredentials.parse("2026-08-31T21:53:49+07:00"))
     }
 
+    /// `agy 1.5.25` prints local wall-clock timestamps like `2026-12-13 19:43 CST`.
+    /// Foundation's `DateFormatter` maps `CST` to `America/Chicago` (UTC-6),
+    /// which is 14 hours off for `Asia/Shanghai` (UTC+8) unless resolved against
+    /// the local timezone first.
+    func testItParsesLocalWallClockCSTInAsiaShanghaiWithout14HourOffsetError() throws {
+        let shanghai = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        let date = try XCTUnwrap(
+            AntigravityCredentials.parseTimestamp("2026-12-13 19:43 CST", localTimeZone: shanghai)
+        )
+        let expected = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-13T11:43:00Z"))
+        XCTAssertEqual(date.timeIntervalSince1970, expected.timeIntervalSince1970, accuracy: 0.5)
+    }
+
+    func testItParsesLocalWallClockCSTInAmericaChicagoAsUTCMinus6() throws {
+        let chicago = try XCTUnwrap(TimeZone(identifier: "America/Chicago"))
+        let date = try XCTUnwrap(
+            AntigravityCredentials.parseTimestamp("2026-12-13 19:43 CST", localTimeZone: chicago)
+        )
+        let expected = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-14T01:43:00Z"))
+        XCTAssertEqual(date.timeIntervalSince1970, expected.timeIntervalSince1970, accuracy: 0.5)
+    }
+
+    func testItParsesLocalWallClockWithSecondsOffsetsAndRejectsInvalidValues() throws {
+        let shanghai = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        let utcDate = try XCTUnwrap(
+            AntigravityCredentials.parseTimestamp("2026-12-13 19:43:15 UTC", localTimeZone: shanghai)
+        )
+        XCTAssertEqual(
+            utcDate.timeIntervalSince1970,
+            try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-13T19:43:15Z")).timeIntervalSince1970,
+            accuracy: 0.5
+        )
+
+        let offsetDate = try XCTUnwrap(
+            AntigravityCredentials.parseTimestamp("2026-12-13 19:43 GMT+8", localTimeZone: TimeZone(secondsFromGMT: 0)!)
+        )
+        XCTAssertEqual(
+            offsetDate.timeIntervalSince1970,
+            try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-13T11:43:00Z")).timeIntervalSince1970,
+            accuracy: 0.5
+        )
+
+        let bareLocal = try XCTUnwrap(
+            AntigravityCredentials.parseTimestamp("2026-12-13 19:43", localTimeZone: shanghai)
+        )
+        XCTAssertEqual(
+            bareLocal.timeIntervalSince1970,
+            try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-13T11:43:00Z")).timeIntervalSince1970,
+            accuracy: 0.5
+        )
+
+        XCTAssertNil(AntigravityCredentials.parseTimestamp("2026-02-30 19:43 CST", localTimeZone: shanghai))
+        XCTAssertNil(AntigravityCredentials.parseTimestamp("2026-12-13 19:43 NOTATZ", localTimeZone: shanghai))
+    }
+
     func testAnExpiredTokenIsRecognised() throws {
         let old = payload.replacingOccurrences(of: "2126-", with: "2020-")
         let creds = try XCTUnwrap(AntigravityCredentials.decode(stored(old)))
@@ -681,6 +736,21 @@ final class AntigravityCountSnapshotTests: XCTestCase {
 /// actually returns the weekly figure, because it is the route Antigravity
 /// itself uses.
 final class AntigravityBridgeTests: XCTestCase {
+    /// Antigravity 2.42+ puts no `--csrf_token` on the language server's
+    /// command line; the port and token are only in its daemon file. A file
+    /// left by a server that has since exited must not be tried.
+    func testDiscoversLiveServerFromDaemonFile() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let live = #"{"pid":\#(getpid()),"httpsPort":0,"httpPort":63883,"lsVersion":"2.42.0","csrfToken":"abc","subclientType":"hub"}"#
+        try Data(live.utf8).write(to: dir.appendingPathComponent("hub_63883.json"))
+        let dead = #"{"pid":999999,"httpsPort":0,"httpPort":1111,"csrfToken":"zzz"}"#
+        try Data(dead.utf8).write(to: dir.appendingPathComponent("hub_1111.json"))
+        XCTAssertEqual(AntigravityBridge.discoverFromDaemonFiles(directory: dir),
+                       [AntigravityBridge.Endpoint(ports: [63883], csrfToken: "abc", plainHTTP: true)])
+    }
+
     /// Verbatim from the running language server.
     private let real = Data("""
     {"response":{"groups":[
@@ -1116,6 +1186,180 @@ final class AntigravityBridgeTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: fake.path)
         XCTAssertNil(AntigravityBridge.serverBinaryURL(applications: [root]))
     }
+
+    /// Standalone Antigravity 2.36.0's loopback port can serve plain HTTP and
+    /// reject TLS with NSURLErrorSecureConnectionFailed (-1200 / -9836).
+    /// Retrying over HTTP on loopback recovers the quota with the same CSRF header (#625).
+    func testLoopbackQuotaFallsBackToHTTPOnTLSHandshakeError() async throws {
+        LoopbackBridgeStub.reset()
+        LoopbackBridgeStub.handler = { request in
+            if request.url?.scheme == "https" {
+                throw NSError(
+                    domain: NSURLErrorDomain,
+                    code: NSURLErrorSecureConnectionFailed,
+                    userInfo: ["_kCFStreamErrorCodeKey": -9836]
+                )
+            }
+            XCTAssertEqual(request.url?.scheme, "http")
+            XCTAssertEqual(request.value(forHTTPHeaderField: AntigravityBridge.csrfHeader), "tok-625")
+            let body = """
+            {"response":{"groups":[{"displayName":"Gemini Models","buckets":[
+              {"bucketId":"gemini-5h","displayName":"Five Hour Limit Remaining","remainingFraction":0.75,"resetTime":"2026-12-16T12:00:00Z"}
+            ]}]}}
+            """
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (response, Data(body.utf8))
+        }
+
+        let endpoint = AntigravityBridge.Endpoint(ports: [64577], csrfToken: "tok-625", sourceName: "Antigravity")
+        let windows = try await AntigravityBridge.quota(from: endpoint, session: LoopbackBridgeStub.session())
+        XCTAssertEqual(windows.count, 1)
+        XCTAssertEqual(windows[0].id, "gemini-5h")
+        XCTAssertEqual(try XCTUnwrap(windows[0].usedFraction), 0.25, accuracy: 1e-6)
+        XCTAssertEqual(LoopbackBridgeStub.requestedSchemes, ["https", "http"])
+    }
+
+    /// Non-TLS errors (such as connection refused) must not trigger an extra HTTP attempt.
+    func testLoopbackQuotaDoesNotFallBackToHTTPOnNonTLSError() async {
+        LoopbackBridgeStub.reset()
+        LoopbackBridgeStub.handler = { _ in
+            throw URLError(.cannotConnectToHost)
+        }
+
+        let endpoint = AntigravityBridge.Endpoint(ports: [64577], csrfToken: nil)
+        do {
+            _ = try await AntigravityBridge.quota(from: endpoint, session: LoopbackBridgeStub.session())
+            XCTFail("Expected cannotConnectToHost error")
+        } catch {
+            XCTAssertEqual((error as? URLError)?.code, .cannotConnectToHost)
+        }
+        XCTAssertEqual(LoopbackBridgeStub.requestedSchemes, ["https"])
+    }
+
+    func testTLSHandshakeErrorDetection() {
+        XCTAssertTrue(AntigravityBridge.isTLSHandshakeError(URLError(.secureConnectionFailed)))
+        let cfNested = NSError(
+            domain: "kCFErrorDomainCFNetwork",
+            code: NSURLErrorSecureConnectionFailed,
+            userInfo: ["_kCFStreamErrorCodeKey": -9836]
+        )
+        let wrapped = NSError(
+            domain: "CustomDomain",
+            code: 1,
+            userInfo: [NSUnderlyingErrorKey: cfNested]
+        )
+        XCTAssertTrue(AntigravityBridge.isTLSHandshakeError(wrapped))
+        XCTAssertFalse(AntigravityBridge.isTLSHandshakeError(URLError(.cannotConnectToHost)))
+    }
+
+    /// Standalone Antigravity desktop app (`--subclient_type hub` / `Antigravity.app`)
+    /// must be labeled `"Antigravity"` rather than `"Antigravity IDE"` (#625).
+    func testStandaloneDesktopAppSourceLabelIsNotIDE() throws {
+        let standaloneLine: Substring = "91826 /Applications/Antigravity.app/Contents/Resources/bin/language_server --standalone --override_ide_name antigravity --subclient_type hub --override_ide_version 2.36.0 --csrf_token tok"
+        XCTAssertTrue(AntigravityBridge.isStandaloneApp(standaloneLine))
+        let standaloneEndpoint = try XCTUnwrap(
+            AntigravityBridge.discover(processTable: String(standaloneLine), listeningPorts: { _ in [64577] })
+        )
+        XCTAssertEqual(standaloneEndpoint.sourceName, "Antigravity")
+
+        let ideLine: Substring = "91827 /Applications/Antigravity IDE.app/Contents/Resources/bin/language_server --csrf_token tok"
+        XCTAssertFalse(AntigravityBridge.isStandaloneApp(ideLine))
+        let ideEndpoint = try XCTUnwrap(
+            AntigravityBridge.discover(processTable: String(ideLine), listeningPorts: { _ in [64578] })
+        )
+        XCTAssertEqual(ideEndpoint.sourceName, "Antigravity IDE")
+
+        let owned = AntigravityBridge.Owned()
+        defer { owned.stop() }
+        _ = owned.endpointOrStart(
+            binary: URL(fileURLWithPath: "/Applications/Antigravity.app/Contents/Resources/bin/language_server"),
+            start: { _ in true }
+        )
+        owned.resolvePorts([64577])
+        XCTAssertEqual(owned.current?.sourceName, "Antigravity")
+    }
+
+    func testResolvedBridgeSourceNameDoesNotClaimIDEWhenIDEIsNotInstalled() throws {
+        let suiteName = "AntigravitySourceLabelTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let root = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("apps-source-\(UUID().uuidString)")
+        let standaloneApp = root.appendingPathComponent("Antigravity.app")
+        try FileManager.default.createDirectory(at: standaloneApp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        // No Antigravity IDE.app installed: neither empty defaults nor stale "Antigravity IDE" claims IDE.
+        XCTAssertEqual(
+            AntigravityProvider.resolvedBridgeSourceName(defaults: defaults, applications: [root]),
+            "Antigravity"
+        )
+        defaults.set("Antigravity IDE", forKey: AntigravityProvider.bridgeSourceKey)
+        XCTAssertEqual(
+            AntigravityProvider.resolvedBridgeSourceName(defaults: defaults, applications: [root]),
+            "Antigravity"
+        )
+
+        // When Antigravity IDE.app IS installed, IDE is allowed unless standalone was explicitly recorded.
+        let ideApp = root.appendingPathComponent("Antigravity IDE.app")
+        try FileManager.default.createDirectory(at: ideApp, withIntermediateDirectories: true)
+        XCTAssertEqual(
+            AntigravityProvider.resolvedBridgeSourceName(defaults: defaults, applications: [root]),
+            "Antigravity IDE"
+        )
+        defaults.set("Antigravity", forKey: AntigravityProvider.bridgeSourceKey)
+        XCTAssertEqual(
+            AntigravityProvider.resolvedBridgeSourceName(defaults: defaults, applications: [root]),
+            "Antigravity"
+        )
+    }
+}
+
+private final class LoopbackBridgeStub: URLProtocol {
+    private static let lock = NSLock()
+    nonisolated(unsafe) static var handler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
+    nonisolated(unsafe) static var requestedSchemes: [String] = []
+
+    static func reset() {
+        lock.lock()
+        handler = nil
+        requestedSchemes = []
+        lock.unlock()
+    }
+
+    static func session() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [LoopbackBridgeStub.self]
+        return URLSession(configuration: config)
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        Self.lock.lock()
+        if let scheme = request.url?.scheme {
+            Self.requestedSchemes.append(scheme)
+        }
+        let handler = Self.handler
+        Self.lock.unlock()
+
+        guard let handler else {
+            client?.urlProtocol(self, didFailWithError: URLError(.unknown))
+            return
+        }
+        do {
+            let (response, data) = try handler(request)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
 }
 
 /// Every keychain read risks interrupting someone, and the answer changes about
@@ -1543,7 +1787,8 @@ final class AntigravityActivityMonitorTests: XCTestCase {
     }
 
     /// Ported from #598: Windsurf's language server is not Antigravity's, the
-    /// newer app name is, and a one-shot `agy -p` is no CLI in use.
+    /// newer app name is, and one-shot `agy -p` / `agy usage` probes are no CLI
+    /// sessions in use.
     func testWindsurfAndOneShotProbesAreNotAntigravitySessions() {
         let windsurf: Substring = "812 /Users/a/.vscode/extensions/codeium.codeium-1.2/dist/language_server_macos_arm --csrf_token abc"
         XCTAssertFalse(AntigravityBridge.isIDE(windsurf))
@@ -1551,7 +1796,10 @@ final class AntigravityActivityMonitorTests: XCTestCase {
         XCTAssertTrue(AntigravityBridge.isIDE("90 /Applications/Antigravity IDE.app/Contents/MacOS/Electron"))
         XCTAssertFalse(AntigravityBridge.isCLI("91 /opt/homebrew/bin/agy -p /usage --output-format json"))
         XCTAssertFalse(AntigravityBridge.isCLI("92 /opt/homebrew/bin/agy --print /usage"))
-        XCTAssertTrue(AntigravityBridge.isCLI("93 /opt/homebrew/bin/agy"))
+        XCTAssertFalse(AntigravityBridge.isCLI("93 /opt/homebrew/bin/agy usage --output-format json"))
+        XCTAssertFalse(AntigravityBridge.isCLI("94 /Users/a/.local/bin/agy usage --json"))
+        XCTAssertTrue(AntigravityBridge.isCLI("95 /opt/homebrew/bin/agy --add-dir /tmp/usage"))
+        XCTAssertTrue(AntigravityBridge.isCLI("96 /opt/homebrew/bin/agy"))
     }
 
     func testNoTranscriptsIsQuietRatherThanAnError() {
@@ -1677,6 +1925,150 @@ final class AntigravityActivityMonitorTests: XCTestCase {
     func testATranscriptWithoutADatabaseStillReadsAsWorking() throws {
         try conversation("c1", modified: Date(), records: [Self.userInput], steps: nil)
         XCTAssertEqual(AntigravityActivityMonitor.read(root: brain, staleAfter: 45).first?.state, .busy)
+    }
+
+    // MARK: - Multi-step tool-calling & completion debounce (#584)
+
+    /// Alternating DONE PLANNER_RESPONSE (with tool_calls) and DONE GENERIC steps
+    /// stay busy throughout; only a trailing DONE PLANNER_RESPONSE with no tool_calls
+    /// completes the turn.
+    func testMultiStepToolLoopStaysBusyUntilFinalPlannerResponse() {
+        let midToolCall = Self.lines([
+            "{\"type\": \"USER_INPUT\", \"status\": \"DONE\"}",
+            "{\"type\": \"PLANNER_RESPONSE\", \"status\": \"DONE\", \"tool_calls\": [{\"name\": \"read_file\"}]}",
+            "{\"type\": \"GENERIC\", \"status\": \"DONE\"}",
+            "{\"type\": \"PLANNER_RESPONSE\", \"status\": \"DONE\", \"tool_calls\": [{\"name\": \"run_command\"}]}",
+        ])
+        XCTAssertEqual(AntigravityActivityMonitor.parseState(inTail: midToolCall).state, .busy)
+
+        let afterToolResult = Self.lines([
+            "{\"type\": \"USER_INPUT\", \"status\": \"DONE\"}",
+            "{\"type\": \"PLANNER_RESPONSE\", \"status\": \"DONE\", \"tool_calls\": [{\"name\": \"read_file\"}]}",
+            "{\"type\": \"GENERIC\", \"status\": \"DONE\"}",
+            "{\"type\": \"PLANNER_RESPONSE\", \"status\": \"DONE\", \"tool_calls\": [{\"name\": \"run_command\"}]}",
+            "{\"type\": \"GENERIC\", \"status\": \"DONE\"}",
+        ])
+        XCTAssertEqual(AntigravityActivityMonitor.parseState(inTail: afterToolResult).state, .busy)
+
+        let finalAnswer = Self.lines([
+            "{\"type\": \"USER_INPUT\", \"status\": \"DONE\"}",
+            "{\"type\": \"PLANNER_RESPONSE\", \"status\": \"DONE\", \"tool_calls\": [{\"name\": \"run_command\"}]}",
+            "{\"type\": \"GENERIC\", \"status\": \"DONE\"}",
+            "{\"type\": \"PLANNER_RESPONSE\", \"status\": \"DONE\", \"tool_calls\": []}",
+        ])
+        XCTAssertEqual(AntigravityActivityMonitor.parseState(inTail: finalAnswer).state, .idle)
+    }
+
+    /// A PLANNER_RESPONSE without tool_calls whose status is not DONE is still in flight.
+    func testInFlightPlannerResponseWithoutToolCallsIsBusy() {
+        let tail = Self.lines([
+            "{\"type\": \"USER_INPUT\", \"status\": \"DONE\"}",
+            "{\"type\": \"PLANNER_RESPONSE\", \"status\": \"RUNNING\", \"tool_calls\": []}",
+        ])
+        XCTAssertEqual(AntigravityActivityMonitor.parseState(inTail: tail).state, .busy)
+    }
+
+    /// An earlier ask_question in the same turn must not override a later turn completion.
+    func testCompletedTurnAfterEarlierQuestionIsIdle() {
+        let tail = Self.lines([
+            "{\"type\": \"USER_INPUT\", \"status\": \"DONE\"}",
+            "{\"type\": \"PLANNER_RESPONSE\", \"status\": \"DONE\", \"tool_calls\": [{\"name\": \"ask_question\"}]}",
+            "{\"type\": \"GENERIC\", \"status\": \"DONE\"}",
+            "{\"type\": \"PLANNER_RESPONSE\", \"status\": \"DONE\", \"tool_calls\": []}",
+        ])
+        XCTAssertEqual(AntigravityActivityMonitor.parseState(inTail: tail).state, .idle)
+    }
+
+    /// A truncated tail from an oversized trailing record (> 64 KB) has no valid JSON
+    /// line and must not masquerade as a completed turn.
+    func testTruncatedOversizedTailReadsAsBusy() {
+        let truncated = Data("...partial oversized tool output without opening brace\"}".utf8)
+        XCTAssertEqual(AntigravityActivityMonitor.parseState(inTail: truncated).state, .busy)
+        XCTAssertEqual(AntigravityActivityMonitor.parseState(inTail: Data()).state, .idle)
+    }
+
+    /// A brief inter-step completion dip that resumes working within the grace window
+    /// must stay busy and never trigger a SessionCompletionWatcher event (#584).
+    func testCompletionDebounceSuppressesInterStepFalseSessionEnd() {
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        let busy = AgentSession(id: "antigravity.c1", name: "Antigravity", detail: "Working",
+                                state: .busy, waitingFor: nil, since: t0)
+        let complete = AgentSession(id: "antigravity.c1", name: "Antigravity", detail: "Complete",
+                                    state: .success, waitingFor: nil, since: t0.addingTimeInterval(2))
+        let resumed = AgentSession(id: "antigravity.c1", name: "Antigravity", detail: "Working",
+                                   state: .busy, waitingFor: nil, since: t0.addingTimeInterval(4))
+
+        var pending: [String: Date] = [:]
+        var watcher = SessionCompletionWatcher()
+
+        let s0 = AntigravityActivityMonitor.debounced([busy], previous: [],
+                                                      pendingCompletions: &pending, grace: 4, now: t0)
+        XCTAssertTrue(watcher.absorb(["antigravity": s0]).isEmpty)
+
+        // At t+2s, an inter-step gap reports .success — held as .busy within grace.
+        let s1 = AntigravityActivityMonitor.debounced([complete], previous: s0,
+                                                      pendingCompletions: &pending, grace: 4,
+                                                      now: t0.addingTimeInterval(2))
+        XCTAssertEqual(s1.first?.state, .busy)
+        XCTAssertTrue(watcher.absorb(["antigravity": s1]).isEmpty)
+
+        // At t+4s, the next tool call arrives — pending completion is cancelled.
+        let s2 = AntigravityActivityMonitor.debounced([resumed], previous: s1,
+                                                      pendingCompletions: &pending, grace: 4,
+                                                      now: t0.addingTimeInterval(4))
+        XCTAssertEqual(s2.first?.state, .busy)
+        XCTAssertTrue(pending.isEmpty)
+        XCTAssertTrue(watcher.absorb(["antigravity": s2]).isEmpty)
+    }
+
+    /// Once a completed session stays settled past the grace window, it transitions
+    /// to .success and triggers a single SessionCompletionWatcher finished event.
+    func testCompletionDebounceAnnouncesOnceAfterGraceWindowElapses() {
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        let busy = AgentSession(id: "antigravity.c1", name: "Antigravity", detail: "Working",
+                                state: .busy, waitingFor: nil, since: t0)
+        let complete = AgentSession(id: "antigravity.c1", name: "Antigravity", detail: "Complete",
+                                    state: .success, waitingFor: nil, since: t0.addingTimeInterval(2))
+
+        var pending: [String: Date] = [:]
+        var watcher = SessionCompletionWatcher()
+
+        let s0 = AntigravityActivityMonitor.debounced([busy], previous: [],
+                                                      pendingCompletions: &pending, grace: 4, now: t0)
+        _ = watcher.absorb(["antigravity": s0])
+
+        let s1 = AntigravityActivityMonitor.debounced([complete], previous: s0,
+                                                      pendingCompletions: &pending, grace: 4,
+                                                      now: t0.addingTimeInterval(2))
+        XCTAssertEqual(s1.first?.state, .busy)
+        XCTAssertTrue(watcher.absorb(["antigravity": s1]).isEmpty)
+
+        let s2 = AntigravityActivityMonitor.debounced([complete], previous: s1,
+                                                      pendingCompletions: &pending, grace: 4,
+                                                      now: t0.addingTimeInterval(4))
+        XCTAssertEqual(s2.first?.state, .busy)
+        XCTAssertTrue(watcher.absorb(["antigravity": s2]).isEmpty)
+
+        // At t+6s (4s after first seeing complete at t+2s), completion fires once.
+        let s3 = AntigravityActivityMonitor.debounced([complete], previous: s2,
+                                                      pendingCompletions: &pending, grace: 4,
+                                                      now: t0.addingTimeInterval(6))
+        XCTAssertEqual(s3.first?.state, .success)
+        let events = watcher.absorb(["antigravity": s3])
+        XCTAssertEqual(events.count, 1)
+        XCTAssertEqual(events.first?.reason, .finished)
+    }
+
+    /// A session already completed on initial poll is not artificially held as busy.
+    func testAlreadyCompletedSessionPassesThroughWithoutDebounce() {
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        let complete = AgentSession(id: "antigravity.c1", name: "Antigravity", detail: "Complete",
+                                    state: .success, waitingFor: nil, since: t0)
+        var pending: [String: Date] = [:]
+        let result = AntigravityActivityMonitor.debounced([complete], previous: [],
+                                                          pendingCompletions: &pending, grace: 4, now: t0)
+        XCTAssertEqual(result.first?.state, .success)
+        XCTAssertTrue(pending.isEmpty)
     }
 }
 
@@ -2805,6 +3197,16 @@ private final class QuotaEndpointStub: URLProtocol {
 }
 
 final class AntigravityUsageCLITests: XCTestCase {
+    /// Print mode (`-p /usage`) triggers interactive browser OAuth whenever
+    /// silent auth fails (including on transient token-refresh network errors).
+    /// Pin the dedicated `usage` subcommand so background polling stays headless.
+    func testOfficialCLIUsesNonInteractiveUsageSubcommand() {
+        XCTAssertEqual(AntigravityUsageCLI.arguments, ["usage", "--output-format", "json"])
+        XCTAssertFalse(AntigravityUsageCLI.arguments.contains("-p"))
+        XCTAssertFalse(AntigravityUsageCLI.arguments.contains("--print"))
+        XCTAssertFalse(AntigravityUsageCLI.arguments.contains("--print-timeout"))
+    }
+
     func testOfficialCLIJSONEnvelopeIsParsedAndEpochZeroResetIsOmitted() throws {
         let payload = Data("""
         {
@@ -2895,6 +3297,102 @@ final class AntigravityUsageCLITests: XCTestCase {
         XCTAssertNil(windows[2].resetsAt)
     }
 
+    func testOfficialCLIParsesPlainTextTableWithDisabledLaneAndCSTTimestamps() throws {
+        let shanghai = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        let plainText = """
+        Quota:
+        Gemini Models          Weekly Limit Remaining     82%       2026-12-13 19:43 CST
+        Gemini Models          Five Hour Limit Remaining  81%       2026-12-08 04:20 CST
+        Claude and GPT models  Weekly Limit Remaining     0%        2026-12-08 16:36 CST
+        Claude and GPT models  Five Hour Limit Remaining  disabled
+        """
+
+        let windows = try AntigravityUsageCLI.parse(Data(plainText.utf8), localTimeZone: shanghai)
+        XCTAssertEqual(windows.map(\.id), ["gemini-5h", "gemini-weekly", "3p-weekly"])
+
+        XCTAssertEqual(try XCTUnwrap(windows[0].usedFraction), 0.19, accuracy: 1e-6)
+        XCTAssertEqual(
+            try XCTUnwrap(windows[0].resetsAt).timeIntervalSince1970,
+            try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-07T20:20:00Z")).timeIntervalSince1970,
+            accuracy: 0.5
+        )
+
+        XCTAssertEqual(try XCTUnwrap(windows[1].usedFraction), 0.18, accuracy: 1e-6)
+        XCTAssertEqual(
+            try XCTUnwrap(windows[1].resetsAt).timeIntervalSince1970,
+            try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-13T11:43:00Z")).timeIntervalSince1970,
+            accuracy: 0.5
+        )
+
+        XCTAssertEqual(try XCTUnwrap(windows[2].usedFraction), 1.0, accuracy: 1e-6)
+        XCTAssertEqual(
+            try XCTUnwrap(windows[2].resetsAt).timeIntervalSince1970,
+            try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-08T08:36:00Z")).timeIntervalSince1970,
+            accuracy: 0.5
+        )
+    }
+
+    func testOfficialCLIStructuredJSONSkipsDisabledLaneAndParsesLocalCSTReset() throws {
+        let shanghai = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        let payload = Data("""
+        {
+          "status": "SUCCESS",
+          "command": {
+            "name": "usage",
+            "data": {
+              "groups": [
+                {
+                  "name": "Gemini Models",
+                  "buckets": [
+                    {
+                      "id": "gemini-weekly",
+                      "name": "Weekly Limit Remaining",
+                      "window": "weekly",
+                      "remaining_fraction": 0.82,
+                      "reset_time": "2026-12-13 19:43 CST"
+                    },
+                    {
+                      "id": "gemini-5h",
+                      "name": "Five Hour Limit Remaining",
+                      "window": "5h",
+                      "remaining_fraction": 0.81,
+                      "reset_time": "2026-12-08 04:20 CST"
+                    }
+                  ]
+                },
+                {
+                  "name": "Claude and GPT models",
+                  "buckets": [
+                    {
+                      "id": "3p-weekly",
+                      "name": "Weekly Limit Remaining",
+                      "window": "weekly",
+                      "remaining_fraction": 0,
+                      "reset_time": "2026-12-08 16:36 CST"
+                    },
+                    {
+                      "id": "3p-5h",
+                      "name": "Five Hour Limit Remaining",
+                      "window": "5h",
+                      "disabled": true
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+        """.utf8)
+
+        let windows = try AntigravityUsageCLI.parse(payload, localTimeZone: shanghai)
+        XCTAssertEqual(windows.map(\.id), ["gemini-5h", "gemini-weekly", "3p-weekly"])
+        XCTAssertEqual(
+            try XCTUnwrap(windows[1].resetsAt).timeIntervalSince1970,
+            try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-13T11:43:00Z")).timeIntervalSince1970,
+            accuracy: 0.5
+        )
+    }
+
     func testOfficialCLIRejectsErrorStatus() {
         let payload = Data(#"{"status":"ERROR","response":"Not signed in"}"#.utf8)
         XCTAssertThrowsError(try AntigravityUsageCLI.parse(payload))
@@ -2910,6 +3408,23 @@ final class AntigravityUsageCLITests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
 
         let binary = brewBin.appendingPathComponent("agy")
+        try "#!/bin/sh\n".write(to: binary, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
+
+        let located = AntigravityUsageCLI.locate(home: home, root: root, environment: [:])
+        XCTAssertEqual(located?.binary.path, binary.path)
+    }
+
+    func testOfficialCLILocateFindsBundledStandaloneAppBinary() throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("agy-locate-app-\(UUID().uuidString)")
+        let home = root.appendingPathComponent("home")
+        let appBin = root.appendingPathComponent("Applications/Antigravity.app/Contents/Resources/bin")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: appBin, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let binary = appBin.appendingPathComponent("agy")
         try "#!/bin/sh\n".write(to: binary, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
 
