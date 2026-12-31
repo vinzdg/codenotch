@@ -31,7 +31,7 @@ function view(rows, taskbarId) {
     const cell = cells[id] ??= {};
     return {
       setAttribute:(key, value)=>{ cell[key] = value; },
-      querySelector:key=>cell[key] ??= { classList:{ toggle(){} }, setAttribute(){} }
+      querySelector:key=>cell[key] ??= { classList:{ toggle(){} }, setAttribute(k, v){ this[k] = v; } }
     };
   }};
   const ctx = vm.createContext({
@@ -70,7 +70,9 @@ test('Codex profiles share the slot and glyph, with separate rings, activity and
   assert.equal(cells.codex['.pct'].textContent, '22%');
   assert.equal(cells['codex@work']['.pct'].textContent, '73%');
   assert.equal(cells['codex@work']['aria-label'], 'Codex (work)');
-  assert.match(cells.codex['svg.activity'].innerHTML, /arc-spin/);
+  assert.match(cells.codex['svg.activity'].class, /arc-spin/);
+  assert.notEqual(cells.codex['svg.activity'].innerHTML, '');
+  assert.doesNotMatch(cells['codex@work']['svg.activity'].class, /arc-/);
   assert.equal(cells['codex@work']['svg.activity'].innerHTML, '');
   assert.match(cells['codex@work']['svg.ring'].innerHTML, /r="16"/);
   ctx.refreshRing('codex@work');
