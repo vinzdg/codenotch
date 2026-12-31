@@ -4,7 +4,9 @@
 //!   1. Credential: the editor keeps its sign-in in the global state database it inherited from
 //!      VS Code, `%APPDATA%\Cursor\User\globalStorage\state.vscdb` (SQLite, table ItemTable(key,value)):
 //!      `cursorAuth/accessToken` + `cursorAuth/stripeMembershipAuthId`, joined into the cookie
-//!      `WorkosCursorSessionToken=<authId>::<token>`. Non-secret identity cache:
+//!      `WorkosCursorSessionToken=<authId>::<token>`. Free, Auth0 and enterprise accounts often lack
+//!      the auth id; the token's `sub` claim is the same value and stands in for it. With neither,
+//!      the editor counts as not signed in, as on the Mac. Non-secret identity cache:
 //!      `cursorAuth/cachedEmail`, `cursorAuth/stripeMembershipType` (only the plan is shown).
 //!      Newer builds seal the token with Electron safeStorage: `cursor-safe-storage:v1:` + base64 of
 //!      `v10` | 12-byte nonce | AES-256-GCM ciphertext+tag, keyed by `os_crypt.encrypted_key` in
@@ -180,10 +182,15 @@ fn open_safe_storage(sealed: &str, key: &[u8]) -> Option<String> {
 /// Re-read every time: the editor rotates the token, and holding on to an old value signs us out
 fn read_credentials() -> Option<Creds> {
     let path = store_url()?;
-    let conn = open_ro(&path)?;
-    let token = unseal(item(&conn, "cursorAuth/accessToken")?)?;
-    let auth_id = item(&conn, "cursorAuth/stripeMembershipAuthId")?;
-    let plan = item(&conn, "cursorAuth/stripeMembershipType");
+    credentials_from(&open_ro(&path)?)
+}
+
+fn credentials_from(conn: &rusqlite::Connection) -> Option<Creds> {
+    let token = unseal(item(conn, "cursorAuth/accessToken")?)?;
+    let auth_id = item(conn, "cursorAuth/stripeMembershipAuthId").or_else(|| {
+        crate::codex::jwt_claims(&token)?.get("sub")?.as_str().filter(|s| !s.is_empty()).map(str::to_string)
+    })?;
+    let plan = item(conn, "cursorAuth/stripeMembershipType");
     Some(Creds { cookie: session_cookie(&auth_id, &token), token, plan })
 }
 
@@ -506,6 +513,52 @@ mod tests {
     fn the_cookie_carries_the_bare_user_id() {
         assert_eq!(session_cookie("google-oauth2|user_01", "t"), "WorkosCursorSessionToken=user_01%3A%3At");
         assert_eq!(session_cookie("user_01", "t"), "WorkosCursorSessionToken=user_01%3A%3At");
+    }
+
+    /// The credentials an editor database holding only these `cursorAuth/` rows yields
+    fn credentials(rows: &[(&str, &str)]) -> Option<Creds> {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute("CREATE TABLE ItemTable (key TEXT UNIQUE, value BLOB)", []).unwrap();
+        for (key, value) in rows {
+            conn.execute("INSERT INTO ItemTable VALUES (?1, ?2)", [format!("cursorAuth/{key}"), value.to_string()]).unwrap();
+        }
+        credentials_from(&conn)
+    }
+
+    fn jwt(claims: serde_json::Value) -> String {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+        format!("e30.{}.c2ln", URL_SAFE_NO_PAD.encode(claims.to_string()))
+    }
+
+    #[test]
+    fn a_stored_auth_id_wins_over_the_token_subject() {
+        let token = jwt(serde_json::json!({"sub": "auth0|user_sub"}));
+        let c = credentials(&[("accessToken", &token), ("stripeMembershipAuthId", "auth0|user_stored")]).unwrap();
+        assert_eq!(c.cookie, session_cookie("user_stored", &token));
+    }
+
+    #[test]
+    fn a_missing_or_empty_auth_id_falls_back_to_the_token_subject() {
+        let token = jwt(serde_json::json!({"sub": "auth0|user_sub"}));
+        let expected = format!("WorkosCursorSessionToken=user_sub%3A%3A{token}");
+        let missing = credentials(&[("accessToken", &token), ("stripeMembershipType", "free")]).unwrap();
+        assert_eq!(missing.cookie, expected);
+        assert_eq!(missing.plan.as_deref(), Some("free"));
+        let empty = credentials(&[("accessToken", &token), ("stripeMembershipAuthId", "")]).unwrap();
+        assert_eq!(empty.cookie, expected);
+    }
+
+    #[test]
+    fn a_token_without_any_account_id_is_not_signed_in() {
+        for token in ["opaque".to_string(), jwt(serde_json::json!({})), jwt(serde_json::json!({"sub": ""}))] {
+            assert!(credentials(&[("accessToken", &token)]).is_none());
+        }
+    }
+
+    #[test]
+    fn no_token_or_an_empty_one_is_not_signed_in() {
+        assert!(credentials(&[("stripeMembershipAuthId", "auth0|user_01")]).is_none());
+        assert!(credentials(&[("accessToken", ""), ("stripeMembershipAuthId", "auth0|user_01")]).is_none());
     }
 
     #[test]
