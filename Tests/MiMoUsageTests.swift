@@ -162,4 +162,45 @@ final class MiMoUsageTests: XCTestCase {
             XCTAssertFalse(Sites.minimax(region: region).reloadsSessionOnAuthFailure)
         }
     }
+
+    /// platform.xiaomimimo.com now answers 302 to mimo.mi.com/platform/. The
+    /// sign-in poll, the close-time probe and the usage read all wait for a page
+    /// on `site.origin`, so an origin the console redirects away from never
+    /// confirms a sign-in and every poll ends in `needsAuth` (#663).
+    func testOriginIsTheHostTheConsoleSettlesOn() {
+        let origin = Sites.mimo.origin
+        XCTAssertTrue(WebSessionProvider.matchesOrigin(
+            URL(string: "https://mimo.mi.com/platform/console/plan-manage"), expected: origin
+        ))
+        XCTAssertFalse(WebSessionProvider.matchesOrigin(
+            URL(string: "https://platform.xiaomimimo.com/console/plan-manage"), expected: origin
+        ))
+    }
+
+    /// The console moved under `/platform/`, API included: the old
+    /// `/api/v1/tokenPlan/usage` on the new host is a 404, and the old host's
+    /// redirect for it drops the path. Both the read and the probe have to ask
+    /// the new path.
+    func testTheReadAndTheProbeAskTheConsolesPlatformPath() throws {
+        let probe = try XCTUnwrap(Sites.mimo.authProbeScript)
+        for script in [Sites.mimo.script, probe] {
+            XCTAssertTrue(script.contains("'/platform/api/v1/tokenPlan/usage'"))
+            XCTAssertTrue(script.contains("'/platform/api/v1/tokenPlan/detail'"))
+            XCTAssertFalse(script.contains("'/api/v1/tokenPlan/"))
+        }
+    }
+
+    func testSignInAndManageOpenTheConsoleUnderItsNewPath() {
+        XCTAssertEqual(Sites.mimo.initialPath, "platform/console/plan-manage")
+        XCTAssertEqual(Sites.mimo.managePath, "platform/console/plan-manage")
+    }
+
+    /// A console session from before the move lives on the old host. Sign-out
+    /// clears it too, so it cannot linger as the previous account.
+    func testSignOutClearsTheNewHostTheSSOHostAndTheOldConsoleHost() {
+        XCTAssertEqual(
+            WebSessionProvider.websiteDataHosts(for: Sites.mimo),
+            ["mimo.mi.com", "account.xiaomi.com", "platform.xiaomimimo.com"]
+        )
+    }
 }

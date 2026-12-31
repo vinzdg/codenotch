@@ -5,7 +5,7 @@ import Foundation
 /// MiMo's model gateway (`token-plan-*.xiaomimimo.com/v1`) answers only
 /// `/models` and `/chat/completions` to a `tp-` key: every usage path there
 /// 404s. The plan's real quota lives on the console at
-/// `platform.xiaomimimo.com/api/v1/tokenPlan/usage`, authorized by the browser
+/// `mimo.mi.com/platform/api/v1/tokenPlan/usage`, authorized by the browser
 /// session cookie rather than the key — so, like QianwenAI's, this parser only
 /// ever sees the body the site script already mapped onto a status, and a
 /// signed-out console becomes 401 before parsing.

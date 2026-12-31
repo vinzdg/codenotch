@@ -272,17 +272,20 @@ enum Sites {
         id: "mimo",
         displayName: "MiMo",
         glyph: .mimo,
-        origin: URL(string: "https://platform.xiaomimimo.com/")!,
+        // The console moved from platform.xiaomimimo.com to mimo.mi.com, under
+        // `/platform/`: the old host answers 302 there, and for API paths its
+        // redirect drops everything after `/platform/api/v1` (#663).
+        origin: URL(string: "https://mimo.mi.com/")!,
         script: #"""
         // The usage reading is the whole ring; `/detail` only names the reset
         // moment and the plan, so a failure there must not cost the quota.
-        const usage = await fetch('/api/v1/tokenPlan/usage', {
+        const usage = await fetch('/platform/api/v1/tokenPlan/usage', {
             credentials: 'include',
             headers: { 'Accept': 'application/json' }
         });
         let detailBody = '';
         try {
-            const detail = await fetch('/api/v1/tokenPlan/detail', {
+            const detail = await fetch('/platform/api/v1/tokenPlan/detail', {
                 credentials: 'include',
                 headers: { 'Accept': 'application/json' }
             });
@@ -298,7 +301,7 @@ enum Sites {
             // Signed out is HTTP 401 here with a `loginUrl`, so the transport
             // status is what decides; a 200 that carries `code` 401 is the same
             // dead session one layer down.
-            const response = await fetch('/api/v1/tokenPlan/usage', {
+            const response = await fetch('/platform/api/v1/tokenPlan/usage', {
                 credentials: 'include',
                 headers: { 'Accept': 'application/json' }
             });
@@ -319,7 +322,7 @@ enum Sites {
                 const match = document.cookie.match(/(?:^|;\s*)userId=([^;]*)/);
                 let seed = match ? decodeURIComponent(match[1]) : null;
                 if (!seed) {
-                    const detail = await fetch('/api/v1/tokenPlan/detail', {
+                    const detail = await fetch('/platform/api/v1/tokenPlan/detail', {
                         credentials: 'include',
                         headers: { 'Accept': 'application/json' }
                     });
@@ -339,8 +342,9 @@ enum Sites {
         // Sign-out has to take Xiaomi's own SSO host with it: the session cookie
         // that authorizes the console lives behind `account.xiaomi.com`, and
         // `origin.host` is added by `signOut()`. Left behind, the next sign-in
-        // would go straight through as the old account.
-        associatedHosts: ["account.xiaomi.com"],
+        // would go straight through as the old account. A console session from
+        // before the move to mimo.mi.com is cleared with them.
+        associatedHosts: ["account.xiaomi.com", "platform.xiaomimimo.com"],
         // Confirm once when the window closes, the way DeepSeek does. The login
         // is a round-trip through Xiaomi's SSO host (`account.xiaomi.com`) and
         // back to the console, and the sign-in poll cannot reliably see a
@@ -362,12 +366,12 @@ enum Sites {
         // genuinely gone and it asks the user just as before.
         reloadsSessionOnAuthFailure: true,
         // The coding-plan screen, under a real path — the origin alone lands on a
-        // marketing page that never offers the sign-in, and `/console/balance` is
+        // marketing page that never offers the sign-in, and `platform/console/balance` is
         // not where the Token Plan reports. Both the sign-in window and the
         // manage link open this path. The origin itself stays the bare host: it
         // is what cookie clearing and the probe's `matchesOrigin` key on.
-        managePath: "console/plan-manage",
-        initialPath: "console/plan-manage",
+        managePath: "platform/console/plan-manage",
+        initialPath: "platform/console/plan-manage",
         // The one allowance the Token Plan reports, under the plan's own period
         // rather than a calendar month (see `MiMoUsage`), so it is the headline
         // ring and there is no weekly one to declare.
