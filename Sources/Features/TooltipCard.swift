@@ -358,13 +358,18 @@ struct SplitRow<Accessory: View>: View {
     @Environment(\.typographyScale) private var typographyScale
 
     var body: some View {
-        HStack(spacing: NotchLayout.splitRowGap) {
+        // One gap, not two: `HStack(spacing: splitRowGap)` with a `Spacer`
+        // between the two halves inserted `splitRowGap` on *both* sides of the
+        // spacer, doubling the minimum gap and truncating long localized reset
+        // strings such as German "Zurücksetzung Do. 13:37" (#691).
+        HStack(spacing: 0) {
             Text(leading).foregroundStyle(leadingColor)
-            Spacer(minLength: 0)
+            Spacer(minLength: NotchLayout.splitRowGap)
             HStack(spacing: NotchLayout.statusDotGap) {
                 accessory()
                 Text(trailing).foregroundStyle(trailingColor ?? secondaryInk)
             }
+            .layoutPriority(1)
         }
         .font(Typography.cardBody(scale: typographyScale))
         .lineLimit(1)
