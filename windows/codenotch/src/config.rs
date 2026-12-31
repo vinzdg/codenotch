@@ -104,6 +104,10 @@ pub struct Config {
     /// `weekly_ring` is not "off". Off by default: an extra visual change nobody asked for.
     #[serde(default)]
     pub weekly_ring_dashed: bool,
+    /// false = no arc inside the rings while an agent works or waits (#639). The card still lists
+    /// what is running.
+    #[serde(default = "yes")]
+    pub show_activity: bool,
     /// How a usage ring changes colour: "hard_step" or "ramp".
     #[serde(default = "default_color_transition")]
     pub color_transition: String,
@@ -451,6 +455,7 @@ impl Default for Config {
             headline_limit: default_headline_limit(),
             weekly_ring: default_weekly_ring(),
             weekly_ring_dashed: false,
+            show_activity: true,
             color_transition: default_color_transition(),
             watch_limit: default_watch_limit(),
             critical_limit: default_critical_limit(),

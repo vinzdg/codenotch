@@ -1328,6 +1328,26 @@ fn set_weekly_ring_dashed(app: AppHandle, on: bool) -> bool {
     on
 }
 
+/// Whether an arc inside each ring shows that its agent is working or waiting.
+#[tauri::command]
+fn get_show_activity(app: AppHandle) -> bool {
+    let st = app.state::<AppState>();
+    let c = st.cfg.lock().unwrap();
+    c.show_activity
+}
+
+#[tauri::command]
+fn set_show_activity(app: AppHandle, on: bool) -> bool {
+    {
+        let st = app.state::<AppState>();
+        let mut c = st.cfg.lock().unwrap();
+        c.show_activity = on;
+        config::save(&c);
+    }
+    let _ = app.emit("show_activity", on);
+    on
+}
+
 /// Where a ring turns from Ample to Watch, as a fraction of the limit.
 #[tauri::command]
 fn get_watch_limit(app: AppHandle) -> f64 {
@@ -2456,6 +2476,8 @@ fn main() {
             set_weekly_ring,
             get_weekly_ring_dashed,
             set_weekly_ring_dashed,
+            get_show_activity,
+            set_show_activity,
             get_color_transition,
             set_color_transition,
             get_watch_limit,

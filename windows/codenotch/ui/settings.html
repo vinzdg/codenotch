@@ -224,6 +224,8 @@
           <div class="item"><span>Weekly ring</span><span class="seg" id="seg-weekly"><button data-v="off">Off</button><button data-v="inside">Inside</button><button data-v="outside">Outside</button></span></div>
           <div class="item cap" id="cap-weekly" data-dynamic></div>
           <div class="item" id="row-weekly-dashed" hidden><span>Dashed weekly ring</span><button class="switch" id="sw-weekly-dashed" role="switch" aria-checked="false" aria-label="Dashed weekly ring"></button></div>
+          <div class="item"><span>Show activity on the rings</span><button class="switch" id="sw-activity" role="switch" aria-checked="false" aria-label="Show activity on the rings"></button></div>
+          <div class="item cap">An arc turns inside a ring while its agent is working, and pulses amber when it is waiting for you.</div>
           <div class="item"><span>Show remaining instead of used</span><button class="switch" id="sw-remaining" role="switch" aria-checked="false" aria-label="Show remaining instead of used"></button></div>
           <div class="item cap">The figure under each ring reads what is left — 87% instead of 13% used, the same number the card prints beside it. The rings themselves still fill by what is spent.</div>
           <div class="item"><span>Show usage pace</span><button class="switch" id="sw-pace" role="switch" aria-checked="false" aria-label="Show usage pace"></button></div>
@@ -424,6 +426,8 @@ const PT_BR_STATIC = {
   'The ring and the figure under it read the weekly limit where a provider has one beside a shorter limit. The shorter one moves to the thin ring, if that is on, and stays in the hover card.':'O anel e o número abaixo dele mostram o limite semanal quando o provedor também tem um mais curto. O mais curto passa para o anel fino, se ele estiver ativado, e continua no cartão ao passar o cursor.',
   'Weekly ring':'Anel semanal',
   'Dashed weekly ring':'Anel semanal tracejado',
+  'Show activity on the rings':'Mostrar atividade nos anéis',
+  'An arc turns inside a ring while its agent is working, and pulses amber when it is waiting for you.':'Um arco gira dentro do anel enquanto o agente trabalha e pulsa em âmbar quando ele espera por você.',
   'Off':'Desativado',
   'Inside':'Dentro',
   'Outside':'Fora',
@@ -570,6 +574,8 @@ const RU_STATIC = {
   'The ring and the figure under it read the weekly limit where a provider has one beside a shorter limit. The shorter one moves to the thin ring, if that is on, and stays in the hover card.':'Кольцо и число под ним показывают недельный лимит, если у провайдера есть и более короткий. Короткий переходит на тонкое кольцо, если оно включено, и остаётся в карточке.',
   'Weekly ring':'Недельное кольцо', 'Off':'Выкл.', 'Inside':'Внутри', 'Outside':'Снаружи',
   'Dashed weekly ring':'Пунктирное недельное кольцо',
+  'Show activity on the rings':'Показывать активность на кольцах',
+  'An arc turns inside a ring while its agent is working, and pulses amber when it is waiting for you.':'Дуга вращается внутри кольца, пока агент работает, и мигает янтарным, когда он ждёт вас.',
   'One ring per provider, showing the headline limit. The weekly allowance stays in the hover card.':'Одно кольцо на провайдера с основным лимитом. Недельная квота остаётся в карточке при наведении.',
   'A thinner ring for the weekly limit, drawn inside the main one. It shares the gap with the working indicator.':'Тонкое кольцо недельного лимита внутри основного. Оно делит зазор с индикатором работы.',
   'A thinner ring for the weekly limit, drawn around the main one, in the margin between the ring and the notch edge.':'Тонкое кольцо недельного лимита вокруг основного, в промежутке между кольцом и краем панели.',
@@ -668,6 +674,8 @@ const ZH_STATIC = {
   'The ring and the figure under it read the weekly limit where a provider has one beside a shorter limit. The shorter one moves to the thin ring, if that is on, and stays in the hover card.':'如果服务同时有较短的额度和每周额度，圆环和下方的数字显示每周额度。较短的额度移到细圆环（如已开启），并仍保留在提示卡里。',
   'Weekly ring':'每周圆环',
   'Dashed weekly ring':'虚线每周圆环',
+  'Show activity on the rings':'在圆环上显示活动状态',
+  'An arc turns inside a ring while its agent is working, and pulses amber when it is waiting for you.':'代理工作时圆环内有一段弧线旋转，等待你时变为琥珀色闪烁。',
   'Off':'关闭',
   'Inside':'内侧',
   'Outside':'外侧',
@@ -783,6 +791,8 @@ const ZH_HANT_STATIC = {
   'The ring and the figure under it read the weekly limit where a provider has one beside a shorter limit. The shorter one moves to the thin ring, if that is on, and stays in the hover card.':'如果服務同時有較短的額度和每週額度，圓環和下方的數字顯示每週額度。較短的額度移到細圓環（如已開啟），並仍保留在提示卡裡。',
   'Weekly ring':'每週圓環',
   'Dashed weekly ring':'虛線每週圓環',
+  'Show activity on the rings':'在圓環上顯示活動狀態',
+  'An arc turns inside a ring while its agent is working, and pulses amber when it is waiting for you.':'代理工作時圓環內有一段弧線旋轉，等待你時變為琥珀色閃爍。',
   'Off':'關閉',
   'Inside':'內側',
   'Outside':'外側',
@@ -898,6 +908,8 @@ const JA_STATIC = {
   'The ring and the figure under it read the weekly limit where a provider has one beside a shorter limit. The shorter one moves to the thin ring, if that is on, and stays in the hover card.':'短い上限と週間の上限の両方があるサービスでは、リングとその下の数字が週間の上限を示します。短いほうは細いリング（オンの場合）に移り、ホバーカードにも残ります。',
   'Weekly ring':'週間のリング',
   'Dashed weekly ring':'週間のリングを破線にする',
+  'Show activity on the rings':'リングに作業状態を表示',
+  'An arc turns inside a ring while its agent is working, and pulses amber when it is waiting for you.':'エージェントの作業中はリングの内側で弧が回り、あなたの返答待ちのときは琥珀色で点滅します。',
   'Off':'オフ',
   'Inside':'内側',
   'Outside':'外側',
@@ -1000,6 +1012,8 @@ const KO_STATIC = {
   'The ring and the figure under it read the weekly limit where a provider has one beside a shorter limit. The shorter one moves to the thin ring, if that is on, and stays in the hover card.':'더 짧은 한도와 주간 한도가 모두 있는 제공자는 링과 그 아래 숫자가 주간 한도를 표시해요. 짧은 한도는 얇은 링이 켜져 있으면 그곳으로 옮겨지고, 호버 카드에도 그대로 남아요.',
   'Weekly ring':'주간 링',
   'Dashed weekly ring':'주간 링을 점선으로 표시',
+  'Show activity on the rings':'링에 작업 상태 표시',
+  'An arc turns inside a ring while its agent is working, and pulses amber when it is waiting for you.':'에이전트가 작업 중이면 링 안쪽에서 호가 돌고, 응답을 기다리면 호박색으로 깜박여요.',
   'Off':'끄기',
   'Inside':'안쪽',
   'Outside':'바깥쪽',
@@ -1123,6 +1137,8 @@ const UK_STATIC = {
   'The ring and the figure under it read the weekly limit where a provider has one beside a shorter limit. The shorter one moves to the thin ring, if that is on, and stays in the hover card.':'Кільце й число під ним показують тижневий ліміт, якщо провайдер має ще й коротший. Коротший переходить на тонке кільце, якщо його ввімкнено, і лишається в картці.',
   'Weekly ring':'Тижневе кільце',
   'Dashed weekly ring':'Пунктирне тижневе кільце',
+  'Show activity on the rings':'Показувати активність на кільцях',
+  'An arc turns inside a ring while its agent is working, and pulses amber when it is waiting for you.':'Дуга обертається всередині кільця, поки агент працює, і блимає бурштиновим, коли він чекає на вас.',
   'Off':'Вимк.',
   'Inside':'Усередині',
   'Outside':'Ззовні',
@@ -1242,6 +1258,8 @@ const ES_STATIC = {
   'The ring and the figure under it read the weekly limit where a provider has one beside a shorter limit. The shorter one moves to the thin ring, if that is on, and stays in the hover card.':'El anillo y el número de debajo muestran el límite semanal cuando el proveedor también tiene uno más corto. El más corto pasa al anillo fino, si está activado, y sigue en la tarjeta.',
   'Weekly ring':'Anillo semanal',
   'Dashed weekly ring':'Anillo semanal discontinuo',
+  'Show activity on the rings':'Mostrar la actividad en los anillos',
+  'An arc turns inside a ring while its agent is working, and pulses amber when it is waiting for you.':'Un arco gira dentro del anillo mientras su agente trabaja y parpadea en ámbar cuando te espera.',
   'Off':'Desactivado',
   'Inside':'Dentro',
   'Outside':'Fuera',
@@ -1746,6 +1764,8 @@ const showPace = remote('get_show_usage_pace', 'set_show_usage_pace', 'Show usag
 document.getElementById('sw-pace').addEventListener('click', () => showPace.toggle());
 const weeklyDashed = remote('get_weekly_ring_dashed', 'set_weekly_ring_dashed', 'Dashed weekly ring', () => drawSwitch(document.getElementById('sw-weekly-dashed'), weeklyDashed));
 document.getElementById('sw-weekly-dashed').addEventListener('click', () => weeklyDashed.toggle());
+const activityArc = remote('get_show_activity', 'set_show_activity', 'Show activity on the rings', () => drawSwitch(document.getElementById('sw-activity'), activityArc));
+document.getElementById('sw-activity').addEventListener('click', () => activityArc.toggle());
 
 /* ---- Accounts: which providers get a ring --------------------------------
    Stored as {provider} slots, and an EMPTY list means every provider, so a provider added in a
@@ -2842,6 +2862,7 @@ function boot(){
     resetSound.refresh(),
     adaptivePill.refresh(),
     weeklyDashed.refresh(),
+    activityArc.refresh(),
     showRemaining.refresh(),
     hooks.refresh()
   ];
