@@ -194,7 +194,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // gateway answers a `tp-` key only for inference, so the quota is
             // read off the platform console with the browser session, exactly
             // as QianwenAI's is — no usage API, a signed-in WebView.
-            let mimo = WebSessionProvider(site: Sites.mimo)
+            // The account balance, read with an API key, joins it on the same ring.
+            let mimoWeb = WebSessionProvider(site: Sites.mimo)
+            let mimo = MiMoProvider(web: mimoWeb)
             // Qwen.ai's Plus/Pro credits live on the chat console's entitlement
             // service, readable only with the web session — the same kind of
             // signed-in WebView as QianwenAI and MiMo, never the CLI's token.
@@ -210,7 +212,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.miniMaxWeb = miniMaxWeb
             // DeepSeek's ring is DeepSeekProvider, which reads either this
             // sign-in or an API key, so the WebView is not a ring of its own.
-            let webProviders: [WebSessionProvider] = [qianwen, mimo, qwenAI, qoder]
+            let webProviders: [WebSessionProvider] = [qianwen, mimoWeb, qwenAI, qoder]
 
             // Cursor reads the editor's session, or cursor-agent's if the
             // editor is missing — never a browser one: signing into
@@ -277,7 +279,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     return [manual as UsageProvider]
                 }()
                 + [DeepSeekProvider(web: deepSeek)]
-                + webProviders
+                + webProviders.map { $0 === mimoWeb ? mimo as UsageProvider : $0 }
                 + customProviders
                 + remoteProviders
                 + [TasksProvider()]
@@ -342,7 +344,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             qianwen.onAuthenticated = { [weak store] in
                 store?.providerAuthenticationChanged(providerID: "qianwenai")
             }
-            mimo.onAuthenticated = { [weak store] in
+            mimoWeb.onAuthenticated = { [weak store] in
                 store?.providerAuthenticationChanged(providerID: "mimo")
             }
             qoder.onAuthenticated = { [weak store] in
