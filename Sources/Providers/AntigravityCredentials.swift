@@ -839,12 +839,139 @@ struct AntigravityCredentials: Equatable {
     }
 
     static func parse(_ value: String) -> Date? {
+        parseTimestamp(value, localTimeZone: .current)
+    }
+
+    /// Parses RFC 3339 / ISO 8601 timestamps as well as local wall-clock
+    /// reset timestamps printed by `agy` (e.g. `2026-12-13 19:43 CST`).
+    ///
+    /// Ambiguous abbreviations such as `CST` (China Standard Time UTC+8 vs.
+    /// Central Standard Time UTC-6) are resolved against `localTimeZone` first
+    /// so Foundation's default `America/Chicago` mapping does not introduce a
+    /// 14-hour offset error on East Asian Macs.
+    static func parseTimestamp(_ value: String, localTimeZone: TimeZone = .current) -> Date? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
         let withFraction = ISO8601DateFormatter()
         withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = withFraction.date(from: value) { return date }
+        if let date = withFraction.date(from: trimmed) { return date }
 
         let plain = ISO8601DateFormatter()
         plain.formatOptions = [.withInternetDateTime]
-        return plain.date(from: value)
+        if let date = plain.date(from: trimmed) { return date }
+
+        return parseWallClock(trimmed, localTimeZone: localTimeZone)
+    }
+
+    private static func parseWallClock(_ value: String, localTimeZone: TimeZone) -> Date? {
+        let parts = value.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard parts.count == 2 || parts.count == 3 else { return nil }
+
+        let dateTimeString = "\(parts[0]) \(parts[1])"
+        let format: String
+        switch parts[1].filter({ $0 == ":" }).count {
+        case 1: format = "yyyy-MM-dd HH:mm"
+        case 2: format = "yyyy-MM-dd HH:mm:ss"
+        default: return nil
+        }
+
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.isLenient = false
+        formatter.dateFormat = format
+        formatter.timeZone = localTimeZone
+
+        guard let probeDate = formatter.date(from: dateTimeString) else { return nil }
+        guard parts.count == 3 else { return probeDate }
+
+        guard let resolvedZone = resolveTimeZone(parts[2], probeDate: probeDate, localTimeZone: localTimeZone) else {
+            return nil
+        }
+        if resolvedZone.secondsFromGMT(for: probeDate) == localTimeZone.secondsFromGMT(for: probeDate) {
+            return probeDate
+        }
+        formatter.timeZone = resolvedZone
+        return formatter.date(from: dateTimeString)
+    }
+
+    /// Resolves a timezone token (`CST`, `UTC`, `GMT+8`, `+08:00`, etc.),
+    /// preferring `localTimeZone` when the abbreviation belongs to it.
+    private static func resolveTimeZone(_ token: String,
+                                        probeDate: Date,
+                                        localTimeZone: TimeZone) -> TimeZone? {
+        let upper = token.uppercased()
+        if upper == "Z" || upper == "UTC" || upper == "GMT" {
+            return TimeZone(secondsFromGMT: 0)
+        }
+
+        if let localAbbr = localTimeZone.abbreviation(for: probeDate),
+           localAbbr.caseInsensitiveCompare(upper) == .orderedSame {
+            return localTimeZone
+        }
+        if let localAbbr = localTimeZone.abbreviation(),
+           localAbbr.caseInsensitiveCompare(upper) == .orderedSame {
+            return localTimeZone
+        }
+
+        // Go's zoneinfo emits POSIX abbreviations like `CST` (Asia/Shanghai) or
+        // `IST` (Asia/Kolkata), while macOS Foundation's `abbreviation(for:)`
+        // often returns `GMT+8` / `GMT+5:30` under English locales. Match
+        // `localTimeZone` when its offset agrees with the POSIX abbreviation.
+        let localOffset = localTimeZone.secondsFromGMT(for: probeDate)
+        let localPosixOffsets: [String: Int] = [
+            "CST": 8 * 3600,
+            "IST": 5 * 3600 + 1800,
+            "JST": 9 * 3600,
+            "KST": 9 * 3600,
+            "HKT": 8 * 3600,
+            "SGT": 8 * 3600
+        ]
+        if let expectedOffset = localPosixOffsets[upper], localOffset == expectedOffset {
+            return localTimeZone
+        }
+
+        if let offsetZone = parseOffsetTimeZone(upper) {
+            return offsetZone
+        }
+
+        return TimeZone(abbreviation: upper)
+    }
+
+    private static func parseOffsetTimeZone(_ token: String) -> TimeZone? {
+        var raw = token
+        if raw.hasPrefix("GMT") || raw.hasPrefix("UTC") {
+            raw = String(raw.dropFirst(3))
+        }
+        guard let signChar = raw.first, signChar == "+" || signChar == "-" else { return nil }
+        let sign = signChar == "+" ? 1 : -1
+        let remainder = String(raw.dropFirst())
+        guard !remainder.isEmpty else { return nil }
+
+        let hours: Int
+        let minutes: Int
+        if remainder.contains(":") {
+            let pieces = remainder.split(separator: ":", omittingEmptySubsequences: false)
+            guard pieces.count == 2,
+                  let h = Int(pieces[0]),
+                  let m = Int(pieces[1]),
+                  pieces[1].count == 2 else { return nil }
+            hours = h
+            minutes = m
+        } else if remainder.count <= 2, let h = Int(remainder) {
+            hours = h
+            minutes = 0
+        } else if remainder.count == 4,
+                  let h = Int(remainder.prefix(2)),
+                  let m = Int(remainder.suffix(2)) {
+            hours = h
+            minutes = m
+        } else {
+            return nil
+        }
+
+        guard (0...14).contains(hours), (0...59).contains(minutes) else { return nil }
+        return TimeZone(secondsFromGMT: sign * (hours * 3600 + minutes * 60))
     }
 }
