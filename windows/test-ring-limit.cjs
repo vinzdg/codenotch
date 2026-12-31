@@ -17,9 +17,9 @@ const win = (id, used, duration_ms, left = HOUR) => ({ id, label: id, used, dura
 // The production renderer against a small DOM. `tone` stands in for the colour, so an arc says what it drew
 function draw(base, windows, { limit, weeklyRing = 'outside', status = 'ok' } = {}) {
   const parts = {};
-  const cell = { setAttribute() {}, querySelector: key => parts[key] ??= { classList: { toggle() {} } } };
+  const cell = { setAttribute() {}, querySelector: key => parts[key] ??= { classList: { toggle() {} }, setAttribute() {} } };
   const ctx = vm.createContext({
-    pill: { dataset: {}, querySelector: () => cell }, reportHot() {}, workState: () => 'idle', refreshing: {}, glyphs: {},
+    pill: { dataset: {}, querySelector: () => cell }, reportHot() {}, fitNotch() {}, showActivity: true, workState: () => 'idle', refreshing: {}, glyphs: {},
     providers: () => [{ id: base, base, name: base, glyph: 'x', snap: { status, windows, fetched_at: Date.now(), note: '' } }],
     HOLE: '', TRACK: 'track', INK: '', WATCH: '', weeklyRing, weeklyRingDashed: false, showRemaining: false,
     agPrefs: { limit: 'automatic', model: 'gemini' }, textCopy: s => s, resetCopy: () => '', glyphHtml: () => '',

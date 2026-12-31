@@ -351,4 +351,22 @@ final class AutoHideTests: XCTestCase {
         XCTAssertTrue(controller.model.isPinned)
         XCTAssertTrue(controller.model.isExpanded, "A pin made by hand outlives the session")
     }
+
+    /// Hiding under a full-screen app gives way to a pin, including one made
+    /// while the notch is hidden, and drops a session's hold.
+    func testAlwaysKeepOpenBringsBackANotchHiddenForFullScreen() {
+        let controller = hoverController()
+        defer { controller.stop() }
+        controller.isFullScreenActive = { true }
+        controller.autoHideMode = .hideOnFullscreen
+
+        controller.apply(keepOpen: .whenActive, sessionActive: true)
+        controller.handleActiveSpaceOrAppChange()
+        XCTAssertTrue(controller.isHiddenForFullScreen)
+        XCTAssertFalse(controller.model.isExpanded, "A session does not open the notch over a film")
+
+        controller.apply(keepOpen: .always, sessionActive: true)
+        XCTAssertFalse(controller.isHiddenForFullScreen)
+        XCTAssertTrue(controller.model.isExpanded)
+    }
 }

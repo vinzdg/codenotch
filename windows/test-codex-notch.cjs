@@ -31,12 +31,12 @@ function view(rows, taskbarId) {
     const cell = cells[id] ??= {};
     return {
       setAttribute:(key, value)=>{ cell[key] = value; },
-      querySelector:key=>cell[key] ??= { classList:{ toggle(){} } }
+      querySelector:key=>cell[key] ??= { classList:{ toggle(){} }, setAttribute(){} }
     };
   }};
   const ctx = vm.createContext({
     pill, card, document:{ getElementById:()=>card }, window:{ __CODENOTCH_TASKBAR_ITEM_ID__:taskbarId },
-    CARD_ONLY:!!taskbarId, cardShownId:null, lastCardSize:'', placeCard(){}, reportHot(){},
+    CARD_ONLY:!!taskbarId, cardShownId:null, lastCardSize:'', placeCard(){}, reportHot(){}, fitNotch(){}, pinHtml:()=>'',
     hideCard(){ card.shown = false; }, setTimeout(){}, turnReading(){}, settle:id=>settled.push(id),
     HOLE:'', TRACK:'', INK:'', WATCH:'', AMPLE:'', showRemaining:false,
     esc:s=>s, textCopy:s=>s, pctText:v=>Math.round(v*100), meteredFraction:v=>v, tone:()=>'blue',
