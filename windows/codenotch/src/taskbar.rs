@@ -175,7 +175,7 @@ pub fn get_taskbar_items(app: AppHandle) -> Vec<Item> {
             snap.windows.retain(|w| !w.id.contains('@'));
             snap
         } else { UsageSnapshot { status: "needsAuth".into(), ..Default::default() } };
-        let headline_id = crate::ring_window("claude", &snapshot.windows, "automatic", "gemini").map(|w| w.id.clone());
+        let headline_id = crate::ring_windows("claude", &snapshot.windows, &cfg).0.map(|w| w.id.clone());
         let work_state = crate::taskbar_activity::work_state(&app, "claude", Some(&p.id));
         items.push(Item { id: format!("claude@{}", p.id), headline_id, work_state, name: p.name,
             provider: "claude".into(), snapshot });
@@ -189,7 +189,7 @@ pub fn get_taskbar_items(app: AppHandle) -> Vec<Item> {
         }
         let Some(snapshot) = crate::snapshot_of(&app, id) else { continue; };
         if snapshot.status == "absent" { continue; }
-        let headline_id = crate::ring_window(id, &snapshot.windows, &cfg.antigravity_limit, &cfg.antigravity_model).map(|w| w.id.clone());
+        let headline_id = crate::ring_windows(id, &snapshot.windows, &cfg).0.map(|w| w.id.clone());
         if (id == "mistral" || id == "workbuddy") && headline_id.is_none() { continue; }
         let work_state = crate::taskbar_activity::work_state(&app, id, None);
         items.push(Item { id: id.into(), headline_id, work_state, name: crate::provider_label(id).into(), provider: id.into(), snapshot });

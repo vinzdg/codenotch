@@ -219,6 +219,8 @@
           <div class="item cap" id="cap-size" data-dynamic></div>
           <div class="item"><span>Theme</span><span class="seg" id="seg-theme"><button data-v="system">System</button><button data-v="light">Light</button><button data-v="dark">Dark</button></span></div>
           <div class="item cap" id="cap-theme" data-dynamic></div>
+          <div class="item"><span>Ring and percentage</span><span class="seg" id="seg-headline"><button data-v="5h">5-Hour Limit</button><button data-v="weekly">Weekly Limit</button></span></div>
+          <div class="item cap" id="cap-headline" data-dynamic></div>
           <div class="item"><span>Weekly ring</span><span class="seg" id="seg-weekly"><button data-v="off">Off</button><button data-v="inside">Inside</button><button data-v="outside">Outside</button></span></div>
           <div class="item cap" id="cap-weekly" data-dynamic></div>
           <div class="item" id="row-weekly-dashed" hidden><span>Dashed weekly ring</span><button class="switch" id="sw-weekly-dashed" role="switch" aria-checked="false" aria-label="Dashed weekly ring"></button></div>
@@ -417,6 +419,9 @@ const PT_BR_STATIC = {
   'Takes the least room on the edge. Readable, but not from across the desk.':'Ocupa o mínimo de espaço na borda. Legível, mas não do outro lado da mesa.',
   'The size the notch was drawn at.':'O tamanho com que o notch foi desenhado.',
   'Easier to read at a glance, and harder to ignore.':'Mais fácil de ler de relance, e mais difícil de ignorar.',
+  'Ring and percentage':'Anel e porcentagem',
+  'The ring and the figure under it read each provider\'s shorter limit, such as 5 hours. A Claude plan with only weekly limits shows the week.':'O anel e o número abaixo dele mostram o limite mais curto de cada provedor, como o de 5 horas. Um plano do Claude que só tem limites semanais mostra o semanal.',
+  'The ring and the figure under it read the weekly limit where a provider has one beside a shorter limit. The shorter one moves to the thin ring, if that is on, and stays in the hover card.':'O anel e o número abaixo dele mostram o limite semanal quando o provedor também tem um mais curto. O mais curto passa para o anel fino, se ele estiver ativado, e continua no cartão ao passar o cursor.',
   'Weekly ring':'Anel semanal',
   'Dashed weekly ring':'Anel semanal tracejado',
   'Off':'Desativado',
@@ -560,6 +565,9 @@ const RU_STATIC = {
   'Takes the least room on the edge. Readable, but not from across the desk.':'Занимает минимум места у края. Читается вблизи, но не издалека.',
   'The size the notch was drawn at.':'Размер, для которого была отрисована панель.',
   'Easier to read at a glance, and harder to ignore.':'Легче читать одним взглядом, но сложнее не заметить.',
+  'Ring and percentage':'Кольцо и процент',
+  'The ring and the figure under it read each provider\'s shorter limit, such as 5 hours. A Claude plan with only weekly limits shows the week.':'Кольцо и число под ним показывают более короткий лимит провайдера, например 5 часов. Если в тарифе Claude есть только недельные лимиты, показывается недельный.',
+  'The ring and the figure under it read the weekly limit where a provider has one beside a shorter limit. The shorter one moves to the thin ring, if that is on, and stays in the hover card.':'Кольцо и число под ним показывают недельный лимит, если у провайдера есть и более короткий. Короткий переходит на тонкое кольцо, если оно включено, и остаётся в карточке.',
   'Weekly ring':'Недельное кольцо', 'Off':'Выкл.', 'Inside':'Внутри', 'Outside':'Снаружи',
   'Dashed weekly ring':'Пунктирное недельное кольцо',
   'One ring per provider, showing the headline limit. The weekly allowance stays in the hover card.':'Одно кольцо на провайдера с основным лимитом. Недельная квота остаётся в карточке при наведении.',
@@ -655,6 +663,9 @@ const ZH_STATIC = {
   'Takes the least room on the edge. Readable, but not from across the desk.':'边缘上占得最少。能读，但隔着桌子就不行。',
   'The size the notch was drawn at.':'刘海绘制时的尺寸。',
   'Easier to read at a glance, and harder to ignore.':'一眼更好读，也更难忽视。',
+  'Ring and percentage':'圆环和百分比',
+  'The ring and the figure under it read each provider\'s shorter limit, such as 5 hours. A Claude plan with only weekly limits shows the week.':'圆环和下方的数字显示各服务较短的额度，例如 5 小时。只有每周额度的 Claude 套餐会显示每周额度。',
+  'The ring and the figure under it read the weekly limit where a provider has one beside a shorter limit. The shorter one moves to the thin ring, if that is on, and stays in the hover card.':'如果服务同时有较短的额度和每周额度，圆环和下方的数字显示每周额度。较短的额度移到细圆环（如已开启），并仍保留在提示卡里。',
   'Weekly ring':'每周圆环',
   'Dashed weekly ring':'虚线每周圆环',
   'Off':'关闭',
@@ -767,6 +778,9 @@ const ZH_HANT_STATIC = {
   'Takes the least room on the edge. Readable, but not from across the desk.':'邊緣上佔得最少。能讀，但隔著桌子就不行。',
   'The size the notch was drawn at.':'瀏海繪製時的尺寸。',
   'Easier to read at a glance, and harder to ignore.':'一眼更好讀，也更難忽視。',
+  'Ring and percentage':'圓環和百分比',
+  'The ring and the figure under it read each provider\'s shorter limit, such as 5 hours. A Claude plan with only weekly limits shows the week.':'圓環和下方的數字顯示各服務較短的額度，例如 5 小時。只有每週額度的 Claude 方案會顯示每週額度。',
+  'The ring and the figure under it read the weekly limit where a provider has one beside a shorter limit. The shorter one moves to the thin ring, if that is on, and stays in the hover card.':'如果服務同時有較短的額度和每週額度，圓環和下方的數字顯示每週額度。較短的額度移到細圓環（如已開啟），並仍保留在提示卡裡。',
   'Weekly ring':'每週圓環',
   'Dashed weekly ring':'虛線每週圓環',
   'Off':'關閉',
@@ -879,6 +893,9 @@ const JA_STATIC = {
   'Takes the least room on the edge. Readable, but not from across the desk.':'辺で占める場所が最小。読めますが、机の向こうからは無理です。',
   'The size the notch was drawn at.':'ノッチが本来描かれるサイズ。',
   'Easier to read at a glance, and harder to ignore.':'ひと目で読みやすく、無視しにくいサイズ。',
+  'Ring and percentage':'リングとパーセント表示',
+  'The ring and the figure under it read each provider\'s shorter limit, such as 5 hours. A Claude plan with only weekly limits shows the week.':'リングとその下の数字は、5 時間など各サービスの短いほうの上限を示します。週間の上限しかない Claude プランでは週間の上限を示します。',
+  'The ring and the figure under it read the weekly limit where a provider has one beside a shorter limit. The shorter one moves to the thin ring, if that is on, and stays in the hover card.':'短い上限と週間の上限の両方があるサービスでは、リングとその下の数字が週間の上限を示します。短いほうは細いリング（オンの場合）に移り、ホバーカードにも残ります。',
   'Weekly ring':'週間のリング',
   'Dashed weekly ring':'週間のリングを破線にする',
   'Off':'オフ',
@@ -978,6 +995,9 @@ const KO_STATIC = {
   'Takes the least room on the edge. Readable, but not from across the desk.':'가장자리에서 차지하는 공간이 가장 작아요. 가까이에서는 읽기 쉽지만 멀리서는 잘 보이지 않아요.',
   'The size the notch was drawn at.':'노치의 원래 디자인 크기예요.',
   'Easier to read at a glance, and harder to ignore.':'한눈에 읽기 쉽고 눈에 잘 띄어요.',
+  'Ring and percentage':'링과 퍼센트',
+  'The ring and the figure under it read each provider\'s shorter limit, such as 5 hours. A Claude plan with only weekly limits shows the week.':'링과 그 아래 숫자가 5시간처럼 제공자별로 더 짧은 한도를 표시해요. 주간 한도만 있는 Claude 요금제는 주간 한도를 표시해요.',
+  'The ring and the figure under it read the weekly limit where a provider has one beside a shorter limit. The shorter one moves to the thin ring, if that is on, and stays in the hover card.':'더 짧은 한도와 주간 한도가 모두 있는 제공자는 링과 그 아래 숫자가 주간 한도를 표시해요. 짧은 한도는 얇은 링이 켜져 있으면 그곳으로 옮겨지고, 호버 카드에도 그대로 남아요.',
   'Weekly ring':'주간 링',
   'Dashed weekly ring':'주간 링을 점선으로 표시',
   'Off':'끄기',
@@ -1098,6 +1118,9 @@ const UK_STATIC = {
   'Takes the least room on the edge. Readable, but not from across the desk.':'Займає найменше місця на краю. Читається зблизька, але не через увесь стіл.',
   'The size the notch was drawn at.':'Розмір, для якого виріз і малювався.',
   'Easier to read at a glance, and harder to ignore.':'Легше прочитати одним поглядом і важче не помітити.',
+  'Ring and percentage':'Кільце та відсоток',
+  'The ring and the figure under it read each provider\'s shorter limit, such as 5 hours. A Claude plan with only weekly limits shows the week.':'Кільце й число під ним показують коротший ліміт провайдера, наприклад 5 годин. Якщо план Claude має лише тижневі ліміти, показується тижневий.',
+  'The ring and the figure under it read the weekly limit where a provider has one beside a shorter limit. The shorter one moves to the thin ring, if that is on, and stays in the hover card.':'Кільце й число під ним показують тижневий ліміт, якщо провайдер має ще й коротший. Коротший переходить на тонке кільце, якщо його ввімкнено, і лишається в картці.',
   'Weekly ring':'Тижневе кільце',
   'Dashed weekly ring':'Пунктирне тижневе кільце',
   'Off':'Вимк.',
@@ -1214,6 +1237,9 @@ const ES_STATIC = {
   'Takes the least room on the edge. Readable, but not from across the desk.':'Ocupa lo mínimo en el borde. Se lee bien, pero no desde el otro lado de la mesa.',
   'The size the notch was drawn at.':'El tamaño con el que se diseñó el notch.',
   'Easier to read at a glance, and harder to ignore.':'Más fácil de leer de un vistazo, y más difícil de ignorar.',
+  'Ring and percentage':'Anillo y porcentaje',
+  'The ring and the figure under it read each provider\'s shorter limit, such as 5 hours. A Claude plan with only weekly limits shows the week.':'El anillo y el número de debajo muestran el límite más corto de cada proveedor, como el de 5 horas. Un plan de Claude que solo tiene límites semanales muestra el semanal.',
+  'The ring and the figure under it read the weekly limit where a provider has one beside a shorter limit. The shorter one moves to the thin ring, if that is on, and stays in the hover card.':'El anillo y el número de debajo muestran el límite semanal cuando el proveedor también tiene uno más corto. El más corto pasa al anillo fino, si está activado, y sigue en la tarjeta.',
   'Weekly ring':'Anillo semanal',
   'Dashed weekly ring':'Anillo semanal discontinuo',
   'Off':'Desactivado',
@@ -2405,6 +2431,38 @@ document.getElementById('seg-theme').addEventListener('click', e => {
     .then(() => { themeBusy = false; renderTheme(); });
 });
 
+/* ---- Appearance: which limit the main ring and its figure read -------------- */
+const HEADLINE_WHY = {
+  '5h': 'The ring and the figure under it read each provider\'s shorter limit, such as 5 hours. A Claude plan with only weekly limits shows the week.',
+  weekly: 'The ring and the figure under it read the weekly limit where a provider has one beside a shorter limit. The shorter one moves to the thin ring, if that is on, and stays in the hover card.'
+};
+let headlineLimit = '5h', headlineBusy = false;
+function renderHeadline(){
+  for(const b of document.querySelectorAll('#seg-headline button')){
+    const on = b.dataset.v === headlineLimit;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.disabled = headlineBusy;
+  }
+  const why = HEADLINE_WHY[headlineLimit] || '';
+  document.getElementById('cap-headline').textContent = ui(why, why);
+}
+document.getElementById('seg-headline').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if(!b || b.disabled || b.dataset.v === headlineLimit) return;
+  const want = b.dataset.v;
+  headlineBusy = true;
+  headlineLimit = want;
+  renderHeadline();
+  invoke('set_headline_limit', { limit: want })
+    .then(v => { headlineLimit = typeof v === 'string' ? v : want; toast(); })
+    .catch(err => {
+      strip('set_headline_limit failed: ' + errText(err));
+      return call('get_headline_limit', undefined, null).then(v => { if(typeof v === 'string') headlineLimit = v; });
+    })
+    .then(() => { headlineBusy = false; renderHeadline(); });
+});
+
 /* ---- Appearance: the weekly ring ------------------------------------------- */
 const WEEKLY_WHY = {
   off: 'One ring per provider, showing the headline limit. The weekly allowance stays in the hover card.',
@@ -2727,6 +2785,7 @@ function renderAll(){
   renderSize();
   renderEdge();
   renderScreens();
+  renderHeadline();
   renderWeekly();
   renderTheme();
   renderTransition();
@@ -2757,6 +2816,7 @@ function boot(){
     call('get_scale', undefined, null).then(v => { if(typeof v === 'number') notchSize = v; renderSize(); }),
     call('get_notch_edge', undefined, null).then(v => { if(typeof v === 'string') notchEdge = v; renderEdge(); }),
     refreshScreens(),
+    call('get_headline_limit', undefined, null).then(v => { if(typeof v === 'string') headlineLimit = v; renderHeadline(); }),
     call('get_weekly_ring', undefined, null).then(v => { if(typeof v === 'string') weeklyRing = v; renderWeekly(); }),
     call('get_color_transition', undefined, null).then(v => { if(typeof v === 'string') colorTransition = v; renderTransition(); }),
     call('get_watch_limit', undefined, null).then(v => { if(typeof v === 'number') watchLimit = v; renderLimits(); }),

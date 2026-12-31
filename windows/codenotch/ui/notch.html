@@ -1628,7 +1628,8 @@ function laneIs(w,limit){
 function headlineOf(snap,id){
   const ws=snap.windows; if(!ws.length) return null;
   const byId=x=>ws.find(w=>w.id===x)||null;
-  if(id==='claude') return byId('session')||byId('spend'); // an Enterprise seat reports only its spend limit
+  // An Enterprise seat reports only its spend limit, and some plans have no session, only weeks
+  if(id==='claude') return byId('session')||byId('spend')||weeklyOf(snap,id);
   if(id==='codex') return byId('primary');
   if(id==='cursor') return byId('included')||byId('api');
   if(id==='grok') return byId('credits')||ws[0];
@@ -1720,6 +1721,15 @@ function dashedArc(r,frac,color,width,extra=''){
 }
 
 // QUOTA_RING_RENDER_START
+let headlineLimit='5h';
+// What the main ring and the thin one read, in that order: the same rule as ring_windows in main.rs,
+// which draws the tray and the taskbar. Decided by how long the windows run, not by what they are called
+function ringPair(snap,id){
+  const head=headlineOf(snap,id), week=weeklyOf(snap,id), day=86400000;
+  const weekLeads=headlineLimit==='weekly'&&id!=='gemini'&&!!week&&week.duration_ms>=6*day&&week.duration_ms<=8*day
+    &&!(head&&head.duration_ms>=week.duration_ms);
+  return weekLeads?[week,head]:[head,week];
+}
 function renderRing(){
   const ps=providers();
   // Rebuild the DOM only when the structure changes (never swap the element under the cursor)
@@ -1734,14 +1744,15 @@ function renderRing(){
     const cell=pill.querySelector(`.cell[data-p="${p.id}"]`); if(!cell) continue;
     if(p.base==='codex') cell.setAttribute('aria-label',p.name);
     const svg=cell.querySelector('svg.ring'), reading=cell.querySelector('svg.reading'), activity=cell.querySelector('svg.activity'), pct=cell.querySelector('.pct'), glyph=cell.querySelector('.glyph'), wrap=cell.querySelector('.ringwrap');
-    const h=ringWindow(p.snap,p.base,headlineOf(p.snap,p.base));
     // The Codex activity probe watches the default home only.
     const ws=p.base==='codex'&&p.id!=='codex'?'idle':workState(p.base);
+    const [main,thin]=ringPair(p.snap,p.base);
+    const h=ringWindow(p.snap,p.base,main);
     let inner=`<circle cx="28" cy="28" r="22" fill="${HOLE}"/><circle cx="28" cy="28" r="25" fill="none" stroke="${TRACK}" stroke-width="5"/>`;
     wrap.classList.toggle('pressed',!!refreshing[p.id]);
     reading.innerHTML=h && h.count==null && h.amount==null?svgArc(25,Math.min(Math.max(meteredFraction(h.used,showRemaining),0),1),tone(h.used),5):'';
     if(weeklyRing!=='off'){ // the week, thinner and at its own radius, in its own colour: a session at 12% beside a week at 91% is the case this exists for
-      const wk=ringWindow(p.snap,p.base,weeklyOf(p.snap,p.base));
+      const wk=ringWindow(p.snap,p.base,thin);
       // Inside, it shares the gap with the working indicator, so it stands down while that is showing
       const taken=weeklyRing==='inside'&&ws!=='idle';
       if(wk&&(!h||wk.id!==h.id)&&!taken){
@@ -2759,6 +2770,8 @@ listen('notch_slots',e=>{
   if(card.classList.contains('show')){renderCard();armWatchdog();}
 }).catch(()=>{});
 invoke('get_antigravity_prefs').then(p=>{if(p){agPrefs=p;renderRing();}}).catch(()=>{});
+invoke('get_headline_limit').then(v=>{if(typeof v==='string'){headlineLimit=v;renderRing();}}).catch(()=>{});
+listen('headline_limit',e=>{if(typeof e.payload==='string'){headlineLimit=e.payload;renderRing();}}).catch(()=>{});
 invoke('get_weekly_ring').then(v=>{if(typeof v==='string'){weeklyRing=v;renderRing();}}).catch(()=>{});
 listen('weekly_ring',e=>{if(typeof e.payload==='string'){weeklyRing=e.payload;renderRing();}}).catch(()=>{});
 invoke('get_color_transition').then(v=>{if(typeof v==='string'){colorTransition=v;renderRing();}}).catch(()=>{});
