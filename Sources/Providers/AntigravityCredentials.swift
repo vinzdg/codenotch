@@ -458,7 +458,7 @@ struct AntigravityCredentials: Equatable {
             clientID: decoded.clientID,
             clientSecret: decoded.clientSecret,
             tokenURI: decoded.tokenURI,
-            sourceName: "Antigravity IDE"
+            sourceName: AntigravityBridge.installedDesktopSourceName()
         )
     }
 
