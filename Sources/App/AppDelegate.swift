@@ -42,9 +42,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var resetWatcher: UsageResetWatcher?
     private var limitWatcher: UsageLimitWatcher?
     private var statusItem: StatusItemController?
-    /// Keeps the Claude keychain token from ageing out on a Mac where the CLI
+    /// Keeps each Claude keychain token from ageing out on a Mac where the CLI
     /// is never run by hand. See `ClaudeTokenRefresher`.
-    private var tokenRefresher: ClaudeTokenRefresher?
+    private var tokenRefreshers: [ClaudeTokenRefresher] = []
+    /// Keeps each Codex profile's `auth.json` from ageing out. See `CodexTokenRefresher`.
+    private var codexTokenRefresher: CodexTokenRefresher?
+    private var refresherCancellables = Set<AnyCancellable>()
     private var cancellables = Set<AnyCancellable>()
     /// Turns the monitors' running commentary into the one event worth
     /// interrupting for: an agent that has just stopped working.
@@ -1135,30 +1138,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // step over that pid, so it never reaches the notch and never counts as
         // work in progress.
         //
-        // Only the default profile is renewed. The command writes whichever
-        // directory `CLAUDE_CONFIG_DIR` names, so a second profile would need
-        // that passed through — behaviour nobody has been able to try on a Mac
-        // with two of them, and an unverified guess is worse here than a ring
-        // that ages the way it already does.
-        if let defaultProvider = claudeProviders.first(where: { $0.profile.slug == nil }) {
-            let refresher = ClaudeTokenRefresher(
-                expiry: { await defaultProvider.tokenExpiry },
-                reload: { await defaultProvider.reloadTokenExpiry() }
-            )
-            // The one place the failure becomes visible. The store carries the
-            // fact; nothing here retries, and the warning clears itself the
-            // moment a reading comes back.
-            refresher.$outcome
-                .receive(on: RunLoop.main)
-                .sink { [weak self] outcome in
-                    guard case .failed = outcome else { return }
-                    self?.store?.reportRenewalFailed(providerID: defaultProvider.id)
-                }
-                .store(in: &cancellables)
-
-            refresher.start()
-            tokenRefresher = refresher
-        }
+        // Every profile is renewed. The command writes whichever directory
+        // `CLAUDE_CONFIG_DIR` names, so each profile's refresher passes its own;
+        // the default profile passes none. Without this a second login that sat
+        // unused for a few hours aged out and its ring stopped moving.
+        rebuildTokenRefreshers()
         let monitors = buildMonitors(preferences: preferences)
         applyCodedock()
         let activity = ActivityCoordinator(monitors: monitors) { [weak self, weak fleet] id, sessions in
@@ -1374,16 +1358,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // and by its scratch directory, whether or not a token refresher runs
         // below. Without this the probe showed as a `busy` session, vanished,
         // and was announced as a turn that finished.
-        let refresher = tokenRefresher
         for monitor in claudeMonitors {
-            monitor.ignoredPIDs = { [weak refresher] in
+            monitor.ignoredPIDs = { [weak self] in
                 var pids = ClaudeUsageCLI.runningPIDs
-                if let pid = refresher?.launchedPID { pids.insert(pid) }
+                for refresher in self?.tokenRefreshers ?? [] {
+                    if let pid = refresher.launchedPID { pids.insert(pid) }
+                }
                 return pids
             }
             monitor.ignoredWorkingDirectories = [ClaudeUsageCLI.scratchLocation().path]
         }
         return monitors
+    }
+
+    @MainActor
+    private func rebuildTokenRefreshers() {
+        tokenRefreshers.forEach { $0.stop() }
+        codexTokenRefresher?.stop()
+        refresherCancellables.removeAll()
+
+        let refreshers = claudeProviders.map { provider in
+            ClaudeTokenRefresher(
+                expiry: { await provider.tokenExpiry },
+                reload: { await provider.reloadTokenExpiry() },
+                configDirectory: provider.profile.slug == nil ? nil : provider.profile.configDirectory
+            )
+        }
+        for (provider, refresher) in zip(claudeProviders, refreshers) {
+            // The one place the failure becomes visible. The store carries the
+            // fact; nothing here retries, and the warning clears itself the
+            // moment a reading comes back.
+            refresher.$outcome
+                .receive(on: RunLoop.main)
+                .sink { [weak self] outcome in
+                    guard case .failed = outcome else { return }
+                    self?.store?.reportRenewalFailed(providerID: provider.id)
+                }
+                .store(in: &refresherCancellables)
+
+            refresher.start()
+        }
+        tokenRefreshers = refreshers
+
+        let codexRefresher = CodexTokenRefresher(profiles: codexProfiles)
+        codexRefresher.start()
+        codexTokenRefresher = codexRefresher
     }
 
     /// Re-discover local profile directories and configured profiles without
@@ -1432,6 +1451,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.disconnected = preferences.disconnectedIDs(among: allIDs)
         store.syncProfileProviders(incoming)
 
+        rebuildTokenRefreshers()
         let monitors = buildMonitors(preferences: preferences)
         applyCodedock()
         activityCoordinator?.syncMonitors(monitors)
@@ -1666,7 +1686,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ollamaRelay?.configure(enabled: false, endpoint: OllamaEndpoint.defaultAddress)
         lmstudioMetrics?.stop()
         omlxMetrics?.stop()
-        tokenRefresher?.stop()
+        tokenRefreshers.forEach { $0.stop() }
+        codexTokenRefresher?.stop()
         piResponseMonitor?.stop()
         store?.stop()
         openCodeActivityBridge?.stop()
