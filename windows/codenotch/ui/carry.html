@@ -394,9 +394,15 @@ function drawHandle(p, length){
   const h = st.shape.handle;
   if(!h){ handleG.style.display = 'none'; orbInk.style.display = 'none'; return; }
   const f = handleFrame({ ...h, releasedAt }, Date.now()), k = st.size, fillet = st.shape.fillet * k;
-  // The orb hangs off the end it hung off when picked up, in that flare's pocket
+  // The orb hangs off the far end, unless the notch is near that corner of the screen: then the
+  // orb and dots move to the other end, the same flip placeHandles makes in notch.html.
   const sign = st.edge === 'top' || st.edge === 'right' ? 1 : -1;
-  const at = wrap(p + sign * (length / 2 + fillet + (h.fromHover ? h.reach * k * (1 - f.held) : 0)));
+  const [here] = placeAt(p), span = vertical(here) ? st.h : st.w;
+  const plusDir = here === 'top' || here === 'right' ? 1 : -1;
+  const ext = length / 2 + fillet + (h.reach + 2 * h.pitch + 4) * k;
+  const flip = sign === plusDir && placeAt(p)[1] + ext > span;
+  const dir = flip ? -sign : sign;
+  const at = wrap(p + dir * (length / 2 + fillet + (h.fromHover ? h.reach * k * (1 - f.held) : 0)));
   const [cx, cy] = ringPoint(at, fillet), upright = vertical(placeAt(at)[0]);
   const scale = (h.fromHover ? 1 : .4 + .6 * f.slide) * k;
   const r = h.dot / 2 * (1 - .3 * f.squeeze) * (1 + .3 * f.grow) * scale, pitch = h.pitch * (1 - .18 * f.squeeze) * scale;
@@ -407,7 +413,7 @@ function drawHandle(p, length){
   }
   handleG.style.display = '';
   handleG.style.opacity = clamp01(h.fromHover ? 1 : f.slide) * f.dots;
-  drawDisc(p, length, f, sign);
+  drawDisc(p, length, f, dir);
 }
 const handleMoving = () => !!st.shape.handle && (Date.now() - st.shape.handle.at < 700 || (releasedAt != null && Date.now() - releasedAt < 450));
 
@@ -415,11 +421,12 @@ const handleMoving = () => !!st.shape.handle && (Date.now() - st.shape.handle.at
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let shown = 0, target = 0, velocity = 0, lastTick = null, settling = false, ticking = false;
 
-/* Where it comes to rest for a middle at `p`: on its edge, no nearer an end than its window can be
-   put, since the window is kept wholly in the work area and is longer than the notch. */
+/* Where it comes to rest for a middle at `p`: no nearer an end than half the pill itself, so its
+   body can sit flush in a corner; the handles then move to the end with room (drawHandle). */
 function resting(p){
   const [edge, along] = placeAt(p), span = vertical(edge) ? st.h : st.w;
-  const low = st.reach, high = span - st.reach;
+  const half = Math.min(dims(edge).length / 2, span / 2);
+  const low = half, high = span - half;
   return positionOn(edge, low <= high ? Math.min(Math.max(along, low), high) : span / 2);
 }
 
