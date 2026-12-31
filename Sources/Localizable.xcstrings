@@ -13487,88 +13487,262 @@
         }
       }
     },
-    "Keep open": {
+    "Keep open when active": {
       "extractionState": "manual",
       "localizations": {
         "ru": {
           "stringUnit": {
-            "state": "translated",
-            "value": "Оставить открытым"
+            "state": "needs_review",
+            "value": "Оставить открытым при активной сессии"
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "translated",
-            "value": "Garder ouverte"
+            "state": "needs_review",
+            "value": "Garder ouverte pendant une session active"
           }
         },
         "ja": {
           "stringUnit": {
-            "state": "translated",
-            "value": "開いたままにする"
+            "state": "needs_review",
+            "value": "セッションがアクティブな間は開いたままにする"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "translated",
-            "value": "Manter aberto"
+            "state": "needs_review",
+            "value": "Manter aberto durante uma sessão ativa"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "translated",
-            "value": "保持展开"
+            "state": "needs_review",
+            "value": "有活跃会话时保持展开"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "translated",
-            "value": "保持展開"
+            "state": "needs_review",
+            "value": "有進行中的工作階段時保持展開"
           }
         },
         "de": {
           "stringUnit": {
-            "state": "translated",
-            "value": "Offen halten"
+            "state": "needs_review",
+            "value": "Bei aktiver Sitzung offen halten"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "translated",
-            "value": "Тримати відкритим"
+            "state": "needs_review",
+            "value": "Тримати відкритим під час активної сесії"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "translated",
-            "value": "열어 두기"
+            "state": "needs_review",
+            "value": "세션이 활성 상태일 때 열어 두기"
           }
         },
         "uz": {
           "stringUnit": {
-            "state": "translated",
-            "value": "Ochiq qoldirish"
+            "state": "needs_review",
+            "value": "Sessiya faol boʻlganda ochiq qoldirish"
           }
         },
         "id": {
           "stringUnit": {
-            "state": "translated",
-            "value": "Tetap buka"
+            "state": "needs_review",
+            "value": "Tetap buka saat sesi aktif"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "translated",
-            "value": "Açık tut"
+            "state": "needs_review",
+            "value": "Oturum etkinken açık tut"
           }
         },
         "es": {
           "stringUnit": {
-            "state": "translated",
-            "value": "Mantener abierto"
+            "state": "needs_review",
+            "value": "Mantener abierto con una sesión activa"
           }
         }
       }
+    },
+    "Always keep open": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Всегда оставлять открытым"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Toujours garder ouverte"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "常に開いたままにする"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Manter sempre aberto"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "始终保持展开"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "一律保持展開"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Immer offen halten"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Завжди тримати відкритим"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "항상 열어 두기"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Doim ochiq qoldirish"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Selalu buka"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Her zaman açık tut"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mantener siempre abierto"
+          }
+        }
+      }
+    },
+    "The notch stays open between sessions and over full-screen apps.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Выемка остаётся открытой между сессиями и поверх полноэкранных приложений."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "L’encoche reste ouverte entre les sessions et par-dessus les apps en plein écran."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "セッションの合間も、フルスクリーンのアプリの上でも、ノッチは開いたままになります。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O notch fica aberto entre sessões e sobre apps em tela cheia."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "会话间隙和使用全屏应用时，刘海也会保持展开。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "工作階段之間和使用全螢幕 App 時，瀏海也會保持展開。"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Die Notch bleibt zwischen Sitzungen und über Vollbild-Apps offen."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Виріз залишається відкритим між сесіями та поверх повноекранних застосунків."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "세션 사이에도 전체 화면 앱 위에서도 노치를 열어 둬요."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Notch sessiyalar orasida va toʻliq ekranli ilovalar ustida ham ochiq qoladi."
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Notch tetap terbuka di antara sesi dan di atas aplikasi layar penuh."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Çentik oturumlar arasında ve tam ekran uygulamaların üzerinde açık kalır."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "El notch permanece abierto entre sesiones y sobre las apps a pantalla completa."
+          }
+        }
+      }
+    },
+    "Keep open while a session is active": {
+      "extractionState": "manual",
+      "localizations": {}
+    },
+    "The notch stays open while any session is working or waiting on you, and goes back to opening on hover once none is.": {
+      "extractionState": "manual",
+      "localizations": {}
     },
     "Refresh now": {
       "extractionState": "manual",
