@@ -26,17 +26,58 @@ enum AntigravityBridge {
         /// The IDE's language server and `agy --hub` refuse without the one they
         /// were started with, so it is sent wherever there is one to send.
         let csrfToken: String?
+        /// Antigravity 2.42+ answers this RPC on its plain-HTTP loopback port;
+        /// the process-table servers only ever spoke HTTPS.
+        let plainHTTP: Bool
         /// Human-readable source label for the process that owns this endpoint
         /// (`"Antigravity"`, `"Antigravity IDE"`, `"Antigravity CLI"`, or
         /// `"Antigravity ACP"`), so standalone desktop sessions are not
         /// mislabeled as `"Antigravity IDE"` (#625).
         let sourceName: String?
 
-        init(ports: [Int], csrfToken: String?, sourceName: String? = nil) {
+        init(ports: [Int], csrfToken: String?, sourceName: String? = nil, plainHTTP: Bool = false) {
             self.ports = ports
             self.csrfToken = csrfToken
             self.sourceName = sourceName
+            self.plainHTTP = plainHTTP
         }
+    }
+
+    /// Antigravity 2.42+ starts its language server with no `--csrf_token` on
+    /// the command line (it reads a host-bridge token from stdin), but writes
+    /// `~/.gemini/antigravity/daemon/hub_<port>.json` with the live pid, ports
+    /// and CSRF token. Read that, keeping only files whose pid is still alive,
+    /// because a crashed server leaves its file behind.
+    static func discoverFromDaemonFiles(
+        directory: URL = URL(fileURLWithPath: NSHomeDirectory())
+            .appendingPathComponent(".gemini/antigravity/daemon")
+    ) -> [Endpoint] {
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        let sorted = files
+            .filter { $0.lastPathComponent.hasPrefix("hub_") && $0.pathExtension == "json" }
+            .sorted {
+                let a = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                let b = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                return a > b
+            }
+        var endpoints: [Endpoint] = []
+        for file in sorted {
+            guard let data = try? Data(contentsOf: file),
+                  let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let token = info["csrfToken"] as? String, !token.isEmpty
+            else { continue }
+            if let pid = (info["pid"] as? NSNumber)?.int32Value, pid > 0, kill(pid, 0) != 0, errno == ESRCH {
+                continue
+            }
+            if let port = (info["httpPort"] as? NSNumber)?.intValue, port > 0 {
+                endpoints.append(Endpoint(ports: [port], csrfToken: token, plainHTTP: true))
+            }
+            if let port = (info["httpsPort"] as? NSNumber)?.intValue, port > 0 {
+                endpoints.append(Endpoint(ports: [port], csrfToken: token))
+            }
+        }
+        return endpoints
     }
 
     /// Antigravity is built on Codeium's stack, and the header still says so.
@@ -309,6 +350,7 @@ enum AntigravityBridge {
         for port in endpoint.ports {
             do {
                 let windows = try await quota(port: port, token: endpoint.csrfToken,
+                                              plainHTTP: endpoint.plainHTTP,
                                               session: session)
                 if !windows.isEmpty { return windows }
             } catch {
@@ -319,8 +361,11 @@ enum AntigravityBridge {
         return []
     }
 
-    private static func quota(port: Int, token: String?,
+    private static func quota(port: Int, token: String?, plainHTTP: Bool = false,
                               session: URLSession) async throws -> [LimitWindow] {
+        if plainHTTP {
+            return try await quota(scheme: "http", port: port, token: token, session: session)
+        }
         do {
             return try await quota(scheme: "https", port: port, token: token, session: session)
         } catch {
