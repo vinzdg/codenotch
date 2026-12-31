@@ -72,6 +72,8 @@ enum CodexLimitsCLI {
         {"id":2,"method":"account/rateLimits/read","params":{}}
 
         """
+        // A CLI that exits at once would otherwise raise SIGPIPE and take the app with it.
+        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         try input.fileHandleForWriting.write(contentsOf: Data(requests.utf8))
         for try await line in output.fileHandleForReading.bytes.lines {
             try Task.checkCancellation()
