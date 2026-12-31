@@ -256,7 +256,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 + commandCodeProfiles.map { CommandCodeProvider(profile: $0) }
                 + [GitHubCopilotProvider(), KimiProvider()]
                 + kiroProfiles.map { KiroProvider(profile: $0) }
-                + [AmpProvider(), ApifyProvider(), VeniceProvider(), TeamoRouterProvider(), KiloProvider(), HiggsfieldProvider(), KreaProvider(),
+                + [AmpProvider(), ApifyProvider(), VeniceProvider(), TeamoRouterProvider(), BF16Provider(), KiloProvider(), HiggsfieldProvider(), KreaProvider(),
                    MistralProvider(), MuseLocalProvider(),
                    OllamaLocalProvider(endpoint: URL(string: preferences.ollamaEndpoint)!),
                    LMStudioLocalProvider(endpoint: URL(string: preferences.lmstudioEndpoint)!),
