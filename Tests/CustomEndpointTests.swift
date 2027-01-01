@@ -319,6 +319,86 @@ final class CustomEndpointTests: XCTestCase {
         XCTAssertEqual(CustomEndpointPresetUsage.formatCredits(20000), "20K")
     }
 
+    func testKunavoPresetPinsTheWalletRoute() {
+        for base in ["https://api.kunavo.com", "https://api.kunavo.com/", "https://api.kunavo.com/v1/",
+                     "https://api.kunavo.com/v1"] {
+            XCTAssertEqual(CustomEndpointPresetUsage.presetURL(.kunavo, baseURL: base)?.absoluteString,
+                           "https://api.kunavo.com/v1/balance")
+        }
+        for base in ["http://api.kunavo.com/v1", "https://kunavo.com/v1", "https://other.example/v1",
+                     "https://api.kunavo.com:8443/v1", "https://api.kunavo.com/prefix/v1",
+                     "https://user@api.kunavo.com/v1", "https://api.kunavo.com/v1?query=1",
+                     "https://api.kunavo.com/v1#fragment"] {
+            XCTAssertNil(CustomEndpointPresetUsage.presetURL(.kunavo, baseURL: base))
+        }
+    }
+
+    func testKunavoPresetUsesAvailableBalanceAfterHolds() {
+        func parse(_ body: String) -> CustomEndpointPresetReading? {
+            CustomEndpointPresetUsage.parsePreset(.kunavo, data: Data(body.utf8))
+        }
+        XCTAssertEqual(parse(#"{"object":"balance","balance_usd":12.5,"reserved_usd":3.06,"available_usd":9.44}"#),
+                       .availableUSD(9.44))
+        XCTAssertEqual(parse(#"{"object":"balance","available_usd":0}"#), .availableUSD(0))
+        for body in [#"{"object":"balance","balance_usd":8}"#, #"{"object":"list","available_usd":9}"#,
+                     #"{"object":"balance","available_usd":true}"#, #"{"object":"balance","available_usd":-1}"#,
+                     #"{"object":"balance","available_usd":"2.34"}"#, #"{"object":"balance","available_usd":null}"#,
+                     #"{"object":"balance","available_usd":1e999}"#] {
+            XCTAssertNil(parse(body))
+        }
+    }
+
+    func testKunavoDetectionMakesOneAuthenticatedWalletRequest() async {
+        var count = 0
+        let network = presetNetwork { request in
+            count += 1
+            XCTAssertEqual(request.httpMethod, "GET")
+            XCTAssertEqual(request.url?.absoluteString, "https://api.kunavo.com/v1/balance")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture-only")
+            return (200, Data(#"{"object":"balance","available_usd":0}"#.utf8))
+        }
+        let result = await network.detectPreset(
+            baseURL: "https://api.kunavo.com/v1", apiKey: "fixture-only", headerKey: "Authorization"
+        )
+        XCTAssertEqual(result, .matched(.kunavo))
+        XCTAssertEqual(count, 1)
+    }
+
+    func testKunavoDetectionDoesNotTreatFailureAsEmptyBalance() async {
+        let cases: [(Int, CustomEndpointDetectionResult)] = [
+            (200, .unsupported), (401, .needsAuth), (403, .needsAuth), (404, .unsupported),
+            (429, .unavailable), (503, .unavailable)
+        ]
+        for (code, expected) in cases {
+            let network = presetNetwork { _ in (code, Data(#"{"object":"balance","balance_usd":12}"#.utf8)) }
+            let result = await network.detectPreset(
+                baseURL: "https://api.kunavo.com", apiKey: "fixture-only", headerKey: "Authorization"
+            )
+            XCTAssertEqual(result, expected)
+        }
+    }
+
+    func testKunavoPresetRendersWalletRatherThanSpend() async throws {
+        for (value, text) in [("9.44", "$9.44"), ("0.000001", "<$0.01"), ("0", "$0.00")] {
+            let endpoint = CustomEndpoint(
+                name: "Wallet", baseURL: "https://api.kunavo.com/v1",
+                usageSource: .jsonEndpoint, usagePreset: .kunavo, usageAuthentication: .none
+            )
+            let network = presetNetwork { _ in
+                (200, Data(#"{"object":"balance","available_usd":\#(value)}"#.utf8))
+            }
+            let provider = CustomEndpointProvider(endpoint: endpoint, network: network, endpointLoader: { _ in endpoint })
+            let snapshot = try await provider.fetchSnapshot()
+            XCTAssertEqual(snapshot.fidelity, .official)
+            XCTAssertEqual(snapshot.headline?.label, L10n.t("Available wallet balance"))
+            XCTAssertEqual(snapshot.headlineText(showingRemaining: true), text)
+            XCTAssertEqual(snapshot.headlineText(showingRemaining: false), text)
+            XCTAssertEqual(snapshot.headline?.usedFraction, value == "0" ? 1 : nil)
+            XCTAssertEqual(snapshot.isDepleted, value == "0")
+            XCTAssertNil(snapshot.customUsageHistory)
+        }
+    }
+
     func testAbacusPresetURLIsPinnedToRouteLLMHost() {
         XCTAssertEqual(CustomEndpointPresetUsage.presetURL(.abacus, baseURL: "https://routellm.abacus.ai/v1")?.absoluteString,
                        "https://routellm.abacus.ai/api/v0/_getOrganizationComputePoints")

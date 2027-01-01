@@ -3,6 +3,7 @@ import Foundation
 public enum CustomEndpointUsagePreset: String, Codable, CaseIterable, Sendable {
     case litellm
     case openRouter
+    case kunavo
     case newAPI
     case vllm
     case llamaCpp
@@ -18,6 +19,7 @@ enum CustomEndpointPresetReading: Equatable {
     case tokens(Int)
     case llamaCpp(LlamaCppMetricsReading)
     case spendUSD(Double, period: CustomEndpointSpendPeriod)
+    case availableUSD(Double)
     case quota(used: Int, granted: Int?)
     /// Abacus.AI subscription credits: what is left, the plan's monthly
     /// allowance, and everything available this cycle (allowance plus any
@@ -199,6 +201,13 @@ enum CustomEndpointPresetUsage {
                 return nil
             }
             components.percentEncodedPath = "/api/v1/key"
+        } else if preset == .kunavo {
+            guard scheme == "https", host.lowercased() == "api.kunavo.com",
+                  components.port == nil,
+                  ["", "/", "/v1", "/v1/"].contains(components.percentEncodedPath) else {
+                return nil
+            }
+            components.percentEncodedPath = "/v1/balance"
         } else if preset == .abacus {
             // Only Abacus's own RouteLLM host carries the credits endpoint; never
             // send an Abacus-shaped request to anything else.
@@ -220,7 +229,7 @@ enum CustomEndpointPresetUsage {
             case .litellm: suffix = "/key/info"
             case .newAPI: suffix = "/api/usage/token"
             case .vllm, .llamaCpp: suffix = "/metrics"
-            case .openRouter, .abacus: return nil
+            case .openRouter, .abacus, .kunavo: return nil
             }
             components.percentEncodedPath = path + suffix
         }
@@ -237,6 +246,13 @@ enum CustomEndpointPresetUsage {
             guard let value = try? JSONDecoder().decode(OpenRouterResponse.self, from: data),
                   value.data.usageMonthly.isFinite, value.data.usageMonthly >= 0 else { return nil }
             return .spendUSD(value.data.usageMonthly, period: .month)
+        case .kunavo:
+            // available_usd already excludes task holds. Monthly key limits
+            // constrain individual requests, not the whole account wallet.
+            guard let value = try? JSONDecoder().decode(KunavoResponse.self, from: data),
+                  value.object == "balance",
+                  value.availableUSD.isFinite, value.availableUSD >= 0 else { return nil }
+            return .availableUSD(value.availableUSD)
         case .newAPI:
             guard let value = try? JSONDecoder().decode(NewAPIResponse.self, from: data),
                   value.data.object == "token_usage", value.data.totalUsed >= 0,
@@ -298,6 +314,12 @@ enum CustomEndpointPresetUsage {
             enum CodingKeys: String, CodingKey { case usageMonthly = "usage_monthly" }
         }
         let data: Usage
+    }
+
+    private struct KunavoResponse: Decodable {
+        let object: String
+        let availableUSD: Double
+        enum CodingKeys: String, CodingKey { case object, availableUSD = "available_usd" }
     }
 
     private struct NewAPIResponse: Decodable {

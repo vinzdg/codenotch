@@ -134,6 +134,21 @@ public actor CustomEndpointNetwork {
             return .unsupported
         }
 
+        // The canonical Kunavo host has one wallet endpoint. Do not send
+        // the same key to unrelated probes or misread a login page as usage.
+        if let url = CustomEndpointPresetUsage.presetURL(.kunavo, baseURL: baseURL) {
+            let result = await requestRaw(url: url, apiKey: apiKey, headerKey: headerKey, apiType: apiType)
+            if Task.isCancelled { return .unavailable }
+            switch result {
+            case .success(let data):
+                return CustomEndpointPresetUsage.parsePreset(.kunavo, data: data) == nil
+                    ? .unsupported : .matched(.kunavo)
+            case .needsAuth: return .needsAuth
+            case .notFound: return .unsupported
+            case .unavailable: return .unavailable
+            }
+        }
+
         // Candidate endpoints: OpenRouter (/api/v1/key if canonical), /metrics, New-API (/api/usage/token), LiteLLM (/key/info)
         enum ProbeTarget: Hashable {
             case openRouter(URL)
@@ -669,6 +684,15 @@ actor CustomEndpointProvider: UsageProvider {
                 window = LimitWindow(
                     id: "preset-spend",
                     label: L10n.t(period == .month ? "Spend This Month" : "Total Spend"),
+                    usedText: text, detail: text, prefersUsedText: true
+                )
+            case .availableUSD(let amount):
+                // No monthly denominator. A positive sub-cent balance is
+                // still distinct from an empty wallet.
+                let text = amount > 0 && amount < 0.01 ? "<$0.01" : String(format: "$%.2f", amount)
+                window = LimitWindow(
+                    id: "preset-available", label: L10n.t("Available wallet balance"),
+                    usedFraction: amount == 0 ? 1 : nil,
                     usedText: text, detail: text, prefersUsedText: true
                 )
             case .quota(let used, let granted):
