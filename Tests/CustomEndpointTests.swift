@@ -94,6 +94,11 @@ final class CustomEndpointTests: XCTestCase {
         XCTAssertNotNil(vllm)
         XCTAssertEqual(vllm?.baseURL, "http://localhost:8000/v1")
         XCTAssertTrue(CustomEndpoint.isValidURL(vllm?.baseURL ?? ""))
+
+        let quickSilverPro = presets.first { $0.id == "quicksilverpro" }
+        XCTAssertNotNil(quickSilverPro)
+        XCTAssertEqual(quickSilverPro?.baseURL, "https://api.quicksilverpro.io/v1")
+        XCTAssertTrue(CustomEndpoint.isValidURL(quickSilverPro?.baseURL ?? ""))
     }
 
     func testCustomEndpointJSONCodableNeverStoresAPIKey() throws {
