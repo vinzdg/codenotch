@@ -1072,6 +1072,7 @@ struct CustomEndpointsSettingsView: View {
         switch preset {
         case .litellm: return L10n.t("LiteLLM")
         case .openRouter: return L10n.t("OpenRouter")
+        case .kunavo: return L10n.t("Kunavo")
         case .newAPI: return L10n.t("New-API")
         case .vllm: return L10n.t("vLLM")
         case .llamaCpp: return L10n.t("llama.cpp")
@@ -1082,6 +1083,7 @@ struct CustomEndpointsSettingsView: View {
     private func usagePresetUnit(_ preset: CustomEndpointUsagePreset) -> String {
         switch preset {
         case .litellm, .openRouter: return L10n.t("USD spend")
+        case .kunavo: return L10n.t("Available wallet balance in USD")
         case .newAPI: return L10n.t("Quota units")
         case .vllm: return L10n.t("Tokens since server start")
         case .llamaCpp: return L10n.t("Generation speed, requests and token totals")
