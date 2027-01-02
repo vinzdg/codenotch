@@ -17,6 +17,12 @@ struct UsagePace {
 
     var isBurnUrgent: Bool { burnPoints > 0 }
 
+    /// Concise copy explaining the pace tick, deficit, and reserve.
+    /// Computed rather than stored so language switches take effect at once.
+    static var explanation: String {
+        L10n.t("The tick mark on bars and rings shows where even spending lands for the time elapsed. Deficit means ahead of pace; reserved means behind pace.")
+    }
+
     var summary: String {
         let magnitude = abs(percentagePoints)
         let rounded = (magnitude * 10).rounded() / 10
@@ -45,10 +51,11 @@ extension LimitWindow {
 
     /// Where the card's pace tick sits on the window's bar, 0...1 from the
     /// leading edge: the elapsed share when the bar reads used, mirrored to
-    /// the expected-remaining share when it reads remaining. Nil exactly when
-    /// there is no cycle to mark.
+    /// the expected-remaining share when it reads remaining. Nil whenever
+    /// there is no valid cycle or spent reading to compare against.
     func paceMarkerFraction(now: Date, showingRemaining: Bool) -> Double? {
-        guard let elapsed = elapsedFraction(now: now) else { return nil }
+        guard let usedFraction, usedFraction.isFinite, usedFraction >= 0,
+              let elapsed = elapsedFraction(now: now) else { return nil }
         return min(max(Percent.metered(elapsed, showingRemaining: showingRemaining), 0), 1)
     }
 

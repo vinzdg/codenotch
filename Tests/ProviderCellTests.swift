@@ -162,4 +162,39 @@ final class ProviderCellTests: XCTestCase {
         let cellLocal = ProviderCell(snapshot: local, showsUsagePace: true, now: now)
         XCTAssertNil(cellLocal.headlinePaceMarker)
     }
+
+    @MainActor
+    func testPassageRingsKeepRemainingModeAndClock() throws {
+        let paceKey = Preferences.showUsagePaceKey
+        let savedPace = UserDefaults.standard.object(forKey: paceKey)
+        defer {
+            if let savedPace { UserDefaults.standard.set(savedPace, forKey: paceKey) }
+            else { UserDefaults.standard.removeObject(forKey: paceKey) }
+        }
+        UserDefaults.standard.set(true, forKey: paceKey)
+
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let session = LimitWindow(id: "session", label: "Session", usedFraction: 0.8,
+                                  resetsAt: now.addingTimeInterval(2700), duration: 3600)
+        let s = ProviderSnapshot(id: "claude", displayName: "Claude", glyph: .claude,
+                                 fidelity: .official, status: .ok, windows: [session],
+                                 headlineID: "session")
+        let controller = NotchWindowController()
+        controller.model.snapshots = [s]
+        controller.model.showsRemainingInNotch = true
+        controller.model.shutRingsWhenSpent = false
+        controller.model.showUsageCadence = true
+        controller.model.now = now
+
+        let size = controller.model.travelSize(on: .right)
+        let rings = controller.passageRings(from: size, to: size, turned: 0)
+        let cell = try XCTUnwrap(rings.first?.cell)
+
+        XCTAssertTrue(cell.showsRemaining)
+        XCTAssertFalse(cell.shutRingsWhenSpent)
+        XCTAssertTrue(cell.showsUsageCadence)
+        XCTAssertEqual(cell.now, now)
+        // A quarter elapsed in remaining mode places the marker at 0.75, not 0.25.
+        XCTAssertEqual(try XCTUnwrap(cell.headlinePaceMarker), 0.75, accuracy: 1e-6)
+    }
 }

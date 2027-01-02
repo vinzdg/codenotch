@@ -1275,8 +1275,8 @@ final class NotchWindowController {
     /// it is on the one edge to where it is on the next. Kept in the order the
     /// notch had them when the drawing took over, so none of them ever swaps
     /// places mid-drag.
-    private func passageRings(from: NotchViewModel.TravelSize, to: NotchViewModel.TravelSize,
-                              turned: CGFloat, carriedBy back: CGFloat = 0) -> [PassageRing] {
+    func passageRings(from: NotchViewModel.TravelSize, to: NotchViewModel.TravelSize,
+                      turned: CGFloat, carriedBy back: CGFloat = 0) -> [PassageRing] {
         // The border runs the same way as the notch's own stack on the top and
         // right edges, and the other way on the bottom and left.
         let sign: CGFloat = passageEdge == .top || passageEdge == .right ? 1 : -1
@@ -1292,7 +1292,11 @@ final class NotchWindowController {
                                    isRefreshing: model.isRefreshing(snapshot),
                                    weeklyRing: model.weeklyRing,
                                    showsWeeklyReading: model.weeklyReading,
-                                   showsReading: model.showsCellReading),
+                                   showsReading: model.showsCellReading,
+                                   showsRemaining: model.showsRemainingInNotch,
+                                   shutRingsWhenSpent: model.shutRingsWhenSpent,
+                                   showsUsageCadence: model.showUsageCadence,
+                                   now: model.now),
                 // The rings are solid: stretching the notch does not move
                 // them off the hand.
                 offset: sign * (a + (b - a) * turned) + back)

@@ -161,4 +161,33 @@ final class CatalogFormatTests: XCTestCase {
         XCTAssertTrue(body.contains("99"), body)
         XCTAssertTrue(body.contains("weekly"), body)
     }
+
+    func testChinesePaceCopyMatchesReservedLabel() throws {
+        let strings = try loadStrings()
+        let captionKey = "Compares each timed allowance with the time left until reset, showing quota in deficit or held in reserve."
+        if let zhHansCaption = strings[captionKey]?["zh-Hans"] {
+            XCTAssertTrue(zhHansCaption.contains("预留"), "zh-Hans caption should use 预留 to match %@%% reserved: \(zhHansCaption)")
+            XCTAssertFalse(zhHansCaption.contains("余量"), "zh-Hans caption should not use 余量: \(zhHansCaption)")
+        }
+        if let zhHantCaption = strings[captionKey]?["zh-Hant"] {
+            XCTAssertTrue(zhHantCaption.contains("預留"), "zh-Hant caption should use 預留 to match %@%% reserved: \(zhHantCaption)")
+            XCTAssertFalse(zhHantCaption.contains("餘量"), "zh-Hant caption should not use 餘量: \(zhHantCaption)")
+            XCTAssertFalse(zhHantCaption.contains("预留"), "zh-Hant caption should use Traditional 預留, not Simplified 预留: \(zhHantCaption)")
+        }
+        let explanationKey = "The tick mark on bars and rings shows where even spending lands for the time elapsed. Deficit means ahead of pace; reserved means behind pace."
+        if let zhHansExplanation = strings[explanationKey]?["zh-Hans"] {
+            XCTAssertTrue(zhHansExplanation.contains("透支") && zhHansExplanation.contains("预留"),
+                          "zh-Hans explanation should define 透支 and 预留: \(zhHansExplanation)")
+            XCTAssertFalse(zhHansExplanation.contains("余量"),
+                           "zh-Hans explanation should not use 余量: \(zhHansExplanation)")
+        }
+        if let zhHantExplanation = strings[explanationKey]?["zh-Hant"] {
+            XCTAssertTrue(zhHantExplanation.contains("透支") && zhHantExplanation.contains("預留"),
+                          "zh-Hant explanation should define 透支 and 預留: \(zhHantExplanation)")
+            XCTAssertFalse(zhHantExplanation.contains("餘量"),
+                           "zh-Hant explanation should not use 餘量: \(zhHantExplanation)")
+            XCTAssertFalse(zhHantExplanation.contains("预留"),
+                           "zh-Hant explanation should use Traditional 預留, not Simplified 预留: \(zhHantExplanation)")
+        }
+    }
 }
