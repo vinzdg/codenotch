@@ -522,10 +522,12 @@ private struct LimitWindowRow: View {
         return max(NotchLayout.barHeight, trackWidth * fraction)
     }
 
+    private var pace: UsagePace? {
+        showsUsagePace ? window.usagePace(now: now) : nil
+    }
+
     private var paceText: Text {
-        guard showsUsagePace, let pace = window.usagePace(now: now) else {
-            return Text("")
-        }
+        guard let pace else { return Text("") }
         return Text(" · \(pace.summary)")
             .foregroundColor(pace.isDeficit ? .orange : secondaryInk)
     }
@@ -570,6 +572,7 @@ private struct LimitWindowRow: View {
                             PaceMarker(position: marker, trackWidth: trackWidth)
                         }
                     }
+                    .help(pace != nil ? UsagePace.explanation : "")
                     .padding(.top, NotchLayout.labelToBar)
                 }
 
@@ -578,6 +581,7 @@ private struct LimitWindowRow: View {
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
+                    .help(pace != nil ? UsagePace.explanation : "")
                     .padding(.top, NotchLayout.barToUsed)
             }
         }

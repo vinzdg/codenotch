@@ -560,6 +560,53 @@ final class PaceMarkerRenderTests: XCTestCase {
                        "pace off: the bar carries a tick it should not")
     }
 
+    /// When `usedFraction` is invalid, `usagePace(now:)` returns nil and hides
+    /// the pace text; the bar's pace tick must stay hidden too.
+    func testPaceMarkerHiddenWhenUsedFractionIsInvalid() throws {
+        let paceKey = Preferences.showUsagePaceKey
+        let remainingKey = Preferences.showsRemainingInNotchKey
+        let savedPace = UserDefaults.standard.object(forKey: paceKey)
+        let savedRemaining = UserDefaults.standard.object(forKey: remainingKey)
+        defer {
+            if let savedPace { UserDefaults.standard.set(savedPace, forKey: paceKey) }
+            else { UserDefaults.standard.removeObject(forKey: paceKey) }
+            if let savedRemaining { UserDefaults.standard.set(savedRemaining, forKey: remainingKey) }
+            else { UserDefaults.standard.removeObject(forKey: remainingKey) }
+        }
+        UserDefaults.standard.set(true, forKey: paceKey)
+        UserDefaults.standard.set(false, forKey: remainingKey)
+
+        let now = Date()
+        let invalid = ProviderSnapshot(
+            id: "pace", displayName: "Pace", glyph: .amp, fidelity: .official, status: .ok,
+            windows: [LimitWindow(id: "w", label: "Session", usedFraction: -0.1,
+                                  resetsAt: now.addingTimeInterval(2700), duration: 3600)],
+            headlineID: "w", plan: nil)
+        XCTAssertNil(invalid.windows[0].usagePace(now: now))
+        let on = try render(snapshot: invalid, now: now)
+
+        UserDefaults.standard.set(false, forKey: paceKey)
+        let off = try render(snapshot: invalid, now: now)
+
+        // Compare the tick column across the full height: because `usagePace`
+        // is nil, turning pace on must draw nothing extra at 0.25 (neither the
+        // tick nor its dark edge).
+        let column = markerColumn(fraction: 0.25)
+        var maxDelta: CGFloat = 0
+        for y in 0..<min(on.pixelsHigh, off.pixelsHigh) {
+            for x in (column - 2)...(column + 2) {
+                guard let a = on.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                      let b = off.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                let delta = max(abs(a.redComponent - b.redComponent),
+                                abs(a.greenComponent - b.greenComponent),
+                                abs(a.blueComponent - b.blueComponent))
+                maxDelta = max(maxDelta, delta)
+            }
+        }
+        XCTAssertLessThan(maxDelta, 0.05,
+                          "invalid usedFraction: pace text is hidden but the bar still draws a pace tick")
+    }
+
     /// The rows of one column that are the critical orange — the bar's
     /// thickness wherever that column crosses the fill.
     private func orangeRows(in pixels: NSBitmapImageRep, column: Int) -> [Int] {

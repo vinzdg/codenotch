@@ -583,7 +583,8 @@ struct NotchRootView: View {
                 showsReading: model.showsCellReading,
                 showsRemaining: model.showsRemainingInNotch,
                 shutRingsWhenSpent: model.shutRingsWhenSpent,
-                showsUsageCadence: model.showUsageCadence
+                showsUsageCadence: model.showUsageCadence,
+                now: model.now
             )
                 // The ring colours were sampled for a black notch and go faint
                 // over the floating slab's clear glass on a light desktop, so

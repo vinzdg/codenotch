@@ -220,6 +220,13 @@ final class PaceMarkerTests: XCTestCase {
         XCTAssertNil(window(remaining: nil).paceMarkerFraction(now: now, showingRemaining: true))
     }
 
+    func testMarkerAbsentWhenUsedFractionIsInvalid() {
+        for invalid: Double? in [nil, -0.1, .infinity, .nan] {
+            XCTAssertNil(window(used: invalid).paceMarkerFraction(now: now, showingRemaining: false))
+            XCTAssertNil(window(used: invalid).paceMarkerFraction(now: now, showingRemaining: true))
+        }
+    }
+
     func testMarkerXStaysOnTheTrack() {
         XCTAssertEqual(paceMarkerX(position: 0.25, trackWidth: 536, markerWidth: 2), 133, accuracy: 1e-9)
         XCTAssertEqual(paceMarkerX(position: 0, trackWidth: 536, markerWidth: 2), 0, accuracy: 1e-9)

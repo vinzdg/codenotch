@@ -266,7 +266,8 @@ struct DockChatView: View {
                     weeklyRing: usage.weeklyRing,
                     showsReading: false,
                     showsRemaining: usage.showsRemainingInNotch,
-                    shutRingsWhenSpent: usage.shutRingsWhenSpent
+                    shutRingsWhenSpent: usage.shutRingsWhenSpent,
+                    now: usage.now
                 )
                 .frame(width: NotchLayout.ringDiameter, height: NotchLayout.cellExtent)
                 .scaleEffect(49 / NotchLayout.ringDiameter)

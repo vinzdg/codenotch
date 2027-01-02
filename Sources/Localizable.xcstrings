@@ -28120,6 +28120,23 @@
         }
       }
     },
+    "The tick mark on bars and rings shows where even spending lands for the time elapsed. Deficit means ahead of pace; reserved means behind pace.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "进度条和圆环上的刻度线标出按已过时间匀速消耗应处的位置：透支表示快于该刻度，预留表示慢于该刻度。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "進度條和圓環上的刻度線標出按已過時間勻速消耗應處的位置：透支表示快於該刻度，預留表示慢於該刻度。"
+          }
+        }
+      }
+    },
     "Compares each timed allowance with the time left until reset, showing quota in deficit or held in reserve.": {
       "extractionState": "manual",
       "localizations": {
@@ -28144,13 +28161,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "把每段有时限的额度与距离重置的时间比较，显示透支还是留有余量。"
+            "value": "把每段有时限的额度与距离重置的时间比较，显示透支还是预留。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "把每段有時限的額度與距離重置的時間比較，顯示透支還是留有餘量。"
+            "value": "把每段有時限的額度與距離重置的時間比較，顯示透支還是預留。"
           }
         },
         "ru": {
